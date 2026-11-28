@@ -15,6 +15,8 @@ class UiState {
   /** Волна 3: экран «Исправить с VORDA AI» и лист «Оптимизировать» (slug сборки) */
   fix = $state.raw<{ slug: string; fromCrash?: boolean } | null>(null);
   optimize = $state<string | null>(null);
+  /** 29.11: лист «Поделиться сборкой» (shell/SharePack.svelte) — slug сборки */
+  sharePack = $state<string | null>(null);
   /** Подсказки клавиш текущего раздела: [клавиша, действие] */
   hints = $state.raw<[string, string][]>([]);
 

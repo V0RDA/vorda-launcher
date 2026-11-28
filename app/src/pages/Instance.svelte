@@ -11,8 +11,6 @@
   import VerdictPanel from '$lib/components/VerdictPanel.svelte';
   import AddModSheet from '$lib/components/AddModSheet.svelte';
   import { builder } from '$lib/builder/builderState.svelte';
-  import Sheet from '$lib/components/Sheet.svelte';
-  import type { ShareResult } from '$lib/bridge';
   import LoaderVersionPicker from '$lib/components/LoaderVersionPicker.svelte';
   import GenCover from '$lib/components/GenCover.svelte';
   import { getLocalCover, setLocalCover } from '$lib/logic/localCovers';
@@ -225,21 +223,8 @@
       busy = null;
     }
   }
-  // «Поделиться»: обычная https-ссылка (кликабельна в Telegram, Discord, VK); vorda:// игрок не видит
-  let shared = $state.raw<ShareResult | null>(null);
-  let sharing = $state(false);
-  async function share() {
-    sharing = true;
-    try {
-      shared = await call('instance_share', { slug });
-      await navigator.clipboard?.writeText(shared.url).catch(() => {});
-      sfx('copy');
-    } catch (e) {
-      toasts.error('Не получилось создать ссылку', (e as Error).message);
-    } finally {
-      sharing = false;
-    }
-  }
+  // «Поделиться»: общий лист shell/SharePack.svelte — ссылка playvorda.ru/p/<код> и «Отправить другу» в чат (29.11)
+  const share = () => (ui.sharePack = slug);
   async function remove() {
     const name = i?.name;
     await call('instance_delete', { slug });
@@ -526,7 +511,7 @@
               <div class="sv panel">
                 <span class="ic"><Icon name="share" /></span>
                 <span class="st"><b>Поделиться</b><span>Друг поставит ту же сборку.</span></span>
-                <button class="btn fx" onclick={share} disabled={sharing}>{sharing ? 'Создаём…' : 'Получить ссылку'}</button>
+                <button class="btn fx" onclick={share}>Поделиться</button>
               </div>
               <div class="sv panel">
                 <span class="ic"><Icon name="folder" /></span>
@@ -554,23 +539,6 @@
 
 {#if addOpen && i}
   <AddModSheet {slug} packName={i.name} loader="{i.loader} {i.version}" onclose={() => ((addOpen = false), sfx('close'))} onchanged={changed} />
-{/if}
-
-{#if shared}
-  <Sheet title="Ссылка на сборку" onclose={() => ((shared = null), sfx('close'))} width={460}>
-    <div class="share">
-      <p class="ok"><Icon name="check" size={16} />Ссылка скопирована</p>
-      <div class="url mono">{shared.url.replace(/^https:\/\//, '')}</div>
-      <button class="btn fx" onclick={() => navigator.clipboard?.writeText(shared!.url)}><Icon name="copy" size={16} />Скопировать ещё раз</button>
-      {#if shared.manual.length}
-        <div class="manual">
-          <b>{shared.manual.length} мод{shared.manual.length === 1 ? '' : shared.manual.length < 5 ? 'а' : 'ов'} добавлен{shared.manual.length === 1 ? '' : 'ы'} файлом — друг поставит {shared.manual.length === 1 ? 'его' : 'их'} сам:</b>
-          <span>{shared.manual.join(', ')}</span>
-        </div>
-      {/if}
-      <button class="btn big primary fx" onclick={() => ((shared = null), go({ name: 'friends' }))}><Icon name="userPlus" />Позвать друга</button>
-    </div>
-  </Sheet>
 {/if}
 
 {#if coverOpen && i}
@@ -755,35 +723,6 @@
   span.hc > :global(*) {
     width: 100%;
     height: 100%;
-  }
-  .share {
-    display: grid;
-    gap: 12px;
-  }
-  .share .ok {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    color: var(--ok);
-    font-weight: 700;
-  }
-  .url {
-    padding: 12px 14px;
-    border-radius: var(--r1);
-    background: var(--fill);
-    font-size: 14px;
-    word-break: break-all;
-  }
-  .manual {
-    display: grid;
-    gap: 4px;
-    padding: 10px 12px;
-    border-radius: var(--r1);
-    background: var(--warn-soft);
-    font-size: 13px;
-  }
-  .manual span {
-    color: var(--ink-2);
   }
   .brow {
     display: flex;

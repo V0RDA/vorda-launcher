@@ -179,6 +179,38 @@ class AppState {
   }
   /** Приглашение принято, а сборки нет: ставим и заходим к другу сразу после установки */
   #joinAfterInstall = new Map<string, { id: string; nick: string }>();
+  /**
+   * 29.11: «Друг поделился сборкой» → поставить и сразу играть. jobId — задание ядра (install_pack или catalog_build),
+   * slug — папка (у своей сборки известна сразу). Запуск — когда задание закончилось без ошибки и сборка не «не запустится».
+   */
+  #launchAfter = new Map<string, string | null>();
+  #buildOff: (() => void) | null = null;
+  launchAfterInstall(jobId: string, slug: string | null, via: 'install' | 'build') {
+    this.#launchAfter.set(jobId, slug);
+    if (via === 'build' && !this.#buildOff) {
+      this.#buildOff = () => {};
+      void import('../bridge/content').then(async ({ contentApi }) => {
+        const api = await contentApi();
+        this.#buildOff = await api.onBuild((p) => {
+          if (!p.finished || !this.#launchAfter.has(p.jobId)) return;
+          const s = this.#launchAfter.get(p.jobId) ?? p.slug;
+          this.#launchAfter.delete(p.jobId);
+          void this.refreshLibrary().then(() => {
+            const fatal = (p.verify as { verdict?: string } | undefined)?.verdict === 'fatal';
+            if (p.error || fatal || !s) {
+              toasts.error('Сборка друга встала не целиком', p.error ?? 'Лаунчер нашёл проблему с модами — открой сборку, там подсказка.', s ? { label: 'Открыть', run: () => router.go({ name: 'instance', slug: s, tab: 'content' }) } : undefined);
+              return;
+            }
+            const ok = p.results.filter((r) => r.ok).length;
+            toasts.ok('Сборка друга готова', `Поставили ${ok} из ${p.results.length}. Запускаем игру…`);
+            this.selected = s;
+            void this.launch(s);
+          });
+        });
+      });
+    }
+  }
+
   installThenJoin(packId: string, packName: string, host: { id: string; nick: string }) {
     this.#joinAfterInstall.set(packId, host);
     void this.install(packId, packName);
@@ -271,6 +303,16 @@ class AppState {
       this.verdicts[slug] = p.verdict;
       if (p.verdict.level === 'fatal')
         toasts.error(`Установлено, но не запустится`, p.verdict.issues[0]?.title ?? 'Ядро нашло проблемы с модами', { label: 'Разобраться', run: () => router.go({ name: 'instance', slug, tab: 'content' }) });
+    }
+    if (p.done && !p.error && p.jobId && this.#launchAfter.has(p.jobId)) {
+      const known = this.#launchAfter.get(p.jobId);
+      this.#launchAfter.delete(p.jobId);
+      void this.refreshLibrary().then(() => {
+        const s = known ?? p.slug ?? this.library.find((i) => i.packId === p.id)?.slug ?? null;
+        if (!s || p.verdict?.level === 'fatal') return;
+        this.selected = s;
+        void this.launch(s);
+      });
     }
     if (p.done && !p.error) {
       const host = this.#joinAfterInstall.get(p.id);

@@ -2392,30 +2392,71 @@ fn party_leave(core: Core_<'_>, party_id: String) {
     core.emit("vorda:party", Value::Null);
 }
 
-/// «Поделиться» своей сборкой: рецепт для POST pack-links. Моды, ресурспаки и шейдеры, найденные на Modrinth
-/// по SHA-1, — в `items`; остальное (свои файлы, CurseForge) — в `manual` по имени файла.
+/// Сборка с CurseForge или Modrinth целиком (не из каталога VORDA): друг ставит ту же сборку тем же файлом.
+/// 29.11: раньше «Поделиться» давало /discover/cf-<id> — такой страницы на сайте нет, и в лаунчере по ней ничего не находилось.
+pub fn share_catalog(manifest: &serde_json::Map<String, Value>) -> Option<Value> {
+    let source = manifest.get("source").and_then(Value::as_str)?;
+    let scalar = |v: Option<&Value>| v.and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_u64().map(|n| n.to_string())));
+    let name: String = manifest.get("name").and_then(Value::as_str).unwrap_or("Сборка").chars().take(60).collect();
+    let project = scalar(manifest.get("projectId"))?;
+    let file = scalar(manifest.get("fileId")).or_else(|| scalar(manifest.get("versionId")));
+    match source {
+        "curseforge" => {
+            let pid = project.parse::<u64>().ok().filter(|n| (1..100_000_000).contains(n))?;
+            let fid = file.and_then(|f| f.parse::<u64>().ok()).filter(|n| (1..2_000_000_000).contains(n));
+            Some(json!({"kind": "catalog", "name": name, "source": "curseforge", "projectId": pid, "fileId": fid}))
+        }
+        "modrinth" => {
+            let ok = |s: &str| (6..=12).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric());
+            let fid = file.filter(|f| ok(f));
+            ok(&project).then(|| json!({"kind": "catalog", "name": name, "source": "modrinth", "projectId": project, "fileId": fid}))
+        }
+        _ => None,
+    }
+}
+
+/// Вид файла для сайта (site/lib/service.mjs cleanSharedPack): mod | resourcepack | shader. 29.11: ядро слало
+/// «shaderpack», сайт отвечал «Проверь список модов» — своей сборкой с шейдером поделиться было нельзя.
+pub fn share_kind(kind: content::ContentKind) -> &'static str {
+    match kind {
+        content::ContentKind::Resourcepacks => "resourcepack",
+        content::ContentKind::Shaderpacks => "shader",
+        _ => "mod",
+    }
+}
+
+/// «Поделиться» сборкой: рецепт для POST pack-links. Сборка CurseForge/Modrinth целиком — `kind: catalog` (тот же файл).
+/// Своя — `kind: custom`: моды, ресурспаки и шейдеры, найденные на Modrinth по SHA-1, — в `items`; остальное (свои
+/// файлы, CurseForge) — в `manual` по имени файла.
 #[tauri::command]
 async fn pack_share_recipe(core: Core_<'_>, slug: String) -> Res<Value> {
     let core = core.inner().clone();
-    let (manifest, files) = blocking(move || {
+    let layout = core.layout()?;
+    let s = slug.clone();
+    let manifest = blocking(move || library::read_manifest(&library::instance_dir(&layout, &s)?)).await?;
+    if let Some(pack) = share_catalog(&manifest) {
+        return Ok(json!({"pack": pack, "manual": []}));
+    }
+    let loader = runtime::parse_loader_spec(manifest.get("loader").and_then(Value::as_str)).ok().flatten().map(|(k, _)| k.id().to_string()).unwrap_or_else(|| "vanilla".into());
+    let files = blocking(move || {
         let dir = library::instance_dir(&core.layout()?, &slug)?;
-        let manifest = library::read_manifest(&dir)?;
         let mut files = Vec::new();
-        for (kind, label) in [(content::ContentKind::Mods, "mod"), (content::ContentKind::Resourcepacks, "resourcepack"), (content::ContentKind::Shaderpacks, "shaderpack")] {
+        for kind in [content::ContentKind::Mods, content::ContentKind::Resourcepacks, content::ContentKind::Shaderpacks] {
             for item in content::list(&dir, kind).unwrap_or_default().into_iter().filter(|i| i.enabled) {
                 let path = dir.join(kind.folder()).join(&item.file);
                 if let Some(sha1) = util::sha1_file(&path) {
-                    files.push((label, item.name, item.file, sha1));
+                    files.push((share_kind(kind), item.name, item.file, sha1));
                 }
             }
         }
-        Ok((manifest, files))
+        Ok(files)
     })
     .await?;
     let mut found: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let hashes: Vec<&String> = files.iter().map(|f| &f.3).collect();
     for chunk in hashes.chunks(100) {
-        let Ok(response) = net::client().post("https://api.modrinth.com/v2/version_files").json(&json!({"hashes": chunk, "algorithm": "sha1"})).send().await else { break };
+        let request = net::client().post("https://api.modrinth.com/v2/version_files").json(&json!({"hashes": chunk, "algorithm": "sha1"})).timeout(std::time::Duration::from_secs(40));
+        let Ok(response) = request.send().await else { break };
         if !response.status().is_success() {
             continue;
         }
@@ -2428,17 +2469,29 @@ async fn pack_share_recipe(core: Core_<'_>, slug: String) -> Res<Value> {
     }
     let mut items = Vec::new();
     let mut manual = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (kind, name, file, sha1) in &files {
         match found.get(sha1) {
-            Some(project) => items.push(json!({"projectId": project, "source": "modrinth", "kind": kind, "name": name})),
+            // один проект — одна строка (две версии одного мода в папке друг не поставит дважды)
+            Some(project) if seen.insert(project.clone()) => items.push(json!({"projectId": project, "source": "modrinth", "kind": kind, "name": name})),
+            Some(_) => {}
             None => manual.push(file.clone()),
         }
     }
-    let loader = runtime::parse_loader_spec(manifest.get("loader").and_then(Value::as_str)).ok().flatten().map(|(k, _)| k.id().to_string()).unwrap_or_else(|| "vanilla".into());
+    if items.is_empty() {
+        let why = if !files.is_empty() {
+            "Не нашли моды сборки на Modrinth (нет связи с Modrinth или моды добавлены файлами). Проверь интернет и попробуй ещё раз."
+        } else if loader == "vanilla" {
+            "Это чистый Minecraft — другу хватит выбрать ту же версию в «Собрать свою»."
+        } else {
+            "В сборке пока нет модов — делиться нечем."
+        };
+        return Err(why.into());
+    }
     Ok(json!({
         "pack": {
             "kind": "custom",
-            "name": manifest.get("name").and_then(Value::as_str).unwrap_or("Сборка"),
+            "name": manifest.get("name").and_then(Value::as_str).unwrap_or("Сборка").chars().take(60).collect::<String>(),
             "minecraft": manifest.get("minecraft").and_then(Value::as_str).unwrap_or_default(),
             "loader": loader,
             "items": items,
@@ -3014,6 +3067,14 @@ mod tests {
         assert_eq!(parse_deep_link("vorda://join/playvorda.ru:25601").unwrap()["server"], "playvorda.ru:25601");
         assert_eq!(parse_deep_link("vorda://invite/AbC-12").unwrap()["kind"], "invite");
         assert_eq!(parse_deep_link("vorda://share/AbCdEfGhIjKlMnOpQr_-12").unwrap()["code"], "AbCdEfGhIjKlMnOpQr_-12");
+        // 29.11: сборка CurseForge/Modrinth уходит другу целиком; вид шейдера — как ждёт сайт
+        let m = |v: Value| v.as_object().cloned().unwrap();
+        assert_eq!(share_catalog(&m(json!({"name":"All the Mods","source":"curseforge","projectId":"925200","fileId":5961034}))).unwrap(), json!({"kind":"catalog","name":"All the Mods","source":"curseforge","projectId":925200,"fileId":5961034}));
+        assert_eq!(share_catalog(&m(json!({"name":"Fabulously Optimized","source":"modrinth","projectId":"1KVo5zza","versionId":"xYz12345"}))).unwrap()["fileId"], "xYz12345");
+        assert!(share_catalog(&m(json!({"name":"Своя","source":"vorda-custom"}))).is_none());
+        assert!(share_catalog(&m(json!({"source":"curseforge","projectId":"x"}))).is_none());
+        assert!(share_catalog(&m(json!({"source":"modrinth","projectId":"../evil"}))).is_none());
+        assert_eq!((share_kind(content::ContentKind::Shaderpacks), share_kind(content::ContentKind::Resourcepacks), share_kind(content::ContentKind::Mods)), ("shader", "resourcepack", "mod"));
         for bad in ["https://pack/x", "vorda://pack/../x", "vorda://evil/x", "vorda://join/bad host", "vorda://pack/", "vorda://share/short", "vorda://share/AbCdEfGhIjKlMnOpQr.-12"] {
             assert!(parse_deep_link(bad).is_none(), "{bad}");
         }

@@ -39,6 +39,10 @@ class VoiceState {
   startedAt = $state<number | null>(null);
   /** Окно голосового свёрнуто в маленькую плашку */
   compact = $state(false);
+  /** Сайт включил голос (VOICE_ENABLED). Нет — voice/* отвечает 404: голос нигде не показываем, перепроверяем раз в 10 мин. */
+  available = $state(true);
+  #checkedAt = 0;
+  #relayWarned = false;
 
   #token: string | null = null;
   #after = 0;
@@ -105,7 +109,11 @@ class VoiceState {
 
   // ---------------------------------------------------------------- действия игрока
 
-  async call(friendIds: string[]) {
+  async call(friendIds: string[], fromGame = false) {
+    if (!this.available) {
+      toasts.show({ title: 'Голосовой скоро', text: 'Звонки друзьям включатся вместе с обновлением сайта VORDA.', icon: 'phone' });
+      return;
+    }
     if (!app.account) {
       toasts.error('Войди в аккаунт VORDA', 'Голосовой — между аккаунтами VORDA: войди в Настройках → Аккаунт.');
       return;
@@ -120,7 +128,7 @@ class VoiceState {
       }
       await this.#prepareMic();
       const r = await voiceApi.call(friendIds);
-      await this.#enter(r.room, r.token);
+      await this.#enter(r.room, r.token, fromGame);
       sfx('open');
     } catch (e) {
       this.#fail(e);
@@ -144,7 +152,7 @@ class VoiceState {
     }
   }
 
-  async answer(ring: Ring, accept: boolean) {
+  async answer(ring: Ring, accept: boolean, fromGame = false) {
     this.rings = this.rings.filter((r) => r.roomId !== ring.roomId);
     if (!accept) {
       void voiceApi.answer(ring.roomId, false).catch(() => undefined);
@@ -157,7 +165,7 @@ class VoiceState {
       if (this.inRoom) await this.leave(true);
       await this.#prepareMic();
       const r = await voiceApi.answer(ring.roomId, true);
-      if (r.room && r.token) await this.#enter(r.room, r.token);
+      if (r.room && r.token) await this.#enter(r.room, r.token, fromGame);
       sfx('ready');
     } catch (e) {
       this.#fail(e);
@@ -254,12 +262,17 @@ class VoiceState {
     }
   }
 
-  async #enter(room: Room, token: string) {
+  /**
+   * fromGame — звонок начат или принят командой из игры (мост call). Любой мод сборки может слать эти команды
+   * (аудит G28-7), поэтому микрофон тогда выключен: включить его — кнопкой в лаунчере или в оверлее VORDA Nexus.
+   */
+  async #enter(room: Room, token: string, fromGame = false) {
     this.#token = token;
     this.#after = 0;
     this.room = room;
     this.startedAt = Date.now();
-    this.muted = false;
+    this.muted = fromGame;
+    if (fromGame) toasts.show({ title: 'Голосовой из игры', text: 'Микрофон пока выключен — включи его в оверлее VORDA Nexus или здесь.', icon: 'phone' });
     this.deaf = false;
     this.#hub?.setDeaf(false);
     this.#ice ??= await voiceApi.ice();
@@ -331,6 +344,16 @@ class VoiceState {
     for (const m of joined.values()) {
       if (this.#peers.has(m.id)) continue;
       const roomId = room.id;
+      // Незнакомец (лобби, друг друга): только через TURN. Нет TURN у сайта — соединиться нельзя, честно говорим.
+      const relay = m.relay === true;
+      if (relay && !this.#ice.some((s) => (Array.isArray(s.urls) ? s.urls : [s.urls]).some((u) => /^turns?:/.test(u)))) {
+        this.phases = { ...this.phases, [m.id]: 'failed' };
+        if (!this.#relayWarned) {
+          this.#relayWarned = true;
+          toasts.error('Не соединиться', `С ${m.nickname} — только через сервер-посредник VORDA, а он сейчас недоступен.`);
+        }
+        continue;
+      }
       const peer = new VoicePeer(me, m.id, this.#ice, this.#track, {
         signal: async (kind, data) => {
           if (this.#token && this.room?.id === roomId) await voiceApi.signal(roomId, this.#token, m.id, kind, data);
@@ -340,7 +363,7 @@ class VoiceState {
           this.phases = { ...this.phases, [m.id]: p };
           if (p === 'connected') sfx('notify', true);
         },
-      });
+      }, relay);
       this.#peers.set(m.id, { peer, joinedAt: m.joinedAt });
       void peer.start().catch(() => undefined);
     }
@@ -351,12 +374,13 @@ class VoiceState {
       const negotiating = [...this.#peers.values()].some(({ peer }) => peer.phase !== 'connected');
       await wait(pollDelay({ inRoom: this.inRoom, negotiating, ringing: this.rings.length > 0, hidden: document.hidden }));
       // Свёрнутый лаунчер не засыпает, пока идёт разговор, и — если игрок разрешил — пока идёт игра (звонок дойдёт до мода).
-      void keepAwake('voice', this.inRoom || (this.settings.ringInGame && !!app.account && app.game.state === 'running'));
+      void keepAwake('voice', this.inRoom || (this.available && this.settings.ringInGame && !!app.account && app.game.state === 'running'));
       if (!app.account) {
         if (this.inRoom) await this.leave(true);
         this.rings = [];
         continue;
       }
+      if (!this.available && Date.now() - this.#checkedAt < 600_000) continue;
       try {
         if (this.inRoom && this.room && this.#token) await this.#pollRoom(this.room.id, this.#token);
         else await this.#pollState();
@@ -373,7 +397,16 @@ class VoiceState {
   }
 
   async #pollState() {
-    const s = await voiceApi.state();
+    this.#checkedAt = Date.now();
+    let s: Awaited<ReturnType<typeof voiceApi.state>>;
+    try {
+      s = await voiceApi.state();
+    } catch (e) {
+      // «Раздел не найден» — голос выключен на сайте (VOICE_ENABLED); сеть пропала — это не он
+      if (e instanceof VoiceError && e.status === 404) this.available = false;
+      throw e;
+    }
+    this.available = true;
     const fresh = s.rings.filter((r) => !this.#lastRingIds.has(r.roomId));
     this.rings = s.rings;
     this.#lastRingIds = new Set(s.rings.map((r) => r.roomId));
@@ -410,9 +443,9 @@ class VoiceState {
     if (c.action === 'mute') return this.toggleMute();
     if (c.action === 'deafen') return this.toggleDeaf();
     if (c.action === 'hangup') return this.leave();
-    if (c.action === 'accept' && this.rings[0]) return this.answer(this.rings[0], true);
+    if (c.action === 'accept' && this.rings[0]) return this.answer(this.rings[0], true, true);
     if (c.action === 'decline' && this.rings[0]) return this.answer(this.rings[0], false);
-    if (c.action === 'start') return this.call([c.userId]);
+    if (c.action === 'start') return this.call([c.userId], true);
   }
 
   #fail(e: unknown) {

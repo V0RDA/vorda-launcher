@@ -10,6 +10,9 @@ export interface Hooks {
   phase(p: Phase): void;
 }
 
+/** «raddr <мой адрес> rport <порт>» → нули: адрес нужен только для статистики, не для соединения. */
+export const stripRaddr = (candidate: string) => candidate.replace(/ raddr \S+ rport \d+/,' raddr 0.0.0.0 rport 0');
+
 export class VoicePeer {
   readonly pc: RTCPeerConnection;
   readonly isOfferer: boolean;
@@ -26,14 +29,18 @@ export class VoicePeer {
     iceServers: RTCIceServer[],
     track: MediaStreamTrack,
     private hooks: Hooks,
+    /** Незнакомец (лобби, друг друга): только через TURN — он не узнает мой IP (аудит G28-6). */
+    readonly relay = false,
   ) {
     this.isOfferer = offerer(me, peerId) === me;
-    this.pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require' });
+    this.pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require', iceTransportPolicy: relay ? 'relay' : 'all' });
     this.pc.addTransceiver(track, { direction: 'sendrecv' });
     this.pc.ontrack = (e) => this.hooks.track(e.streams[0] ?? new MediaStream([e.track]));
     this.pc.onicecandidate = (e) => {
       if (!e.candidate) return;
-      this.#outbox.push(e.candidate.toJSON());
+      const c = e.candidate.toJSON();
+      // relay-кандидат несёт в raddr мой внешний адрес — незнакомцу он не нужен для соединения (сайт тоже вырезает)
+      this.#outbox.push(this.relay && c.candidate ? { ...c, candidate: stripRaddr(c.candidate) } : c);
       this.#flush ??= setTimeout(() => void this.#send(), 250);
     };
     this.pc.onconnectionstatechange = () => {

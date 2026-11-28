@@ -7,6 +7,9 @@
   import { CHAT_MAX, isMine } from '../bridge';
   import { chat } from '../state/chat.svelte';
   import { sfx } from '../sound/audio';
+  import { packLinkIn } from '../logic/sharedPack';
+  import { links } from '../state/links.svelte';
+  import { router } from '../state/router.svelte';
 
   let text = $state('');
   let list = $state<HTMLElement>();
@@ -61,6 +64,10 @@
           {#if i === 0 || day(m.createdAt) !== day(chat.messages[i - 1].createdAt)}<div class="day">{day(m.createdAt)}</div>{/if}
           <div class="msg" class:mine={isMine(m, peer.id)}>
             <p>{m.text}</p>
+            <!-- 29.11: ссылка на сборку — кнопка, без браузера: окно «Друг поделился сборкой» → поставить и играть -->
+            {#if packLinkIn(m.text)}{@const l = packLinkIn(m.text)!}
+              <button class="btn sm fx tight open" onclick={() => (l.kind === 'share' ? (links.share = l.code) : router.go({ name: 'pack', id: l.id }))}><Icon name="download" size={14} />Открыть сборку</button>
+            {/if}
             <span class="t">{time(m.createdAt)}{#if isMine(m, peer.id)}<Icon name={m.readAt ? 'check' : 'clock'} size={11} />{/if}</span>
           </div>
         {/each}
@@ -127,6 +134,9 @@
     border-radius: 14px 14px 4px 14px;
     background: var(--ac-soft);
     box-shadow: inset 0 0 0 1px var(--ac-line);
+  }
+  .msg .open {
+    margin: 6px 0 2px;
   }
   .msg p {
     margin: 0;

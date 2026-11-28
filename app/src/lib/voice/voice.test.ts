@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS, Vad, cleanSettings, clampVolume, levelDb, offerer, overlaySnapshot, peerTitle, pollDelay, transmitting, tuneOpus } from './engine';
 import { awakeReasons, keepAwake } from '../state/awake';
+import { stripRaddr } from './rtc';
 
 const src = (p: string) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8');
 
@@ -90,6 +91,14 @@ describe('голосовой: логика', () => {
   });
 });
 
+describe('G28-6: незнакомцу — без своего адреса', () => {
+  it('raddr relay-кандидата обнуляется', () => {
+    expect(stripRaddr('candidate:3 1 udp 41885439 203.0.113.5 3478 typ relay raddr 85.10.20.30 rport 50001 generation 0')).toBe(
+      'candidate:3 1 udp 41885439 203.0.113.5 3478 typ relay raddr 0.0.0.0 rport 0 generation 0',
+    );
+  });
+});
+
 describe('«не засыпать»: голосовой и «Смотреть друга» не выключают друг друга', () => {
   it('причины складываются', async () => {
     await keepAwake('watch', true);
@@ -103,7 +112,8 @@ describe('«не засыпать»: голосовой и «Смотреть д
 
 describe('голосовой закрыт флагом сборки', () => {
   it('страницы и App не импортируют голосовой статически — только loadVoice*/import type', () => {
-    expect(src('./flag.ts')).toMatch(/VOICE_ON: boolean = import\.meta\.env\.VITE_VORDA_VOICE === '1'/);
+    // с 2.0.1 голос в обычной сборке; выключить при сборке — VITE_VORDA_VOICE=0, на проде — VOICE_ENABLED сайта
+    expect(src('./flag.ts')).toMatch(/VOICE_ON: boolean = import\.meta\.env\.VITE_VORDA_VOICE !== '0'/);
     for (const page of ['../../pages/Friends.svelte', '../../pages/Settings.svelte', '../../App.svelte', '../components/PartyLobby.svelte']) {
       const text = src(page);
       expect(text, page).not.toMatch(/^\s*import (?!type)[^;]*voice\/(voice\.svelte|VoiceDock|VoiceSettings|rtc|audio|api)/m);

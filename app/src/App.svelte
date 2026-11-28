@@ -283,6 +283,9 @@
     {#if ui.optimize}
       {#await import('./lib/shell/Optimize.svelte') then M}<M.default slug={ui.optimize} />{/await}
     {/if}
+    {#if ui.sharePack}
+      {#await import('./lib/shell/SharePack.svelte') then M}<M.default slug={ui.sharePack} />{/await}
+    {/if}
     <!-- Сборщик своей сборки и «Из каталога» (сессия каталога контента) -->
     {#await import('./lib/builder/BuilderHost.svelte') then M}<M.default />{/await}
     <!-- «Смотреть друга»: окно просмотра, «Тебя смотрят», запросы (docs/features/watch.md) -->
