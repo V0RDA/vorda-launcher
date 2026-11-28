@@ -1895,7 +1895,7 @@ pub const ALTERNATIVES: &[&[(&str, &str)]] = &[
     &[("sodium", "Sodium"), ("embeddium", "Embeddium")],
     &[("lithium", "Lithium"), ("canary", "Canary")],
     &[("iris", "Iris Shaders"), ("oculus", "Oculus")],
-    &[("dynamic-fps", "Dynamic FPS"), ("fpsreducer", "FPS Reducer")],
+    &[("dynamic-fps", "Dynamic FPS"), ("fps-reducer", "FPS Reducer")],
     &[("immediatelyfast", "ImmediatelyFast"), ("exordium", "Exordium")],
     &[("mouse-tweaks", "Mouse Tweaks"), ("inventory-profiles-next", "Inventory Profiles Next")],
     &[("sophisticated-backpacks", "Sophisticated Backpacks"), ("travelersbackpack", "Traveler's Backpack")],
@@ -1905,6 +1905,25 @@ pub const ALTERNATIVES: &[&[(&str, &str)]] = &[
     &[("farmers-delight", "Farmer's Delight"), ("farmers-delight-refabricated", "Farmer's Delight Refabricated")],
     &[("appleskin", "AppleSkin"), ("overflowing-bars", "Overflowing Bars")],
 ];
+
+/// Неизменяемые id проектов Modrinth для аналогов (сверено с api.modrinth.com 28.11). Ставим и ищем версии только по id:
+/// слаг может занять или перехватить кто угодно — у «fpsreducer» владельца не было вовсе, и его jar встал бы сам у всех,
+/// кому не подошёл Dynamic FPS (аудит 28.11, G28-3). Нет id — аналог не ставится.
+pub const ALTERNATIVE_IDS: &[(&str, &str)] = &[
+    ("jei", "u6dRKJwZ"), ("emi", "fRiHVvU7"), ("rei", "nfn13YXA"), ("xaeros-minimap", "1bokaNcj"), ("journeymap", "lfHFW1mp"),
+    ("xaeros-world-map", "NcUtCpym"), ("jade", "nvQzSEkH"), ("wthit", "6AQIaxuO"), ("sodium", "AANobbMI"), ("embeddium", "sk9rgfiA"),
+    ("lithium", "gvQqBUqZ"), ("canary", "qa2H4BS9"), ("iris", "YL57xq9U"), ("oculus", "GchcoXML"), ("dynamic-fps", "LQ3K71Q1"),
+    ("fps-reducer", "iZ10HXDj"), ("immediatelyfast", "5ZwdcRci"), ("exordium", "DynYZEae"), ("mouse-tweaks", "aC3cM3Vq"),
+    ("inventory-profiles-next", "O7RBXm3n"), ("sophisticated-backpacks", "TyCTlI4b"), ("travelersbackpack", "rlloIFEV"),
+    ("gravestone-mod", "RYtXKJPr"), ("corpse", "WrpuIfhw"), ("universal-graves", "yn9u3ypm"), ("waystones", "LOpKHB2A"),
+    ("fwaystones", "sTZr7NVo"), ("create", "LNytGWDc"), ("create-fabric", "Xbc0uyRg"), ("farmers-delight", "R2OftAxM"),
+    ("farmers-delight-refabricated", "7vxePowz"), ("appleskin", "EsAfCjCV"), ("overflowing-bars", "XD7XOrAF"),
+];
+
+/// Закреплённый id проекта аналога по его слагу из таблицы.
+pub fn alternative_id(slug: &str) -> Option<&'static str> {
+    ALTERNATIVE_IDS.iter().find(|(s, _)| *s == slug).map(|(_, id)| *id)
+}
 
 /// Аналоги мода по его slug (сам мод — не в списке), в порядке строки таблицы.
 pub fn alternatives_of(slug: &str) -> Vec<(&'static str, &'static str)> {
@@ -2120,7 +2139,8 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
             continue;
         }
         for (slug, title) in alts {
-            let key = format!("mr:{slug}");
+            let Some(id) = alternative_id(slug) else { continue };
+            let key = format!("mr:{id}");
             let Ok(list) = meta.versions(&key, Kind::Mod, target).await else { continue };
             if let Some(v) = best_version(&list, Kind::Mod, target) {
                 let version = Some(v.number.clone()).filter(|n| !n.is_empty()).or_else(|| Some(v.name.clone()));
@@ -2724,6 +2744,7 @@ pub async fn build(dir: &Path, items: &[ItemRef], target: &Target, accounts: &Ac
             let slug = live.names(std::slice::from_ref(&item.key)).await.get(&item.key).map(|(_, s)| s.clone()).unwrap_or_default();
             let why = outcome.as_ref().err().map(|e| short_reason(e)).unwrap_or_default();
             for (alt, alt_title) in alternatives_of(&slug) {
+                let Some(alt) = alternative_id(alt) else { continue };
                 state.current = Some(format!("{title} → {alt_title}"));
                 progress(&state);
                 if let Ok(r) = modinstall::install(dir, modinstall::ModSource::Modrinth { project_id: alt.into() }, accounts, cancel).await {
@@ -3961,6 +3982,8 @@ mod tests {
         };
         add("mr:JEI", "jei", "Just Enough Items", vec![ver("mr:JEI", &["forge"], &["1.20.1"], &[])]);
         add("mr:EMIX", "emi", "EMI", vec![ver("mr:EMIX", &["fabric"], &["1.20.1"], &[])]);
+        // Аналог ищется по закреплённому id проекта (G28-3), а не по слагу.
+        f.versions.insert("mr:fRiHVvU7".to_string(), vec![ver("mr:EMIX", &["fabric"], &["1.20.1"], &[])]);
         let fabric = target("1.20.1", "fabric");
         let p = run(plan_with(&f, &fabric, &items(&[("mr:jei", Kind::Mod)]), &HashSet::new()));
         assert_eq!(p.items[0].status, "no");
@@ -3975,6 +3998,15 @@ mod tests {
         assert_eq!(alternatives_of("jei"), vec![("emi", "EMI"), ("rei", "Roughly Enough Items")]);
         assert_eq!(alternatives_of("JourneyMap").len(), 2, "JourneyMap — аналог и мини-карты, и карты мира");
         assert!(alternatives_of("controlling").is_empty());
+        // G28-3: у каждого аналога — закреплённый id Modrinth (8 знаков base62), ставим только по нему.
+        for row in ALTERNATIVES {
+            for (slug, _) in row.iter() {
+                let id = alternative_id(slug).unwrap_or_else(|| panic!("нет id для {slug}"));
+                assert!(id.len() == 8 && id.bytes().all(|b| b.is_ascii_alphanumeric()), "{slug}: {id}");
+            }
+        }
+        assert_eq!(alternative_id("fps-reducer"), Some("iZ10HXDj"));
+        assert_eq!(alternative_id("fpsreducer"), None, "свободный слаг не ставится");
         assert_eq!(short_reason("Сборка не изменена: Fabric API требует Java >=25, а в сборке 21. JEI требует …"), "Fabric API требует Java >=25, а в сборке 21");
     }
 

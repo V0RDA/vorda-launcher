@@ -10,6 +10,9 @@ on:
     paths: ["app/**", ".github/workflows/launcher.yml"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: launcher-${{ github.ref }}
   cancel-in-progress: true

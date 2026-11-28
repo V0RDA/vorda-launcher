@@ -1,9 +1,15 @@
 //! Сеть: один общий HTTP-клиент, белый список хостов, проверка SHA-1/SHA-256, отмена.
 //!
 //! Устойчивость загрузок (по данным прода: большинство сбоев — обрывы и таймауты у игроков, а не у хостов):
-//! - соединение — 10 с, тишина в ответе — 45 с, общего таймаута на файл нет;
+//! - соединение — 10 с, заголовки файла — 20 с, тишина в теле файла — 15 с (в РФ ТСПУ «замораживает» соединения
+//!   с Cloudflare/Fastly/CloudFront после ~16 КБ: раньше на каждом таком файле ждали 45 с), общего таймаута нет;
+//! - медленный источник (после 10 с меньше 32 КБ/с, осталось больше 2 МБ) бросается и файл докачивается с другого
+//!   (до 2 раз на файл, только если есть другой хост);
 //! - до 6 попыток на файл: пауза min(30 с, 2ⁿ с) + случайные 0–50 %, Retry-After уважается;
-//! - предел потоков на хост (CDN Mojang и модов — 6, maven загрузчиков — 3), три обрыва подряд — вдвое меньше;
+//! - предел потоков на хост (CDN Mojang — 10, свой сервер — 8, CDN модов — 6, maven — 3), три обрыва подряд — вдвое меньше;
+//! - зеркало VORDA должно подписывать ответы заголовком `x-vorda-mirror`; без него хост до конца сессии идёт без зеркала
+//!   (на 28.11 `/mirror/` на проде отвечает 404 — лаунчер больше не тратит на это попытки и паузы);
+//! - CurseForge: edge.forgecdn.net ↔ mediafilez.forgecdn.net (второй CDN самого CurseForge, своё зеркало запрещено их правилами);
 //! - упавшие файлы пачки идут во второй проход, а не отменяют всю пачку;
 //! - докачка с места обрыва по `Range`;
 //! - после первого обрыва или таймаута файл и все следующие файлы с этого хоста автоматически идут
@@ -31,6 +37,20 @@ pub const USER_AGENT: &str = concat!("VORDA-Launcher/", env!("CARGO_PKG_VERSION"
 pub const SITE: &str = "https://playvorda.ru";
 pub const OFFLINE: &str = "Нет соединения. Проверь интернет и повтори.";
 const ATTEMPTS: usize = 6;
+/// Тишина в теле файла дольше этого — соединение «заморожено» (ТСПУ в РФ с 2025 г. обрезает соединения
+/// с Cloudflare/Fastly/CloudFront после ~16 КБ: данных больше нет, но и обрыва нет). Раньше ждали 45 с на файл.
+const STALL: Duration = Duration::from_secs(15);
+/// Ожидание заголовков ответа на файл.
+const HEADERS_WAIT: Duration = Duration::from_secs(20);
+/// Медленный источник: после SLOW_GRACE средняя скорость ниже SLOW_MIN_BPS, а осталось больше SLOW_MIN_LEFT —
+/// переходим на другой источник (докачка по Range, скачанное не теряется). Не больше SLOW_SWITCHES раз на файл.
+const SLOW_GRACE: Duration = Duration::from_secs(10);
+const SLOW_MIN_BPS: u64 = 32 * 1024;
+const SLOW_MIN_LEFT: u64 = 2 * 1024 * 1024;
+const SLOW_SWITCHES: usize = 2;
+/// Заголовок, которым настоящее зеркало VORDA подписывает ответы. Без него ответ `/mirror/…` — это не зеркало
+/// (например, страница 404 сайта), и зеркало для этого хоста до конца сессии пропускается.
+pub const MIRROR_HEADER: &str = "x-vorda-mirror";
 
 /// Хосты, с которых ядро вообще что-то скачивает. Всё остальное отклоняется ещё до запроса.
 pub fn allowed_host(host: &str) -> bool {
@@ -89,7 +109,7 @@ pub fn client() -> &'static Client {
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(45))
-            .pool_max_idle_per_host(8)
+            .pool_max_idle_per_host(16)
             .redirect(redirect::Policy::custom(|attempt| {
                 let ok = attempt.previous().len() < 6
                     && (attempt.url().scheme() == "https" || local_test(attempt.url()))
@@ -103,17 +123,19 @@ pub fn client() -> &'static Client {
 
 // ---------- Зеркала ----------
 
-/// Хосты, которые сайт VORDA зеркалирует (`/mirror/<хост>/<путь>`).
+/// Хосты, которые сайт VORDA может зеркалировать (`/mirror/<хост>/<путь>`). Какие из них сервер правда отдаёт,
+/// решает сервер: ответ без заголовка [`MIRROR_HEADER`] выключает зеркало для этого хоста (docs/handoff/ru-speed.md).
+/// CurseForge здесь нет: его правила запрещают раздавать файлы мимо их CDN. Для него — второй CDN самого CurseForge.
 pub const MIRRORED: &[&str] = &[
     "piston-meta.mojang.com", "piston-data.mojang.com", "launchermeta.mojang.com", "libraries.minecraft.net",
     "resources.download.minecraft.net", "maven.minecraftforge.net", "files.minecraftforge.net", "maven.neoforged.net",
     "meta.fabricmc.net", "maven.fabricmc.net", "meta.quiltmc.org", "maven.quiltmc.org", "cdn.modrinth.com",
-    "edge.forgecdn.net", "mediafilez.forgecdn.net",
 ];
 
 const BMCLAPI: &str = "https://bmclapi2.bangbang93.com";
 
 static MIRROR_FIRST: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static MIRROR_ABSENT: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static MIRROR_USED: AtomicBool = AtomicBool::new(false);
 
 /// Своё зеркало VORDA (доверенное: можно и для метаданных без хэша).
@@ -123,6 +145,51 @@ pub fn mirror_url(url: &Url) -> Option<String> {
         let query = url.query().map(|q| format!("?{q}")).unwrap_or_default();
         format!("{SITE}/mirror/{host}{}{query}", url.path())
     })
+}
+
+/// Адрес зеркала VORDA → хост оригинала (`https://playvorda.ru/mirror/<хост>/…` → `<хост>`).
+fn vorda_mirror_host(source: &str) -> Option<String> {
+    let rest = source.strip_prefix(SITE)?.strip_prefix("/mirror/")?;
+    Some(rest.split('/').next()?.to_ascii_lowercase())
+}
+
+/// Второй CDN того же CurseForge (тот же путь, тот же файл): edge.forgecdn.net ↔ mediafilez.forgecdn.net.
+/// Это не чужое зеркало, а сам CurseForge, поэтому годится и для файлов без хэша.
+pub fn alt_url(url: &Url) -> Option<String> {
+    let other = match url.host_str()?.to_ascii_lowercase().as_str() {
+        "edge.forgecdn.net" => "mediafilez.forgecdn.net",
+        "mediafilez.forgecdn.net" => "edge.forgecdn.net",
+        _ => return None,
+    };
+    let mut alt = url.clone();
+    alt.set_host(Some(other)).ok()?;
+    Some(alt.to_string())
+}
+
+fn mirror_absent(host: &str) -> bool {
+    MIRROR_ABSENT.lock().ok().is_some_and(|set| set.as_ref().is_some_and(|s| s.contains(host)))
+}
+
+/// Зеркало VORDA ответило не как зеркало (нет заголовка) — для этого хоста больше не пробуем.
+fn mark_mirror_absent(host: &str) {
+    if let Ok(mut set) = MIRROR_ABSENT.lock() {
+        set.get_or_insert_with(HashSet::new).insert(host.to_string());
+    }
+}
+
+/// Источник сейчас пропускается (зеркало VORDA для хоста отсутствует).
+fn skipped(source: &str) -> bool {
+    vorda_mirror_host(source).is_some_and(|host| mirror_absent(&host))
+}
+
+/// Ответ пришёл от зеркала VORDA, но без подписи зеркала — это не зеркало. Помечает хост и говорит «не считать».
+fn not_a_mirror(source: &str, response: &reqwest::Response) -> bool {
+    let Some(host) = vorda_mirror_host(source) else { return false };
+    if response.headers().contains_key(MIRROR_HEADER) {
+        return false;
+    }
+    mark_mirror_absent(&host);
+    true
 }
 
 /// Публичное зеркало BMCLAPI. Чужое, поэтому только для файлов с известным хэшем из оригинального манифеста:
@@ -156,11 +223,11 @@ pub fn mirror_used() -> bool {
     MIRROR_USED.load(Ordering::Relaxed)
 }
 
-/// Источники по порядку (6 попыток): оригинал → зеркало VORDA → BMCLAPI, по кругу.
+/// Источники по порядку (6 попыток): оригинал → второй CDN CurseForge → зеркало VORDA → BMCLAPI, по кругу.
 /// Если хост уже подводил в этой сессии — зеркала первыми. BMCLAPI — только при известном хэше.
 fn sources(url: &Url, hashed: bool) -> Vec<(String, bool)> {
     let original = (url.to_string(), false);
-    let mut mirrors: Vec<(String, bool)> = mirror_url(url).into_iter().map(|m| (m, true)).collect();
+    let mut mirrors: Vec<(String, bool)> = alt_url(url).into_iter().chain(mirror_url(url)).filter(|m| !skipped(m)).map(|m| (m, true)).collect();
     if hashed {
         mirrors.extend(bmcl_url(url).map(|m| (m, true)));
     }
@@ -187,11 +254,14 @@ struct HostGate {
 
 static GATES: Mutex<Option<HashMap<String, HostGate>>> = Mutex::new(None);
 
-/// Сколько одновременных загрузок с хоста: CDN Mojang и модов — 6, maven загрузчиков — 3.
+/// Сколько одновременных загрузок с хоста. Ассеты и Java — тысячи файлов по 1–50 КБ, где время уходит на ожидание
+/// ответа, а не на скорость: CDN Mojang (Azure Front Door) — 10 (было 6), свой сервер — 8, CDN модов — 6, maven — 3.
 pub fn host_limit(host: &str) -> usize {
     match host {
         "piston-data.mojang.com" | "piston-meta.mojang.com" | "launchermeta.mojang.com" | "resources.download.minecraft.net"
-        | "libraries.minecraft.net" | "cdn.modrinth.com" | "playvorda.ru" => 6,
+        | "libraries.minecraft.net" => 10,
+        "playvorda.ru" => 8,
+        "cdn.modrinth.com" => 6,
         h if h.ends_with("forgecdn.net") => 6,
         h if h.starts_with("maven.") || h == "files.minecraftforge.net" => 3,
         "bmclapi2.bangbang93.com" => 4,
@@ -368,13 +438,18 @@ pub async fn get_bytes(url: &str, limit: usize, cancel: Option<&Cancel>) -> Res<
         if cancel.is_some_and(Cancel::is_canceled) {
             return Err(CANCELED.into());
         }
-        if skip_original && !via_mirror {
+        if (skip_original && !via_mirror) || skipped(source) {
             continue;
         }
         let host = host_of_text(source);
         let permit = gate(&host).acquire_owned().await.map_err(|_| "Загрузчик недоступен.")?;
         let mut wait_hint = None;
         match client().get(source).send().await {
+            Ok(response) if not_a_mirror(source, &response) => {
+                // Это не зеркало (у сервера нет /mirror для этого хоста) — следующий источник без паузы.
+                drop(permit);
+                continue;
+            }
             Ok(response) if response.status().is_success() => {
                 if response.content_length().is_some_and(|n| n as usize > limit) {
                     return Err(format!("Ответ {host} слишком большой."));
@@ -382,7 +457,12 @@ pub async fn get_bytes(url: &str, limit: usize, cancel: Option<&Cancel>) -> Res<
                 let mut body = Vec::new();
                 let mut stream = response.bytes_stream();
                 let mut failed = None;
-                while let Some(chunk) = stream.next().await {
+                loop {
+                    let Ok(next) = tokio::time::timeout(STALL, stream.next()).await else {
+                        failed = Some("ETIMEDOUT");
+                        break;
+                    };
+                    let Some(chunk) = next else { break };
                     match chunk {
                         Ok(chunk) if body.len() + chunk.len() <= limit => body.extend_from_slice(&chunk),
                         Ok(_) => return Err(format!("Ответ {host} слишком большой.")),
@@ -590,19 +670,23 @@ pub async fn download(url: &str, dest: &Path, expect: &Expect, cancel: &Cancel, 
     let list = sources(&url, expect.hashed());
     let mut last = FetchFailure::net("ECONNRESET", String::new());
     let mut skip_original = false;
+    let mut slow_switches = 0;
     for (attempt, (source, via_mirror)) in list.iter().enumerate() {
         cancel.check()?;
-        if skip_original && !via_mirror {
+        if (skip_original && !via_mirror) || skipped(source) {
             continue;
         }
         let host = host_of_text(source);
+        // Бросать медленный источник есть смысл, только если дальше в списке есть другой хост.
+        let can_switch = slow_switches < SLOW_SWITCHES
+            && list[attempt + 1..].iter().any(|(next, _)| host_of_text(next) != host && !skipped(next));
         let permit = gate(&host).acquire_owned().await.map_err(|_| "Загрузчик недоступен.")?;
-        let outcome = fetch_once(source, &part, expect, cancel, &tick, &counted, &name).await;
+        let outcome = fetch_once(source, &part, expect, cancel, &tick, &counted, &name, can_switch).await;
         drop(permit);
         match outcome {
             Ok(size) => {
                 host_result(&host, false);
-                if *via_mirror {
+                if vorda_mirror_host(source).is_some() {
                     MIRROR_USED.store(true, Ordering::Relaxed);
                 }
                 if let Err(error) = tokio::fs::rename(&part, dest).await {
@@ -617,6 +701,19 @@ pub async fn download(url: &str, dest: &Path, expect: &Expect, cancel: &Cancel, 
             Err(failure) => {
                 if failure.message == CANCELED {
                     return Err(CANCELED.into());
+                }
+                if failure.code == "MIRROR_ABSENT" {
+                    // Зеркала для хоста нет — сразу следующий источник, без паузы и без записи в сбой.
+                    continue;
+                }
+                if failure.code == "SLOW" {
+                    // Источник жив, но слишком медленный: докачиваем остаток с другого, без паузы.
+                    slow_switches += 1;
+                    if !via_mirror {
+                        remember_mirror(&host_of(&url));
+                    }
+                    last = failure;
+                    continue;
                 }
                 host_result(&host, failure.code == "ECONNRESET");
                 if failure.restart {
@@ -698,6 +795,7 @@ async fn fetch_once(
     tick: &(dyn Fn(i64) + Send + Sync),
     counted: &AtomicI64,
     name: &str,
+    can_switch: bool,
 ) -> Result<u64, FetchFailure> {
     let host = host_of_text(source);
     // Докачка: хэшируем уже скачанное и просим остаток.
@@ -726,13 +824,19 @@ async fn fetch_once(
         }
         let host = host.clone();
         async move {
-            request.send().await.map_err(|e| {
-                let code = error_code(&e);
-                FetchFailure::net(code, describe(code, &host))
-            })
+            match tokio::time::timeout(HEADERS_WAIT, request.send()).await {
+                Ok(sent) => sent.map_err(|e| {
+                    let code = error_code(&e);
+                    FetchFailure::net(code, describe(code, &host))
+                }),
+                Err(_) => Err(FetchFailure::net("ETIMEDOUT", describe("ETIMEDOUT", &host))),
+            }
         }
     };
     let mut response = send(have).await?;
+    if not_a_mirror(source, &response) {
+        return Err(FetchFailure { retry: true, network: false, ..FetchFailure::net("MIRROR_ABSENT", format!("на {host} нет зеркала")) });
+    }
     // edge.forgecdn.net (CurseForge) на любой запрос с Range отвечает 404, а без него отдаёт файл: докачать там
     // нельзя. Без этого оборванный мод CurseForge не скачивался ни с одной из 6 попыток (аудит 26.11) — начинаем заново.
     if have > 0 && matches!(response.status().as_u16(), 403 | 404 | 410) {
@@ -790,7 +894,15 @@ async fn fetch_once(
         .map_err(|e| FetchFailure::disk(format!("не удалось записать {name} ({e})")))?;
     let mut size = have;
     let mut stream = response.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    let started = std::time::Instant::now();
+    let from = have;
+    loop {
+        let Ok(next) = tokio::time::timeout(STALL, stream.next()).await else {
+            // Соединение «заморожено»: данных нет STALL секунд. Часть сохраняется, следующая попытка докачает.
+            let _ = file.flush().await;
+            return Err(FetchFailure::net("ETIMEDOUT", describe("ETIMEDOUT", &host)));
+        };
+        let Some(chunk) = next else { break };
         if cancel.is_canceled() {
             let _ = file.flush().await;
             return Err(FetchFailure { retry: false, network: false, ..FetchFailure::net("CANCELED", CANCELED.into()) });
@@ -810,6 +922,10 @@ async fn fetch_once(
         hashes.update(&chunk);
         file.write_all(&chunk).await.map_err(|e| FetchFailure::disk(format!("не удалось записать {name} ({e}); проверь место на диске")))?;
         tick(chunk.len() as i64);
+        if can_switch && too_slow(started.elapsed(), size - from, expect.size.map(|want| want.saturating_sub(size))) {
+            let _ = file.flush().await;
+            return Err(FetchFailure { network: false, ..FetchFailure::net("SLOW", format!("{host} отдаёт {name} слишком медленно")) });
+        }
     }
     file.flush().await.map_err(|e| FetchFailure::disk(format!("не удалось записать {name} ({e})")))?;
     drop(file);
@@ -820,6 +936,14 @@ async fn fetch_once(
         return Err(FetchFailure::bad_data("HASH", format!("контрольная сумма файла {name} не совпала")));
     }
     Ok(size)
+}
+
+/// Источник слишком медленный, чтобы ждать: прошло больше SLOW_GRACE, средняя скорость ниже SLOW_MIN_BPS,
+/// а осталось больше SLOW_MIN_LEFT (неизвестный остаток считается большим только для уже крупного файла).
+fn too_slow(elapsed: Duration, got: u64, left: Option<u64>) -> bool {
+    elapsed >= SLOW_GRACE
+        && got.saturating_mul(1000) / (elapsed.as_millis().max(1) as u64) < SLOW_MIN_BPS
+        && left.unwrap_or(got) > SLOW_MIN_LEFT
 }
 
 /// Одна загрузка из пачки.
@@ -917,7 +1041,7 @@ pub async fn preflight() -> Vec<String> {
             return None;
         }
         let mirror = client().head(format!("{SITE}/mirror/{host}/")).timeout(Duration::from_secs(3)).send().await;
-        mirror.ok().filter(|r| r.status().as_u16() < 500).map(|_| {
+        mirror.ok().filter(|r| r.status().as_u16() < 500 && r.headers().contains_key(MIRROR_HEADER)).map(|_| {
             remember_mirror(host);
             host.to_string()
         })
@@ -973,19 +1097,110 @@ mod tests {
 
     #[test]
     fn host_limits_shrink_after_resets() {
-        assert_eq!(host_limit("piston-data.mojang.com"), 6);
+        assert_eq!(host_limit("piston-data.mojang.com"), 10);
+        assert_eq!(host_limit("resources.download.minecraft.net"), 10);
+        assert_eq!(host_limit("cdn.modrinth.com"), 6);
         assert_eq!(host_limit("maven.neoforged.net"), 3);
         let host = "libraries.minecraft.net";
         let _ = gate(host);
-        assert_eq!(current_host_limit(host), 6);
+        assert_eq!(current_host_limit(host), 10);
         for _ in 0..3 {
             host_result(host, true);
         }
-        assert_eq!(current_host_limit(host), 3);
+        assert_eq!(current_host_limit(host), 5);
         host_result(host, true);
         host_result(host, false);
         host_result(host, true);
-        assert_eq!(current_host_limit(host), 3);
+        assert_eq!(current_host_limit(host), 5);
+    }
+
+    #[test]
+    fn curseforge_uses_its_own_second_cdn_not_our_mirror() {
+        let edge = Url::parse("https://edge.forgecdn.net/files/9827/55/jei-1.20.1-fabric-15.75.0.243.jar").unwrap();
+        assert_eq!(alt_url(&edge).unwrap(), "https://mediafilez.forgecdn.net/files/9827/55/jei-1.20.1-fabric-15.75.0.243.jar");
+        assert!(mirror_url(&edge).is_none(), "правила CurseForge: файлы только с их CDN");
+        let list = sources(&edge, true);
+        assert_eq!(list.len(), ATTEMPTS);
+        assert!(!list[0].1 && list[1].0.contains("mediafilez") && list.iter().all(|(u, _)| !u.contains("playvorda")));
+        let media = Url::parse("https://mediafilez.forgecdn.net/files/1/2/a.jar").unwrap();
+        assert_eq!(alt_url(&media).unwrap(), "https://edge.forgecdn.net/files/1/2/a.jar");
+        assert!(alt_url(&Url::parse("https://cdn.modrinth.com/data/x").unwrap()).is_none());
+    }
+
+    #[test]
+    fn absent_mirror_is_skipped_for_that_host_only() {
+        let url = Url::parse("https://maven.quiltmc.org/repository/release/q.jar").unwrap();
+        assert_eq!(vorda_mirror_host(&mirror_url(&url).unwrap()).as_deref(), Some("maven.quiltmc.org"));
+        assert!(vorda_mirror_host("https://cdn.modrinth.com/mirror/x").is_none());
+        assert!(sources(&url, false).iter().any(|(u, _)| u.contains("/mirror/")));
+        mark_mirror_absent("maven.quiltmc.org");
+        assert!(skipped(&mirror_url(&url).unwrap()));
+        // Без зеркала и без хэша остаётся только оригинал — все 6 попыток на него, а не 3 из 6 впустую.
+        assert!(sources(&url, false).iter().all(|(u, m)| !m && !u.contains("/mirror/")));
+        let other = Url::parse("https://meta.quiltmc.org/v3/versions/loader").unwrap();
+        assert!(!skipped(&mirror_url(&other).unwrap()));
+    }
+
+    #[test]
+    fn slow_source_rule() {
+        let mb = 1024 * 1024;
+        // Ещё рано судить.
+        assert!(!too_slow(Duration::from_secs(5), 10_000, Some(50 * mb)));
+        // 20 КБ/с, впереди 50 МБ — бросаем.
+        assert!(too_slow(Duration::from_secs(10), 200 * 1024, Some(50 * mb)));
+        // Нормальная скорость — нет.
+        assert!(!too_slow(Duration::from_secs(10), 5 * mb, Some(50 * mb)));
+        // Медленно, но осталось чуть-чуть — докачиваем как есть.
+        assert!(!too_slow(Duration::from_secs(30), 300 * 1024, Some(mb)));
+        // Размер неизвестен и скачано мало — не трогаем.
+        assert!(!too_slow(Duration::from_secs(30), 300 * 1024, None));
+    }
+
+    /// Сервер отдал заголовки и часть тела и замолчал (как ТСПУ после 16 КБ): ждём STALL, а не 45 с, и докачиваем.
+    #[tokio::test]
+    async fn frozen_connection_is_dropped_and_resumed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let body: Vec<u8> = (0..60_000u32).map(|i| (i % 239) as u8).collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let served = body.clone();
+        tokio::spawn(async move {
+            let mut keep = Vec::new();
+            for round in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = vec![0u8; 4096];
+                let n = socket.read(&mut request).await.unwrap();
+                let text = String::from_utf8_lossy(&request[..n]).to_ascii_lowercase();
+                let start = text.lines().find_map(|l| l.strip_prefix("range: bytes=").map(|r| r.trim_end_matches('-').parse::<usize>().unwrap())).unwrap_or(0);
+                if round == 0 {
+                    let head = format!("HTTP/1.1 200 OK
+Content-Length: {}
+
+", served.len());
+                    socket.write_all(head.as_bytes()).await.unwrap();
+                    socket.write_all(&served[..16_384]).await.unwrap();
+                    keep.push(socket); // соединение открыто, но данных больше нет
+                } else {
+                    let head = format!("HTTP/1.1 206 Partial Content
+Content-Length: {}
+Content-Range: bytes {start}-{}/{}
+
+", served.len() - start, served.len() - 1, served.len());
+                    socket.write_all(head.as_bytes()).await.unwrap();
+                    socket.write_all(&served[start..]).await.unwrap();
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("frozen.bin");
+        use sha1::Digest as _;
+        let expect = Expect { sha1: Some(format!("{:x}", Sha1::digest(&body))), size: Some(body.len() as u64), sha256: None };
+        let started = std::time::Instant::now();
+        let result = download(&format!("http://127.0.0.1:{port}/frozen.bin"), &dest, &expect, &Cancel::new(), &|_| {}).await;
+        assert_eq!(result.unwrap(), Fetched::Downloaded(body.len() as u64));
+        assert_eq!(std::fs::read(&dest).unwrap(), body);
+        assert!(started.elapsed() < Duration::from_secs(30), "ждали {:?}", started.elapsed());
     }
 
     #[tokio::test]

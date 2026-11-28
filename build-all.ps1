@@ -21,7 +21,7 @@
   Уровень zstd (1…22, по умолчанию 19).
 .PARAMETER MsaClientId
   Client ID приложения VORDA в Azure (вход Microsoft). То же, что переменная VORDA_MSA_CLIENT_ID. Без него в лаунчере
-  «Вход Microsoft скоро». Только собственный ID VORDA — см. docs\reports\auth.md.
+  «Вход Microsoft скоро».
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\build-all.ps1
