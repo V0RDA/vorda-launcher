@@ -3,6 +3,10 @@
 Лаунчер Minecraft от [VORDA](https://playvorda.ru): сборки модов в один клик, каталог Modrinth и CurseForge,
 конструктор своих сборок, проверка совместимости модов, разбор вылетов, игра с друзьями и серверы VORDA.
 
+> **Исходный код открыт для проверки, не open source.** Смотреть, собирать у себя и проверять безопасность можно;
+> копировать, изменять, распространять и делать свои лаунчеры на его основе — нельзя без письменного разрешения
+> VORDA. Условия — в [LICENSE](LICENSE).
+
 Это исходный код клиента — то, что устанавливается на компьютер игрока:
 
 | Папка | Что внутри |
@@ -76,6 +80,14 @@ cd installer && cargo test --workspace   # установщик (Windows)
 - Как предложить правку: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Сторонние компоненты и их лицензии: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 
+## Лицензия
+
+© 2026 VORDA, все права защищены. Код открыт только для просмотра и проверки безопасности — см. [LICENSE](LICENSE).
+Сторонние компоненты распространяются на условиях своих лицензий ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+Движок VORDA для Android — отдельный репозиторий [V0RDA/Amethyst-Android](https://github.com/V0RDA/Amethyst-Android)
+(форк Amethyst-Android) под GNU LGPL-3.0; на него эта лицензия не распространяется.
+
 Minecraft — товарный знак Mojang Synergies AB. VORDA не связана с Mojang и Microsoft.
 
 ---
@@ -84,6 +96,11 @@ Minecraft — товарный знак Mojang Synergies AB. VORDA не связ
 
 **VORDA Launcher** is a Minecraft launcher by [VORDA](https://playvorda.ru): one-click modpacks, Modrinth and
 CurseForge catalog, a pack builder, mod compatibility checks, crash analysis, playing with friends and VORDA servers.
+
+**Source available for review, not open source.** You may read the code, build it locally and audit its security;
+copying, modifying, redistributing it or building your own launchers on it requires written permission from VORDA.
+See [LICENSE](LICENSE). Third-party components keep their own licenses; the Android engine fork
+(V0RDA/Amethyst-Android) is a separate repository under LGPL-3.0.
 
 This repository contains the client only: the launcher (`app/` — Svelte 5 UI + Rust/Tauri 2 core) and the Windows
 installer (`installer/`). The website, game servers and payments are separate closed-source projects; the launcher talks

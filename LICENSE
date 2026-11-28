@@ -1,0 +1,57 @@
+VORDA Launcher — лицензия на исходный код
+=========================================
+
+© 2026 VORDA. Все права защищены.
+
+1. Исходный код в этом репозитории (лаунчер VORDA и установщик) опубликован только для просмотра и проверки
+   безопасности. Вы можете читать код, собирать его на своём компьютере, чтобы убедиться, что он работает так,
+   как описано, и сообщать о найденных проблемах.
+
+2. Без письменного разрешения VORDA запрещено:
+   - копировать код или его части, кроме случаев, нужных для просмотра и проверки по п. 1;
+   - изменять код и распространять изменённые версии;
+   - распространять код, собранные из него программы и установщики;
+   - создавать на основе этого кода свои лаунчеры, форки и другие продукты;
+   - использовать название VORDA, логотип и другие обозначения VORDA.
+
+3. Это не лицензия open source. Публикация кода не передаёт никаких прав, кроме прямо указанных в п. 1.
+
+4. Сторонние компоненты, которые использует лаунчер, распространяются на условиях своих лицензий. Их список —
+   в файле THIRD_PARTY_NOTICES.md. Эта лицензия не ограничивает права, которые дают лицензии сторонних
+   компонентов. Движок VORDA для Android — отдельный репозиторий V0RDA/Amethyst-Android под GNU LGPL-3.0, к нему
+   эта лицензия не относится.
+
+5. Код предоставляется «как есть», без каких-либо гарантий. VORDA не отвечает за ущерб от сборки или
+   использования кода из этого репозитория.
+
+Разрешения и вопросы: playvorda@outlook.com
+
+
+VORDA Launcher — Source Code License
+====================================
+
+© 2026 VORDA. All rights reserved.
+
+1. The source code in this repository (the VORDA launcher and installer) is published for viewing and security
+   review only. You may read the code, build it on your own computer to verify that it works as described, and
+   report the issues you find.
+
+2. Without prior written permission from VORDA you may not:
+   - copy the code or any part of it, except as needed for viewing and review under section 1;
+   - modify the code or distribute modified versions;
+   - distribute the code or any programs or installers built from it;
+   - create your own launchers, forks or other products based on this code;
+   - use the VORDA name, logo or other VORDA marks.
+
+3. This is not an open-source license. Publishing the code grants no rights other than those expressly stated in
+   section 1.
+
+4. Third-party components used by the launcher are distributed under their own licenses, listed in
+   THIRD_PARTY_NOTICES.md. This license does not limit any rights granted by those licenses. The VORDA Android
+   engine is a separate repository, V0RDA/Amethyst-Android, licensed under GNU LGPL-3.0; this license does not
+   apply to it.
+
+5. The code is provided "as is", without warranty of any kind. VORDA is not liable for any damage arising from
+   building or using the code in this repository.
+
+Permissions and questions: playvorda@outlook.com
