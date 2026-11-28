@@ -8,7 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import type { BridgeImpl } from './index';
 import type * as T from './types';
 import { shopTauri } from './shop-tauri';
-import { friendItems, presenceOf } from './friends';
+import { friendItems, invitesOf, lobbyOf, presenceOf } from './friends';
 import { watchTauri } from './watch-tauri';
 import { monetizeTauri } from './monetize-tauri';
 import { pulseTauri, pulseFromGame } from './pulse-tauri';
@@ -1098,6 +1098,16 @@ const h: H = {
   async friend_report({ friendId, reason }) {
     await api('POST', 'safety/reports', { userId: friendId, reason });
   },
+  // Сверка с 1.x (29.11): «Удалить из друзей» и «Заблокировать» были в 1.x (friends.mjs, safety.mjs), в 2.0 пропали.
+  // Сайт: DELETE friends {userId}; POST safety/blocks {userId} (site/lib/safety.mjs). Отказ сайта — игроку как есть.
+  async friend_remove({ friendId }) {
+    const r = await api<{ error?: string }>('DELETE', 'friends', { userId: friendId });
+    if (r.status >= 300) throw (typeof r.data?.error === 'string' && r.data.error) || 'Сайт VORDA не ответил. Попробуй ещё раз.';
+  },
+  async friend_block({ friendId }) {
+    const r = await api<{ error?: string }>('POST', 'safety/blocks', { userId: friendId });
+    if (r.status >= 300) throw (typeof r.data?.error === 'string' && r.data.error) || 'Сайт VORDA не ответил. Попробуй ещё раз.';
+  },
   // 28.11 (проверка прода, site-release): сайт принимает ответ на приглашение как PUT invites {id, action}
   // (site/lib/service.mjs, так же game_bridge.rs). Прежний POST invites/<id> ядро отклоняло белым списком — кнопки молчали.
   async invite_answer({ id, accept }) {
@@ -1108,7 +1118,8 @@ const h: H = {
   async party_lobbies() {
     const r = await api<unknown>('GET', 'lobbies');
     const d = r.data as { items?: unknown } | unknown[] | null;
-    return (Array.isArray(d) ? d : Array.isArray((d as { items?: unknown })?.items) ? (d as { items: unknown[] }).items : []) as T.Lobby[];
+    const raw = (Array.isArray(d) ? d : Array.isArray((d as { items?: unknown })?.items) ? (d as { items: unknown[] }).items : []) as Record<string, unknown>[];
+    return raw.map(lobbyOf).filter((l): l is T.Lobby => !!l);
   },
   async party_join({ id }) {
     await api('POST', `lobbies/${id}/join`);
@@ -1414,8 +1425,29 @@ const ev: EvMap = {
           if (p) cb(p);
         })
       : () => {},
-  // Приглашений и ленты уведомлений в контракте 1.0 нет — подписка пустая
-  invite: async () => () => {},
+  // Приглашения от друзей (сверка с 1.x, 29.11): раньше подписка была пустой — «Позвать» доходило только в игру через Nexus.
+  // Приглашение живёт 30 с (site/lib/service.mjs), поэтому опрос GET invites раз в 8 с; каждое показываем один раз.
+  // Окно скрыто (игра идёт) — не опрашиваем: там приглашение покажет Nexus.
+  invite: async (cb) => {
+    const seen = new Set<string>();
+    let busy = false;
+    const tick = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        for (const i of invitesOf(await api<unknown>('GET', 'invites').catch(() => null))) {
+          if (seen.has(i.id)) continue;
+          seen.add(i.id);
+          cb(i);
+        }
+      } finally {
+        busy = false;
+      }
+    };
+    const t = setInterval(() => void tick(), 8000);
+    void tick();
+    return () => clearInterval(t);
+  },
   notification: async () => () => {},
   'library-changed': async (cb) => listen('vorda:library-changed', () => void libraryList().then(cb)),
   update: async (cb) => listen<T.AppUpdate>('vorda:update', (e) => cb(e.payload)),

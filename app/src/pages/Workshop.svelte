@@ -19,9 +19,9 @@
   import { withProcWings } from '$lib/workshop/procWings';
   import { dragScroll } from '$lib/workshop/dragScroll';
   import { RARITY, SLOT_NAME, TABS, buildGraffiti, buildItems, plural, stateOf, visible, vords, type CatalogFile, type Filter, type GraffitiFile, type Sort, type TabId, type WItem } from '$lib/workshop/catalog';
-  import { DEFAULT_LOOK, LOOK_SLOTS, conflictOf, keysOf, missing, modLook, normalizeLook, onlyOwned, ownedFile, sameLook, wear, type Look } from '$lib/workshop/look';
+  import { DEFAULT_LOOK, LOOK_SLOTS, conflictOf, keysOf, migrateAccountSkin, missing, modLook, normalizeLook, onlyOwned, ownedFile, sameLook, wear, type Look } from '$lib/workshop/look';
   import { capeTexture, presetSkin, SCENES } from '$lib/workshop/texture';
-  import { readSkinFile, skinUrl } from '$lib/workshop/skins';
+  import { SKIN_WIRE_MAX, fitSkin, readSkinFile, skinUrl } from '$lib/workshop/skins';
   import { canPay, shortfall } from '$lib/workshop/pay';
   import { wallet } from '$lib/state/wallet.svelte';
   import { loadClips, type Clip } from '$lib/workshop/clip';
@@ -82,8 +82,13 @@
       /* нет хранилища */
     }
   }
-  let saved = $state<Look>(read('look', DEFAULT_LOOK));
-  let look = $state<Look>(read('look', DEFAULT_LOOK));
+  // 29.11 («пропадают скины»): один раз — прежний «explorer» по умолчанию → «Скин аккаунта» (look.ts migrateAccountSkin);
+  // ядро делает то же с образом, уже записанным в сборки (wardrobe.rs migrate_account_skin)
+  const first = migrateAccountSkin(read('look', DEFAULT_LOOK), read('accountSkin', false));
+  if (first.changed) write('look', first.look);
+  write('accountSkin', true);
+  let saved = $state<Look>(first.look);
+  let look = $state<Look>(first.look);
   $effect(() => {
     // после загрузки каталога — отбросить то, чего в нём нет
     if (!file) return;
@@ -126,7 +131,9 @@
     try {
       const skinItem = byKey.get('skin:' + l.skin);
       const generated = skinItem && skinItem.m === 'gen' ? presetSkin(skinItem.p) : null;
-      const r = await call('wardrobe_save', { look: modLook(l, generated), owned: ownedFile(items, { ...(wallet.data?.plus ?? { active: false, endsAt: null }), nick: nickColor }), skinPlus: l.skinPlus ?? null });
+      // свой PNG тяжелее пакета мода друзья видели как «explorer» — пережимаем перед записью в игру (29.11)
+      const wire = l.skin === 'custom' && l.customSkin && l.customSkin.length > SKIN_WIRE_MAX ? { ...l, customSkin: await fitSkin(l.customSkin) } : l;
+      const r = await call('wardrobe_save', { look: modLook(wire, generated), owned: ownedFile(items, { ...(wallet.data?.plus ?? { active: false, endsAt: null }), nick: nickColor }), skinPlus: l.skinPlus ?? null });
       // Вещи витрины — на сайт, чтобы друзья видели их и с другого ПК
       for (const s of [...LOOK_SLOTS, 'emote'] as const) {
         const id = l[s as keyof Look] as string, was = prev[s as keyof Look] as string;

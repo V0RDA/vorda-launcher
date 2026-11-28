@@ -165,6 +165,10 @@ export class AudioHub {
     p.gain?.disconnect();
     this.#peers.delete(id);
   }
+  /** Общая громкость собеседников, % (0–200). */
+  setMaster(pct: number) {
+    this.#master.gain.value = Math.max(0, pct) / 100;
+  }
   setDeaf(on: boolean) {
     this.#deaf = on;
     for (const p of this.#peers.values()) this.#route(p);
@@ -180,6 +184,32 @@ export class AudioHub {
     this.closeMic();
     for (const id of [...this.#peers.keys()]) this.removePeer(id);
     void this.ctx.close().catch(() => undefined);
+  }
+}
+
+// Мелодии звонка — как в старом лаунчере: короткие синусы, без файлов.
+const TONES = { ring: [740, 988, 740, 988], join: [523, 784], leave: [659, 440], end: [494, 330] } as const;
+let toneCtx: AudioContext | null = null;
+export function callTone(kind: keyof typeof TONES, step = 0.12, level = 0.06) {
+  try {
+    toneCtx ??= new AudioContext();
+    void toneCtx.resume().catch(() => undefined);
+    let at = toneCtx.currentTime + 0.01;
+    for (const f of TONES[kind]) {
+      const o = toneCtx.createOscillator(),
+        g = toneCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(level, at + 0.02);
+      g.gain.exponentialRampToValueAtTime(1e-4, at + step);
+      o.connect(g).connect(toneCtx.destination);
+      o.start(at);
+      o.stop(at + step + 0.02);
+      at += step * 0.9;
+    }
+  } catch {
+    /* без звука — не страшно */
   }
 }
 

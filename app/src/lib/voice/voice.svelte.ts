@@ -6,7 +6,7 @@ import { app } from '../state/app.svelte';
 import { toasts } from '../state/toasts.svelte';
 import { keepAwake } from '../state/awake';
 import { sfx } from '../sound/audio';
-import { AudioHub, MicError } from './audio';
+import { AudioHub, MicError, callTone } from './audio';
 import { voiceApi, VoiceError, type Control, type Member, type Ring, type Room } from './api';
 import { cleanSettings, clampVolume, overlaySnapshot, peerTitle, pollDelay, transmitting, Vad, type Settings } from './engine';
 import { VoicePeer, type Phase } from './rtc';
@@ -43,6 +43,14 @@ class VoiceState {
   available = $state(true);
   #checkedAt = 0;
   #relayWarned = false;
+  /** Моя метка входа в комнату: сайт меняет её, когда я вернулся после обрыва — соединения пересоздаются. */
+  #myJoinedAt: string | null = null;
+  #joinedIds = new Set<string>();
+  #endedSeen = new Set<string>();
+  #backOffered = new Set<string>();
+  #ringToneAt = 0;
+  /** Игрок сам нажал «Выйти» — на 410 не пытаемся вернуться. */
+  #leaving = false;
 
   #token: string | null = null;
   #after = 0;
@@ -94,6 +102,7 @@ class VoiceState {
     this.#vad.thresholdDb = this.settings.gateDb;
     this.#hub?.setMicGain(this.settings.micGain);
     if (patch.outputId !== undefined) void this.#hub?.setOutput(this.settings.outputId);
+    if (patch.volume !== undefined) this.#hub?.setMaster(this.settings.volume);
     // смена микрофона или обработки звука — пересоздать поток и заменить дорожку во всех соединениях
     if (this.inRoom && (['inputId', 'noiseSuppression', 'echoCancellation', 'autoGain'] as const).some((k) => k in patch && patch[k] !== before[k])) void this.#reopenMic();
   }
@@ -194,6 +203,7 @@ class VoiceState {
   }
 
   async leave(quiet = false) {
+    this.#leaving = true;
     const room = this.room;
     this.#token = null;
     this.room = null;
@@ -212,8 +222,10 @@ class VoiceState {
     void voiceApi.armMic(false);
     void keepAwake('voice', false);
     void voiceApi.overlay({ status: 'idle' });
+    this.#myJoinedAt = null;
+    this.#joinedIds.clear();
     if (room) await voiceApi.leave(room.id).catch(() => undefined);
-    if (!quiet) sfx('close');
+    if (!quiet) callTone('end');
   }
 
   /** Проверка микрофона в настройках: включает микрофон без комнаты, показывает уровень. */
@@ -245,6 +257,7 @@ class VoiceState {
     if (!this.#hub) this.#hub = new AudioHub();
     await this.#hub.resume();
     void this.#hub.setOutput(this.settings.outputId);
+    this.#hub.setMaster(this.settings.volume);
     if (!this.#hub.micOn) this.#track = await this.#hub.openMic(this.settings);
   }
 
@@ -253,8 +266,7 @@ class VoiceState {
     try {
       this.#track = await this.#hub.openMic(this.settings);
       for (const { peer } of this.#peers.values()) {
-        const sender = peer.pc.getSenders().find((s) => s.track?.kind === 'audio' || s.track === null);
-        await sender?.replaceTrack(this.#track).catch(() => undefined);
+        await peer.setTrack(this.#track);
       }
       this.#applySending();
     } catch (e) {
@@ -275,6 +287,9 @@ class VoiceState {
     if (fromGame) toasts.show({ title: 'Голосовой из игры', text: 'Микрофон пока выключен — включи его в оверлее VORDA Nexus или здесь.', icon: 'phone' });
     this.deaf = false;
     this.#hub?.setDeaf(false);
+    this.#myJoinedAt = room.members.find((m) => m.id === this.meId)?.joinedAt ?? null;
+    this.#joinedIds = new Set(room.members.filter((m) => m.state === 'joined' && m.id !== this.meId).map((m) => m.id));
+    this.#leaving = false;
     this.#ice ??= await voiceApi.ice();
     void keepAwake('voice', true);
     this.#startMeter();
@@ -386,6 +401,9 @@ class VoiceState {
         else await this.#pollState();
       } catch (e) {
         if (e instanceof VoiceError && (e.status === 410 || e.status === 404 || e.code === 'voice_token')) {
+          // Связь пропадала дольше, чем ждёт сайт, или токен устарел — пробуем вернуться в ту же комнату
+          const room = this.room;
+          if (this.inRoom && room && !this.#leaving && (await this.#rejoin(room.id, true))) continue;
           if (this.inRoom) {
             toasts.show({ title: 'Голосовой закончился', text: e.message, icon: 'phone' });
             await this.leave();
@@ -407,11 +425,26 @@ class VoiceState {
       throw e;
     }
     this.available = true;
+    for (const b of s.back ?? []) {
+      if (this.#backOffered.has(b.roomId) || this.inRoom) continue;
+      this.#backOffered.add(b.roomId);
+      toasts.show({
+        title: 'Связь с голосовым прервалась',
+        text: 'Комната ещё ждёт тебя несколько минут.',
+        icon: 'phone',
+        action: { label: 'Вернуться', run: () => void this.#rejoin(b.roomId, false) },
+      });
+    }
     const fresh = s.rings.filter((r) => !this.#lastRingIds.has(r.roomId));
     this.rings = s.rings;
     this.#lastRingIds = new Set(s.rings.map((r) => r.roomId));
+    // Мелодия входящего — как в старом лаунчере, повторяется, пока звонят (до 45 с, сайт сам гасит звонок)
+    if (this.rings.length && this.settings.ringSound && Date.now() - this.#ringToneAt > 2500) {
+      this.#ringToneAt = Date.now();
+      callTone('ring');
+    }
     for (const r of fresh) {
-      if (this.settings.ringSound) sfx('notify', true);
+      void flashWindow();
       toasts.show({
         title: `${r.from.nickname} зовёт в голосовой`,
         text: r.inside > 1 ? `Там уже ${r.inside}.` : 'Ответить можно и из игры.',
@@ -422,10 +455,52 @@ class VoiceState {
     if (this.rings.length || fresh.length) this.#pushOverlay();
   }
 
+  /** Вернуться в комнату после обрыва. silent — само, без тостов об ошибке. */
+  async #rejoin(roomId: string, silent: boolean): Promise<boolean> {
+    try {
+      if (!silent) await this.#prepareMic();
+      const r = await voiceApi.rejoin(roomId);
+      if (!this.#hub || !this.#track) await this.#prepareMic();
+      for (const { peer } of this.#peers.values()) peer.close();
+      for (const id of this.#peers.keys()) this.#hub?.removePeer(id);
+      this.#peers.clear();
+      await this.#enter(r.room, r.token);
+      toasts.show({ title: 'Связь восстановлена', text: 'Ты снова в голосовом.', icon: 'phone' });
+      return true;
+    } catch (e) {
+      if (!silent) this.#fail(e);
+      return false;
+    }
+  }
+
+  /** Кто вошёл, вышел, отклонил или не ответил — мелодия и понятная надпись (как в старом лаунчере). */
+  #notice(room: Room) {
+    const now = new Set(room.members.filter((m) => m.state === 'joined' && m.id !== this.meId).map((m) => m.id));
+    if ([...now].some((id) => !this.#joinedIds.has(id))) callTone('join');
+    else if ([...this.#joinedIds].some((id) => !now.has(id))) callTone('leave');
+    this.#joinedIds = now;
+    for (const e of room.ended ?? []) {
+      const key = room.id + ':' + e.id + ':' + e.state;
+      if (this.#endedSeen.has(key)) continue;
+      this.#endedSeen.add(key);
+      toasts.show({ title: e.state === 'declined' ? `${e.nickname} отклонил звонок` : `${e.nickname} не ответил`, icon: 'phone' });
+    }
+  }
+
   async #pollRoom(roomId: string, token: string) {
     const r = await voiceApi.poll(roomId, token, this.#after, this.muted);
     if (this.room?.id !== roomId) return;
     this.room = r.room;
+    const mine = r.room.members.find((m) => m.id === this.meId)?.joinedAt ?? null;
+    if (this.#myJoinedAt && mine && mine !== this.#myJoinedAt) {
+      // сайт вернул меня после обрыва — у остальных я «новый», пересоздаём все соединения
+      for (const { peer } of this.#peers.values()) peer.close();
+      for (const id of this.#peers.keys()) this.#hub?.removePeer(id);
+      this.#peers.clear();
+      toasts.show({ title: 'Связь восстановлена', text: 'Ты снова в голосовом.', icon: 'phone' });
+    }
+    this.#myJoinedAt = mine;
+    this.#notice(r.room);
     this.#reconcile(r.room);
     for (const sig of r.signals) {
       this.#after = Math.max(this.#after, sig.seq);
@@ -433,7 +508,7 @@ class VoiceState {
     }
     // звонок, где все ушли, сайт закрывает сам; здесь — понятная надпись
     if (r.room.kind === 'call' && !r.room.members.some((m) => m.id !== this.meId)) {
-      toasts.show({ title: 'Голосовой закончился', text: 'Собеседники вышли.', icon: 'phone' });
+      toasts.show({ title: 'Голосовой закончился', text: r.room.ended?.length ? 'Никто не ответил.' : 'Собеседники вышли.', icon: 'phone' });
       await this.leave();
     }
   }
@@ -469,6 +544,17 @@ class VoiceState {
     if (e.code === this.settings.pttKey) this.ptt(false);
   };
   #blur = () => this.ptt(false);
+}
+
+/** Входящий звонок, а окно лаунчера свёрнуто или сзади — мигнуть на панели задач (если Tauri разрешает). */
+async function flashWindow() {
+  if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window) || document.hasFocus()) return;
+  try {
+    const { getCurrentWindow, UserAttentionType } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
+  } catch {
+    /* нет разрешения — хватит звука, тоста и мода */
+  }
 }
 
 export const voice = new VoiceState();

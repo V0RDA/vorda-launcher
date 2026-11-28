@@ -21,6 +21,7 @@ export class VoicePeer {
   #outbox: RTCIceCandidateInit[] = [];
   #flush: ReturnType<typeof setTimeout> | null = null;
   #restarts = 0;
+  #track: MediaStreamTrack;
   #closed = false;
 
   constructor(
@@ -34,7 +35,10 @@ export class VoicePeer {
   ) {
     this.isOfferer = offerer(me, peerId) === me;
     this.pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require', iceTransportPolicy: relay ? 'relay' : 'all' });
-    this.pc.addTransceiver(track, { direction: 'sendrecv' });
+    // Одна аудио-линия на пару. Её создаёт offerer; ответившая сторона ставит свой микрофон в трансивер из
+    // предложения (onSignal) — свой addTransceiver у неё дал бы вторую линию вне согласования, и её бы не слышали.
+    this.#track = track;
+    if (this.isOfferer) this.pc.addTransceiver(track, { direction: 'sendrecv' });
     this.pc.ontrack = (e) => this.hooks.track(e.streams[0] ?? new MediaStream([e.track]));
     this.pc.onicecandidate = (e) => {
       if (!e.candidate) return;
@@ -43,14 +47,17 @@ export class VoicePeer {
       this.#outbox.push(this.relay && c.candidate ? { ...c, candidate: stripRaddr(c.candidate) } : c);
       this.#flush ??= setTimeout(() => void this.#send(), 250);
     };
+    // Переподключение: связь «подвисла» (disconnected) дольше 3 с или упала (failed) — offerer перезапускает ICE.
+    // Без лимита попыток, с паузами 2 → 5 → 10 → 20 → 30 с: Wi-Fi моргнул, сменилась сеть, ноутбук проснулся.
     this.pc.onconnectionstatechange = () => {
       const s = this.pc.connectionState;
       const p: Phase = s === 'connected' ? 'connected' : s === 'failed' ? 'failed' : s === 'closed' ? 'closed' : 'connecting';
       this.#set(p);
-      if (s === 'failed' && this.isOfferer && this.#restarts < 3) {
-        this.#restarts++;
-        void this.#offer(true);
-      }
+      if (s === 'connected') {
+        this.#restarts = 0;
+        if (this.#retry) clearTimeout(this.#retry);
+        this.#retry = null;
+      } else if ((s === 'disconnected' || s === 'failed') && this.isOfferer) this.#scheduleRestart(s === 'disconnected' ? 3000 : 0);
     };
   }
 
@@ -65,6 +72,31 @@ export class VoicePeer {
     const candidates = this.#outbox.splice(0, 40);
     if (candidates.length && !this.#closed) await this.hooks.signal('ice', { candidates }).catch(() => undefined);
     if (this.#outbox.length) this.#flush = setTimeout(() => void this.#send(), 250);
+  }
+
+  #retry: ReturnType<typeof setTimeout> | null = null;
+  #scheduleRestart(minDelay: number) {
+    if (this.#retry || this.#closed) return;
+    const backoff = [2000, 5000, 10_000, 20_000, 30_000][Math.min(this.#restarts, 4)];
+    this.#retry = setTimeout(() => {
+      this.#retry = null;
+      const s = this.pc.connectionState;
+      if (this.#closed || s === 'connected' || s === 'closed') return;
+      this.#restarts++;
+      void this.#offer(true).catch(() => this.#scheduleRestart(0));
+      // ответа нет — пробуем снова, пока не соединимся или кто-то не выйдет
+      this.#scheduleRestart(0);
+    }, Math.max(minDelay, backoff));
+  }
+  /** Новый микрофон (сменили устройство или обработку): заменить дорожку без пересогласования. */
+  async setTrack(track: MediaStreamTrack) {
+    this.#track = track;
+    const tr = this.pc.getTransceivers().find((t) => t.currentDirection !== 'stopped' && t.receiver.track.kind === 'audio');
+    await tr?.sender.replaceTrack(track).catch(() => undefined);
+  }
+  /** Сколько раз перезапускали связь подряд (для подписи «восстанавливаем связь»). */
+  get restarts() {
+    return this.#restarts;
   }
 
   async #offer(iceRestart = false) {
@@ -85,6 +117,11 @@ export class VoicePeer {
     const d = (data ?? {}) as { type?: string; sdp?: string; candidates?: RTCIceCandidateInit[] };
     if (kind === 'offer' && !this.isOfferer && typeof d.sdp === 'string') {
       await this.pc.setRemoteDescription({ type: 'offer', sdp: d.sdp });
+      const tr = this.pc.getTransceivers().find((t) => t.currentDirection !== 'stopped' && t.receiver.track.kind === 'audio');
+      if (tr && tr.sender.track !== this.#track) {
+        await tr.sender.replaceTrack(this.#track);
+        tr.direction = 'sendrecv';
+      }
       await this.#drain();
       const a = await this.pc.createAnswer();
       const sdp = tuneOpus(a.sdp ?? '');
@@ -120,6 +157,7 @@ export class VoicePeer {
   close() {
     this.#closed = true;
     if (this.#flush) clearTimeout(this.#flush);
+    if (this.#retry) clearTimeout(this.#retry);
     this.pc.ontrack = this.pc.onicecandidate = this.pc.onconnectionstatechange = null;
     this.pc.close();
     this.#set('closed');

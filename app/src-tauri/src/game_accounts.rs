@@ -810,16 +810,32 @@ impl GameAccounts {
         let expired = || Failure { code: FailureCode::Expired, message: "Вход Ely.by устарел. Войди заново.".into() };
         let wipe = self.generation();
         let mut session = self.load_ely(&self.secret(&account.id)).ok_or_else(expired)?;
-        match self.post_json(elyby::VALIDATE_URL, &elyby::validate_body(&session.access), None, "Ely.by").await {
-            Ok((200 | 204, _)) => return Ok(session.access),
-            Ok(_) => {}
-            Err(_) => return Ok(session.access),
+        // 29.11 («пропадают скины»): сбой сети — один повтор. Ely.by не отвечает совсем — играем с сохранённым ключом
+        // (он мог быть действителен). Но ключ, который Ely.by назвал недействительным, в игру не отдаём: с ним сервер
+        // не пускает, а скинов нет ни у тебя, ни у друзей — лучше понятная ошибка и «Запустить ещё раз».
+        let mut checked = None;
+        for _ in 0..2 {
+            if let Ok(answer) = self.post_json(elyby::VALIDATE_URL, &elyby::validate_body(&session.access), None, "Ely.by").await {
+                checked = Some(answer.0);
+                break;
+            }
+        }
+        match checked {
+            Some(200 | 204) => return Ok(session.access),
+            Some(_) => {}
+            None => return Ok(session.access),
         }
         session.id = account.uuid.replace('-', "");
         session.name = account.name.clone();
-        let (status, reply) = match self.post_json(elyby::REFRESH_URL, &elyby::refresh_body(&session), None, "Ely.by").await {
-            Ok(answer) => answer,
-            Err(_) => return Ok(session.access),
+        let mut answer = None;
+        for _ in 0..2 {
+            if let Ok(a) = self.post_json(elyby::REFRESH_URL, &elyby::refresh_body(&session), None, "Ely.by").await {
+                answer = Some(a);
+                break;
+            }
+        }
+        let Some((status, reply)) = answer else {
+            return Err(Failure { code: FailureCode::Network, message: "Вход Ely.by устарел, а обновить его не вышло: Ely.by не отвечает. Проверь интернет и запусти ещё раз — со старым входом скины не загрузятся.".into() });
         };
         if status != 200 {
             let failure = elyby::parse_error(status, &reply, false);

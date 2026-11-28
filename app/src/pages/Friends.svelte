@@ -141,6 +141,23 @@
     reportFor = null;
     reason = '';
   }
+  // Сверка с 1.x (29.11): «Удалить из друзей» и «Заблокировать» — в том же окне, что и жалоба; второе нажатие подтверждает
+  let sure = $state<'remove' | 'block' | null>(null);
+  async function drop(kind: 'remove' | 'block') {
+    const f = reportFor;
+    if (!f) return;
+    if (sure !== kind) return void (sure = kind);
+    try {
+      await call(kind === 'remove' ? 'friend_remove' : 'friend_block', { friendId: f.id });
+      friends = (friends ?? []).filter((x) => x.id !== f.id);
+      toasts.ok(kind === 'remove' ? `${f.nick} больше не в друзьях` : `${f.nick} заблокирован`, kind === 'remove' ? 'Заявку можно отправить снова в любой момент.' : 'Он не сможет писать, звать и звонить тебе.');
+      reportFor = null;
+    } catch (e) {
+      toasts.error('Не получилось', String(e));
+    } finally {
+      sure = null;
+    }
+  }
   // Чат с другом — личная переписка сайта (state/chat.svelte.ts); непрочитанные — числом на кнопке чата
   const openChat = (f: Friend) => void chat.open(f);
   // ушёл со страницы — переписку больше не опрашиваем
@@ -388,18 +405,29 @@
 {/if}
 
 {#if reportFor}
-  <Sheet title="Пожаловаться на {reportFor.nick}" onclose={() => ((reportFor = null), sfx('close'))} width={420}>
+  <Sheet title="Пожаловаться на {reportFor.nick}" onclose={() => ((reportFor = null), (sure = null), sfx('close'))} width={420}>
     <form class="rep" onsubmit={report}>
       <p class="muted">Жалобу увидят только модераторы VORDA. Друг не узнает, кто пожаловался.</p>
       {#each ['Оскорбления', 'Читы', 'Спам или реклама', 'Мошенничество'] as r (r)}
         <label class="rr fx tight"><input type="radio" name="reason" value={r} bind:group={reason} />{r}</label>
       {/each}
       <button class="btn danger fx" disabled={!reason}>Отправить жалобу</button>
+      <div class="rdrop">
+        <button type="button" class="btn fx" onclick={() => drop('remove')}>{sure === 'remove' ? 'Точно удалить?' : 'Удалить из друзей'}</button>
+        <button type="button" class="btn danger fx" onclick={() => drop('block')}>{sure === 'block' ? 'Точно заблокировать?' : 'Заблокировать'}</button>
+      </div>
     </form>
   </Sheet>
 {/if}
 
 <style>
+  .rdrop {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
   .ibtn:has(.ub) {
     position: relative;
   }

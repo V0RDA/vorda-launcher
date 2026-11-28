@@ -26,7 +26,7 @@
   };
   const keyName = (code: string) => code.replace(/^Key/, '').replace(/^Digit/, '').replace('Space', 'Пробел');
   const phaseText = (id: string, state: string) =>
-    state === 'ringing' ? 'звоним…' : voice.phases[id] === 'connected' ? null : voice.phases[id] === 'failed' ? 'нет связи — пробуем снова' : 'соединяем…';
+    state === 'ringing' ? 'звоним…' : state === 'dropped' ? 'связь прервалась — ждём' : voice.phases[id] === 'connected' ? null : voice.phases[id] === 'failed' ? 'нет связи — пробуем снова' : 'соединяем…';
   const avatarId = (a: string | null) => (['traveler', 'knight', 'mage', 'fox', 'creeper', 'ender'].includes(a ?? '') ? a : 'traveler') as 'traveler';
   const avatarUrl = (u: string | null) => (u && /^\/api\/avatars\/[0-9a-f]{32}\.png$/.test(u) ? 'https://playvorda.ru' + u : null);
 
@@ -68,7 +68,7 @@
         {#each voice.room.members as m (m.id)}
           {@const me = m.id === voice.meId}
           {@const talking = !!voice.speaking[m.id]}
-          <li class:talking class:dim={m.state === 'ringing'}>
+          <li class:talking class:dim={m.state !== 'joined'}>
             <button class="pm" disabled={me} onclick={() => (open = open === m.id ? null : m.id)} aria-expanded={open === m.id} aria-label={me ? 'Это ты' : `Громкость ${m.nickname}`}>
               <span class="av" class:on={talking}><Avatar id={avatarId(m.avatar)} src={avatarUrl(m.avatarUrl)} size={34} /></span>
               <span class="nm">
@@ -100,7 +100,7 @@
           {:else if !invitable.length}<small>Сейчас в сети некого позвать.</small>
           {:else}
             {#each invitable.slice(0, 8) as f (f.id)}
-              <button class="fi fx" onclick={() => (voice.call([f.id]), (inviting = false), sfx('select'))}><Avatar id={f.avatar} src={f.avatarUrl ?? null} size={24} />{f.nick}<Icon name="plus" size={14} /></button>
+              <button class="fi fx" onclick={() => (voice.call([f.id]), sfx('select'))}><Avatar id={f.avatar} src={f.avatarUrl ?? null} size={24} />{f.nick}<Icon name="plus" size={14} /></button>
             {/each}
           {/if}
         </div>

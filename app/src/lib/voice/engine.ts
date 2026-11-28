@@ -21,6 +21,8 @@ export interface Settings {
   micGain: number;
   inputId: string | null;
   outputId: string | null;
+  /** Общая громкость собеседников, % (как «Громкость» в старом лаунчере) */
+  volume: number;
   /** Громкость каждого собеседника, % (по id игрока VORDA) */
   volumes: Record<string, number>;
   /** Звук входящего звонка */
@@ -39,6 +41,7 @@ export const DEFAULTS: Settings = {
   micGain: 100,
   inputId: null,
   outputId: null,
+  volume: 100,
   volumes: {},
   ringSound: true,
   ringInGame: true,
@@ -68,6 +71,7 @@ export function cleanSettings(raw: unknown): Settings {
     micGain: num(r.micGain, 0, 200, 100),
     inputId: dev(r.inputId),
     outputId: dev(r.outputId),
+    volume: num(r.volume, 0, 200, 100),
     volumes,
     ringSound: bool(r.ringSound, true),
     ringInGame: bool(r.ringInGame, true),
@@ -116,7 +120,7 @@ export function transmitting(s: { muted: boolean; mode: Mode; pttDown: boolean; 
 export interface MemberView {
   id: string;
   nickname: string;
-  state: 'joined' | 'ringing';
+  state: 'joined' | 'ringing' | 'dropped';
   muted: boolean;
   speaking: boolean;
 }

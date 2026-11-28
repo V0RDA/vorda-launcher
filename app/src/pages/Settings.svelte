@@ -209,6 +209,13 @@
             <Switch checked={v.discreteGpu !== false} label="Игра на мощной видеокарте" hint={app.system?.gameGpu?.hybrid ? `Java запустится на ${app.system.gameGpu.name}` : 'Если в ПК две видеокарты'} onchange={(x) => set('discreteGpu', x)} />
             <label class="fld"><span>Java</span><input class="input mono" placeholder="Автоматически" value={v.javaPath ?? ''} onchange={(e) => set('javaPath', e.currentTarget.value || null)} /></label>
           </section>
+          <!-- Сверка с 1.x (29.11): эти переключатели были в «Настройках → Игра» 1.x; ядро их читает (prefs.rs) -->
+          <section class="box panel">
+            {@render hd('globe', 'В каждой сборке')}
+            <Switch checked={v.vordaMod !== false} label="Мод VORDA Nexus" hint="Образ из Мастерской, друзья и голос в игре — где мод подходит к сборке" onchange={(x) => set('vordaMod', x)} />
+            <Switch checked={v.autoRussian !== false} label="Русский язык игры" hint="Ставится сам при установке и запуске" onchange={(x) => set('autoRussian', x)} />
+            <Switch checked={!!v.autoOpenWorld} label="Сразу открывать мир друзьям" hint="Через VORDA Link, как только зашёл в мир — без кнопки" onchange={(x) => set('autoOpenWorld', x)} />
+          </section>
         {:else if group === 'ui'}
           <section class="box panel">
             {@render hd('palette', 'Акцент')}
@@ -333,6 +340,16 @@
               <div class="kv"><Icon name="download" /><span>Готова версия <b class="mono">{upd.latest}</b> — встанет при закрытии лаунчера</span><button class="btn sm primary fx" onclick={() => call('app_update_restart')}>Перезапустить</button></div>
             {:else if upd?.state === 'downloading'}
               <p class="muted small">Скачиваем версию {upd.latest} в фоне — играть можно.</p>
+            {:else if upd?.state === 'error' || upd?.state === 'unsigned'}
+              <!-- Сверка с 1.x (29.11): сбой обновления раньше выглядел как «Установлена последняя версия» -->
+              <div class="kv">
+                <Icon name="info" />
+                <span>{upd.state === 'unsigned' ? 'Обновление не прошло проверку подписи — не ставим' : 'Не получилось проверить или скачать обновление'}{upd.error ? `: ${upd.error}` : ''}</span>
+                <button class="btn sm fx" onclick={() => ((upd = { ...upd!, state: 'checking' }), void call('app_check_update').then((r) => (upd = r)).catch(() => {}))}>Проверить снова</button>
+                {#if upd.url}<button class="btn sm fx" onclick={() => call('open_url', { url: upd!.url! })}>Скачать с сайта</button>{/if}
+              </div>
+            {:else if upd?.state === 'checking'}
+              <p class="muted small">Проверяем обновления…</p>
             {:else if upd?.latest && upd.latest !== upd.current}
               <div class="kv"><Icon name="download" /><span>Вышла версия <b class="mono">{upd.latest}</b></span>{#if upd.url}<button class="btn sm primary fx" onclick={() => call('open_url', { url: upd!.url! })}>Скачать</button>{/if}</div>
             {:else if upd}

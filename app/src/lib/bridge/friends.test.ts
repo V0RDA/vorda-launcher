@@ -21,3 +21,41 @@ describe('друзья с сайта', () => {
     expect(presenceOf({ status: 'accepted' }, now)).toBe('offline');
   });
 });
+
+describe('лобби «Поиска пати» с сайта', () => {
+  it('ответ сайта приводится к форме экрана: ведущий, сборка, места', async () => {
+    const { lobbyOf } = await import('./friends');
+    const l = lobbyOf({
+      id: 'L1', ownerId: 'u2', title: 'Боссы', pack: { name: 'Prominence', projectId: '466901' }, size: 5, voice: true, note: '',
+      members: [{ id: 'u1', nickname: 'Аня', avatar: 'fox' }, { id: 'u2', nickname: 'Миша', avatar: 'zzz' }],
+    });
+    expect(l).toEqual({
+      id: 'L1', title: 'Боссы', packId: '466901', packName: 'Prominence', host: { id: 'u2', nick: 'Миша', avatar: 'traveler' },
+      slots: 5, members: 2, lang: 'any', voice: true, note: '',
+    });
+  });
+  it('пустое лобби и мусор не роняют экран', async () => {
+    const { lobbyOf } = await import('./friends');
+    expect(lobbyOf({ id: 'L2' })?.host.nick).toBe('Игрок');
+    expect(lobbyOf({} as Record<string, unknown>)).toBeNull();
+  });
+});
+
+describe('входящие приглашения с сайта', () => {
+  it('живые pending — в карточку; истёкшие, чужие статусы и мусор — нет', async () => {
+    const { invitesOf } = await import('./friends');
+    const now = Date.parse('2026-11-29T10:00:00Z');
+    const data = {
+      incoming: [
+        { id: 'i1', status: 'pending', fromUser: 'u7', fromName: 'Миша', fromAvatar: 'fox', packName: 'Epoch', packIdentity: { catalogId: 'epoch' }, expiresAt: '2026-11-29T10:00:20Z' },
+        { id: 'i2', status: 'pending', fromName: 'Аня', expiresAt: '2026-11-29T09:59:50Z' },
+        { id: 'i3', status: 'declined', expiresAt: '2026-11-29T10:00:20Z' },
+        null,
+      ],
+    };
+    expect(invitesOf({ data }, now)).toEqual([
+      { id: 'i1', from: { id: 'u7', nick: 'Миша', avatar: 'fox' }, packId: 'epoch', packName: 'Epoch', world: null, expiresAt: Date.parse('2026-11-29T10:00:20Z') },
+    ]);
+    expect(invitesOf(null, now)).toEqual([]);
+  });
+});

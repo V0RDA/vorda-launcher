@@ -1082,6 +1082,8 @@ const h: Handlers = {
     return { slug: f.packId };
   },
   friend_report: () => undefined,
+  friend_remove: () => undefined,
+  friend_block: () => undefined,
   invite_answer: () => undefined,
   party_lobbies: () => LOBBIES,
   party_join: () => undefined,

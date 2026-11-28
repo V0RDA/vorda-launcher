@@ -4,7 +4,9 @@ import { presetSkin } from './texture';
 
 const PNG = new Set(['explorer', 'sakura', 'arcanist']);
 
+/** Скин аккаунта (Ely.by/Microsoft) лаунчер не знает заранее — в примерке показываем базовый скин VORDA. */
 export function skinUrl(i: Pick<WItem, 'id' | 'm' | 'p'>): string {
+  if (i.id === 'account') return '/skins/explorer.png';
   if (PNG.has(i.id) || i.m === 'png') return PNG.has(i.id) ? `/skins/${i.id}.png` : '/skins/explorer.png';
   return presetSkin(i.p || 'knight');
 }
@@ -32,4 +34,37 @@ export async function readSkinFile(file: File): Promise<{ ok: true; url: string;
   let clear = 0;
   for (let k = 3; k < px.length; k += 4) if (px[k] === 0) clear++;
   return { ok: true, url: c.toDataURL('image/png'), slim: clear === 24 };
+}
+
+/** Предел пакета образа мода Nexus для своего PNG (base64, NexusAppearance): больше — друзья видят «explorer». */
+export const SKIN_WIRE_MAX = 27_000;
+
+/**
+ * 29.11: свой скин не длиннее SKIN_WIRE_MAX. Сначала — перекодировать 64×64 заново (обычно 2–6 КБ); если всё равно
+ * длинный (шум, полупрозрачность) — огрубить цвета до 5, затем 4 бит на канал: на скине Minecraft разницы не видно.
+ */
+export async function fitSkin(dataUrl: string, max = SKIN_WIRE_MAX): Promise<string> {
+  if (dataUrl.length <= max || typeof document === 'undefined') return dataUrl;
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode().catch(() => undefined);
+  if (!img.width) return dataUrl;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const x = c.getContext('2d', { willReadFrequently: true })!;
+  x.drawImage(img, 0, 0, 64, 64);
+  let out = c.toDataURL('image/png');
+  for (const bits of [5, 4, 3]) {
+    if (out.length <= max) break;
+    const d = x.getImageData(0, 0, 64, 64);
+    const step = 1 << (8 - bits);
+    for (let k = 0; k < d.data.length; k += 4) {
+      for (let ch = 0; ch < 3; ch++) d.data[k + ch] = Math.min(255, Math.round(d.data[k + ch] / step) * step);
+      d.data[k + 3] = d.data[k + 3] < 128 ? 0 : 255; // полупрозрачность скину не нужна (второй слой: есть или нет)
+    }
+    x.putImageData(d, 0, 0);
+    out = c.toDataURL('image/png');
+  }
+  return out.length < dataUrl.length ? out : dataUrl;
 }

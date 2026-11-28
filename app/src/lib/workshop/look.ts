@@ -8,7 +8,7 @@ export const LOOK_SLOTS = ['hat', 'hair', 'face', 'ears', 'body', 'cape', 'wings
 export type LookSlot = (typeof LOOK_SLOTS)[number];
 export interface Look {
   version: 2;
-  skin: string; // id скина или 'custom'
+  skin: string; // id скина, 'custom' (свой PNG) или 'account' (скин аккаунта Ely.by/Microsoft — не заменять)
   model: 'default' | 'slim';
   customSkin?: string; // data:image/png;base64 64×64
   hat: string; hair: string; face: string; ears: string; body: string; cape: string; wings: string; pet: string; aura: string;
@@ -18,8 +18,11 @@ export interface Look {
       ядро кладёт его отдельным файлом config/vorda-skinplus.json (wardrobe_save → skinPlus). */
   skinPlus?: Record<string, unknown>;
 }
+/** 29.11 («пропадают скины»): по умолчанию — скин аккаунта. Раньше был 'explorer', и мод надевал его поверх скина
+    Ely.by/Microsoft, стоило игроку сохранить образ, не выбирая скин (например, только шапку). */
+export const ACCOUNT_SKIN = 'account';
 export const DEFAULT_LOOK: Look = {
-  version: 2, skin: 'explorer', model: 'default',
+  version: 2, skin: ACCOUNT_SKIN, model: 'default',
   hat: 'none', hair: 'none', face: 'none', ears: 'none', body: 'none', cape: 'none', wings: 'none', pet: 'none', aura: 'none',
   emote: 'Idle', scene: 'studio',
 };
@@ -85,7 +88,7 @@ export function keysOf(look: Look): Set<string> {
 /** Убрать из образа всё, чего у игрока нет (после «Снять примерку» и перед сохранением). */
 export function onlyOwned(look: Look, owned: (key: string) => boolean, base: Look = DEFAULT_LOOK): Look {
   const out = { ...look };
-  if (look.skin !== 'custom' && !owned(`skin:${look.skin}`)) out.skin = base.skin;
+  if (look.skin !== 'custom' && look.skin !== ACCOUNT_SKIN && !owned(`skin:${look.skin}`)) out.skin = base.skin;
   if (!owned(`emote:${look.emote}`)) out.emote = base.emote;
   if (!owned(`scene:${look.scene}`)) out.scene = base.scene;
   for (const s of LOOK_SLOTS) if (look[s] !== 'none' && !owned(`${s}:${look[s]}`)) out[s] = base[s] !== 'none' && owned(`${s}:${base[s]}`) ? base[s] : 'none';
@@ -114,7 +117,8 @@ export function normalizeLook(o: unknown, exists: (key: string) => boolean): Loo
     if (!customPng(src.customSkin)) return null;
     look.skin = 'custom';
     look.customSkin = src.customSkin;
-  } else if (typeof src.skin === 'string' && exists(`skin:${src.skin}`)) look.skin = src.skin;
+  } else if (src.skin === ACCOUNT_SKIN) look.skin = ACCOUNT_SKIN;
+  else if (typeof src.skin === 'string' && exists(`skin:${src.skin}`)) look.skin = src.skin;
   else return null;
   look.model = src.model === 'slim' ? 'slim' : 'default';
   for (const s of LOOK_SLOTS) {
@@ -155,6 +159,8 @@ export function modLook(look: Look, generatedSkin?: string | null): ModLook {
     aura: pick('aura', look.aura, 'none'),
     extended: Object.fromEntries([...LOOK_SLOTS, 'emote', 'skin'].map((s) => [s, look[s as keyof Look] as string])),
   };
+  // скин аккаунта: старые моды (до 1.5.3) id «account» не знают — им «explorer», мод 1.5.3 читает extended.skin
+  if (look.skin === ACCOUNT_SKIN) return out;
   if (look.skin === 'custom' && look.customSkin) out.customSkin = look.customSkin;
   else if (customPng(generatedSkin) && !LEGACY.skin.includes(look.skin)) {
     out.skin = 'custom';
@@ -185,4 +191,14 @@ export function modNick(c: string | null | undefined): string | null {
 export function ownedFile(items: WItem[], plus: { active: boolean; endsAt: string | null; nick?: string | null }) {
   const moves = items.filter((i) => i.slot === 'emote' && i.source !== 'free' && i.owned).map((i) => i.id);
   return { version: 1 as const, moves, ...(plus.active ? { plus: { active: true, ...(plus.endsAt ? { until: plus.endsAt } : {}), ...(modNick(plus.nick) ? { nick: modNick(plus.nick) } : {}) } } : {}) };
+}
+
+/**
+ * 29.11: один раз переводим сохранённый «explorer» в «скин аккаунта». Прежде explorer стоял по умолчанию и
+ * записывался в каждый сохранённый образ — отличить его от выбранного нельзя, а заменял он скин Ely.by/Microsoft.
+ * Кто хотел именно «Искателя», наденет его снова одной кнопкой.
+ */
+export function migrateAccountSkin(look: Look, done: boolean): { look: Look; changed: boolean } {
+  if (done || look.skin !== 'explorer') return { look, changed: false };
+  return { look: { ...look, skin: ACCOUNT_SKIN }, changed: true };
 }

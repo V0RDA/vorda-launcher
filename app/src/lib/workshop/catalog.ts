@@ -105,9 +105,12 @@ export interface Showcase {
 }
 
 /** Строки каталога + витрина сайта + рекорд «Костра» → вещи для экрана. */
+/** 29.11: «Скин аккаунта» — первым среди скинов: Мастерская не заменяет скин Ely.by/Microsoft (мод Nexus 1.5.3+). */
+const ACCOUNT_ROW: Row = ['skin', 'account', 'Скин аккаунта', 'base', 'base', 'png', '', { about: 'Твой скин Ely.by или Microsoft — в игре он остаётся как есть, вещи Мастерской надеваются поверх.' }];
 export function buildItems(file: CatalogFile, showcase: Showcase | null, streakBest: number): WItem[] {
   const server = new Map((showcase?.items ?? []).map((s) => [s.key, s]));
-  return file.rows.map(([slot, id, name, rarity, sub, m, p, x = {}]) => {
+  const rows = file.rows.some((r) => r[0] === 'skin') && !file.rows.some((r) => r[0] === 'skin' && r[1] === 'account') ? [ACCOUNT_ROW, ...file.rows] : file.rows;
+  return rows.map(([slot, id, name, rarity, sub, m, p, x = {}]) => {
     const key = slot + ':' + id;
     const s = server.get(key);
     const src = x.src as 'shop' | 'reward' | undefined;

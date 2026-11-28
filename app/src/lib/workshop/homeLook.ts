@@ -18,6 +18,8 @@ export async function homeLook(): Promise<{ skin: string; cape: string | null; s
   const slim = look.model === 'slim';
   if (look.skin === 'custom' && look.customSkin) return { skin: look.customSkin, cape: await capeOf(look.cape), slim };
   const rows = await loadRows();
+  // «Скин аккаунта» (29.11): его текстуры у лаунчера нет — показываем базовый скин, как раньше при explorer
+  if (look.skin === 'account') return { skin: skinUrl({ id: 'account', m: 'png', p: '' }), cape: await capeOf(look.cape, rows), slim };
   const s = rows.find((r) => r[0] === 'skin' && r[1] === look!.skin);
   return { skin: s ? skinUrl({ id: s[1], m: s[5], p: s[6] }) : fallback.skin, cape: await capeOf(look.cape, rows), slim };
 }
