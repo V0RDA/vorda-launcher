@@ -1,6 +1,7 @@
 // Браузерный мок ядра: тот же контракт, что у Rust, данные — в памяти и localStorage.
 // Подсказки для ручной проверки: пароль для любой почты — «vorda1234»;
 // код из письма — 123456; 000000 — «ссылка уже открыта»; ник Notch занят.
+import { catalogRef, parseSharedPack } from '../logic/sharedPack';
 import type { BridgeImpl } from './index';
 import type * as T from './types';
 import type { LoaderVersion } from '../logic/loaderVersions';
@@ -317,8 +318,8 @@ const instSettings = new Map<string, T.InstanceSettings>();
 /* ---------- Установки ---------- */
 const installs = new Map<string, T.InstallProgress>();
 const installTimers = new Map<string, ReturnType<typeof setInterval>>();
-function runInstall(id: string, name: string) {
-  const p: T.InstallProgress = { id, name, progress: 0, speedKbs: 0, stage: 'Скачиваем манифест', paused: false, done: false, error: null, note: null };
+function runInstall(id: string, name: string, jobId?: string) {
+  const p: T.InstallProgress = { id, jobId: jobId ?? 'inst-' + id, slug: id, name, progress: 0, speedKbs: 0, stage: 'Скачиваем манифест', paused: false, done: false, error: null, note: null };
   let stall = 0; // имитация медленного сервера Mojang около 45 %: ядро само уходит на зеркало
   installs.set(id, p);
   const stages = ['Скачиваем манифест', 'Скачиваем моды', 'Проверяем файлы', 'Ставим Java и загрузчик', 'Готово'];
@@ -898,18 +899,33 @@ const h: Handlers = {
     }
     return { ok: true, address: 'playvorda.ru:25612' };
   },
+  // Ответ сайта в его настоящем виде (custom / recipe лаунчера 1.x / catalog) — через тот же разбор, что у моста Tauri.
+  // Коды для превью (links.share = '<код>'): любой — своя сборка, recipe1x… — ссылка лаунчера 1.x, cf-<id> — CurseForge, old — битая.
   shared_pack_get: async ({ code }) => {
     await wait(500);
-    if (code === 'old') throw new Error('Ссылка на сборку не найдена.');
-    return { code, name: 'Сборка друга: Create + магия', minecraft: '1.20.1', loader: 'Forge', catalogId: null, items: MODS.filter((m) => m.loaders.includes('Forge')).map((m) => ({ name: m.name, kind: 'mod' as const, source: 'modrinth' as const, projectId: String(m.source.projectId) })) };
+    const cat = catalogRef(code);
+    if (cat) return { code, name: 'All the Mods 9', minecraft: '', loader: null, catalogId: null, catalog: cat, items: [], manual: 0 };
+    if (code === 'old') throw new Error('Ссылка больше не работает — попроси новую у друга.');
+    const forge = MODS.filter((m) => m.loaders.includes('Forge'));
+    // id проектов Modrinth — 8 знаков [A-Za-z0-9], как настоящие (слаги мока разбор честно отбросил бы)
+    const pid = (m: { id: string }) => (m.id.replace(/[^a-z0-9]/gi, '') + 'Vorda123').slice(0, 8);
+    const site = code.startsWith('recipe1x')
+      ? { kind: 'recipe', name: 'Сборка друга из старого лаунчера', recipe: { name: 'Сборка друга из старого лаунчера', minecraft: '1.20.1', loader: 'forge-47.4.0', files: [...forge.map((m) => ({ path: `mods/${m.name}.jar`, sha1: 'a'.repeat(40), projectId: pid(m) })), { path: 'mods/secret.jar', sha1: 'b'.repeat(40) }] } }
+      : { kind: 'custom', name: 'Сборка друга: Create + магия', minecraft: '1.20.1', loader: 'forge', items: forge.map((m) => ({ name: m.name, kind: 'mod', projectId: pid(m) })) };
+    const p = parseSharedPack(code, site);
+    if (!p) throw new Error('Ссылка больше не работает — попроси новую у друга.');
+    return p;
   },
   shared_pack_install: async ({ code }) => {
     const p = await h.shared_pack_get({ code });
     const slug = 'share-' + code.slice(0, 6).toLowerCase();
-    library = [inst(slug, { packId: null, name: p.name, phrase: 'Сборка от друга', loader: p.loader, version: p.minecraft, loaderVersion: defaultLoaderVersion(p.loader, p.minecraft), modCount: p.items.length, cover: null, effect: 'sparks', state: 'installing', progress: 0 }), ...library.filter((x) => x.slug !== slug)];
+    const loader = p.loader ?? 'Forge';
+    const version = p.minecraft || '1.20.1';
+    library = [inst(slug, { packId: null, name: p.name, phrase: 'Сборка от друга', loader, version, loaderVersion: defaultLoaderVersion(loader, version), modCount: p.items.length || null, cover: null, effect: 'sparks', state: 'installing', progress: 0 }), ...library.filter((x) => x.slug !== slug)];
     saveLib();
-    runInstall(slug, p.name);
-    return { slug };
+    const jobId = 'inst-' + slug;
+    runInstall(slug, p.name, jobId);
+    return { slug: p.catalog ? null : slug, jobId, via: 'install' as const };
   },
   instance_open_folder: () => undefined,
   instance_delete: ({ slug }) => {

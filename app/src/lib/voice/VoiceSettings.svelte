@@ -53,6 +53,7 @@
 
 {#snippet body()}
   <div class="vs">
+    {#if !voice.available}<p class="hint">Звонки друзьям включатся вместе с обновлением сайта VORDA — настройки можно подготовить заранее.</p>{/if}
     <section>
       <h4>Как говорить</h4>
       <div class="seg" role="radiogroup" aria-label="Режим микрофона">

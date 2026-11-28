@@ -11,6 +11,8 @@ export interface Member {
   state: 'joined' | 'ringing';
   muted: boolean;
   joinedAt: string | null;
+  /** С этим участником — только через relay (TURN): вы не друзья или это лобби (сайт, G28-6) */
+  relay?: boolean;
 }
 export interface Room {
   id: string;

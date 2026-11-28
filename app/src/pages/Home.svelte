@@ -222,6 +222,7 @@
               <div class="menu panel" role="menu" use:layer={{ close: () => (moreOpen = false), opener: moreBtn }}>
                 <button class="mi fx tight" role="menuitem" onclick={() => go({ name: 'instance', slug: cur.slug })}><Icon name="library" size={16} />Открыть в библиотеке</button>
                 <button class="mi fx tight" role="menuitem" onclick={() => ((moreOpen = false), (ui.optimize = cur.slug))}><Icon name="gauge" size={16} />Оптимизировать</button>
+                <button class="mi fx tight" role="menuitem" onclick={() => ((moreOpen = false), (ui.sharePack = cur.slug))}><Icon name="share" size={16} />Поделиться с другом</button>
                 <button class="mi fx tight" role="menuitem" onclick={() => ((moreOpen = false), (coverOpen = true))}><Icon name="image" size={16} />Сменить обложку</button>
                 <button class="mi fx tight" role="menuitem" onclick={() => go({ name: 'instance', slug: cur.slug, tab: 'settings' })}><Icon name="sliders" size={16} />Настройки сборки</button>
                 <button class="mi fx tight" role="menuitem" onclick={() => ((moreOpen = false), call('instance_open_folder', { slug: cur.slug, folder: 'root' }))}><Icon name="folder" size={16} />Открыть папку</button>

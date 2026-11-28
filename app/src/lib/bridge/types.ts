@@ -537,6 +537,9 @@ export interface InstallProgress {
   note: string | null;
   /** Проверка совместимости сразу после установки: fatal не отменяет установку, но запуск заблокирован */
   verdict?: Verdict | null;
+  /** 29.11: задание ядра и папка сборки — чтобы запустить игру сразу после установки по ссылке друга */
+  jobId?: string;
+  slug?: string | null;
 }
 
 /* ---------- Игра ---------- */
@@ -875,10 +878,16 @@ export interface ShareResult {
 export interface SharedPack {
   code: string;
   name: string;
+  /** пусто — сборка целиком (catalog/catalogId): версию знает сама сборка */
   minecraft: string;
-  loader: Loader;
+  loader: Loader | null;
+  /** сборка из каталога VORDA */
   catalogId: string | null;
+  /** 29.11: сборка CurseForge/Modrinth целиком (тот же файл, если известен) */
+  catalog: { source: 'curseforge' | 'modrinth'; projectId: string; fileId: string | null } | null;
   items: { name: string; kind: ContentKind; source: 'modrinth' | 'curseforge'; projectId: string }[];
+  /** моды файлом без проекта (ссылки старого лаунчера) — друг поставит их сам */
+  manual: number;
 }
 
 export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands {
@@ -954,7 +963,8 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   pulse_undo: [{ slug: string }, string];
   pulse_dismiss: [{ slug: string }, void];
   shared_pack_get: [{ code: string }, SharedPack];
-  shared_pack_install: [{ code: string }, { slug: string }];
+  /** 29.11: jobId — установка идёт в фоне (install_pack или catalog_build); slug известен сразу только у своей сборки */
+  shared_pack_install: [{ code: string }, { slug: string | null; jobId: string; via: 'install' | 'build' }];
   instance_open_folder: [{ slug: string; folder: Folder }, void];
   instance_delete: [{ slug: string }, void];
   instance_create_vanilla: [{ version: string; loader: Loader; loaderVersion: string | null }, Instance];

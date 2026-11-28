@@ -7,6 +7,7 @@ import { inviteLink } from '../invite/invite.svelte';
 import { app } from './app.svelte';
 import { router } from './router.svelte';
 import { toasts } from './toasts.svelte';
+import { catalogRef } from '../logic/sharedPack';
 
 class LinksState {
   /** Код ссылки «Друг поделился сборкой» — открыто окно */
@@ -31,7 +32,10 @@ class LinksState {
         this.share = l.code;
         break;
       case 'pack':
-        router.go({ name: 'pack', id: l.id });
+        // 29.11: лаунчер 2.0.0 делился сборками CurseForge/Modrinth ссылкой на «cf-<id>» / «mr-<id>» — в каталоге VORDA
+        // их нет; открываем окно «Друг поделился сборкой» и ставим сборку целиком
+        if (catalogRef(l.id)) this.share = l.id;
+        else router.go({ name: 'pack', id: l.id });
         break;
       case 'join':
         toasts.show({ title: `Сервер ${l.server}`, text: 'Добавь его: «Добавить сборку» → «Сервер по IP» — лаунчер подберёт версию и моды.', icon: 'server' });

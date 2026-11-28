@@ -2,6 +2,7 @@
 // здесь они переводятся в команды и события ядра. Всё, чего в контракте нет, честно
 // отклоняется русским текстом — интерфейс покажет его в тосте или пустом состоянии.
 import { clampUiScale } from '../logic/uiScale';
+import { catalogRef, parseSharedPack, shareItemRefs } from '../logic/sharedPack';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { BridgeImpl } from './index';
@@ -824,12 +825,14 @@ const h: H = {
   instance_russify: () => notYet('Русификация модов'),
   // Делимся https-ссылкой (кликабельна в Telegram/Discord/VK), vorda:// игрок не видит. docs/ideas/pack-links.md
   async instance_share({ slug }) {
-    const id = await call<{ catalogId: string | null } | null>('pack_identity', { slug }).catch(() => null);
-    if (id?.catalogId && !id.catalogId.startsWith('local-')) return { url: `https://playvorda.ru/discover/${id.catalogId}`, manual: [] };
-    // Своя сборка: рецепт (моды с Modrinth/CurseForge) собирает ядро, ссылку выдаёт сайт
-    const r = await wave3<{ pack: object; manual: string[] }>('pack_share_recipe', { slug }, 'Ссылка на свою сборку');
-    const res = await api<{ url: string }>('POST', 'pack-links', { pack: r.pack });
-    if (!res.data?.url) throw new Error('Сайт не выдал ссылку. Попробуй ещё раз.');
+    // 29.11: сборка из каталога VORDA — страница /discover/<id>. Раньше id брался из pack_identity: у сборок
+    // CurseForge/Modrinth он «cf-<id>» — такой страницы на сайте нет («Сборка не найдена»). Теперь только каталог VORDA.
+    const i = await call<BInstance>('library_get', { slug }).catch(() => null);
+    if (i?.catalogId && !/^(local|cf|mr)-/.test(i.catalogId)) return { url: `https://playvorda.ru/discover/${i.catalogId}`, manual: [] };
+    // Сборка CurseForge/Modrinth целиком или своя (моды с Modrinth) — рецепт собирает ядро, ссылку /p/<код> выдаёт сайт
+    const r = await wave3<{ pack: object; manual: string[] }>('pack_share_recipe', { slug }, 'Ссылка на сборку');
+    const res = await api<{ url?: string; error?: string }>('POST', 'pack-links', { pack: r.pack });
+    if (!res.data?.url) throw new Error(res.data?.error ?? 'Сайт не выдал ссылку. Попробуй ещё раз.');
     return { url: res.data.url, manual: r.manual ?? [] };
   },
   async link_guests() {
@@ -861,30 +864,37 @@ const h: H = {
     return { ok: false as const, error: r.error ?? 'Не получилось открыть мир.', retry: !!r.retry, askLink: r.ask === 'link' };
   },
   deep_link_pending: () => call<T.DeepLink | null>('deep_link_pending').catch(() => null),
+  // 29.11: все три вида ссылок сайта (custom, catalog, recipe старого лаунчера 1.x) — logic/sharedPack.ts.
+  // code «cf-<id>» / «mr-<id>» — ссылка vorda://pack/cf-… от лаунчера 2.0.0: сборка CurseForge/Modrinth целиком.
   async shared_pack_get({ code }) {
-    const r = await api<{ pack?: { name?: string; minecraft?: string; loader?: string; catalogId?: string; items?: { name: string; kind?: string; source?: string; projectId: string | number }[] } }>('GET', `pack-links/${code}`);
-    const p = r.data?.pack;
-    if (r.status === 404 || !p) throw new Error('Ссылка больше не работает — попроси новую у друга.');
-    return {
-      code,
-      name: p.name ?? 'Сборка друга',
-      minecraft: p.minecraft ?? '',
-      loader: toLoader((p.loader ?? null) as BLoader | null),
-      catalogId: p.catalogId ?? null,
-      items: (p.items ?? []).map((i) => ({ name: i.name, kind: (i.kind ?? 'mod') as T.ContentKind, source: i.source === 'curseforge' ? 'curseforge' : 'modrinth', projectId: String(i.projectId) })),
-    };
+    const cat = catalogRef(code);
+    if (cat) {
+      const pr = await call<{ hit?: { title?: string } }>('catalog_project', { key: `${cat.source === 'curseforge' ? 'cf' : 'mr'}:${cat.projectId}`, target: null }).catch(() => null);
+      return { code, name: pr?.hit?.title ?? (cat.source === 'curseforge' ? 'Сборка с CurseForge' : 'Сборка с Modrinth'), minecraft: '', loader: null, catalogId: null, catalog: cat, items: [], manual: 0 };
+    }
+    const r = await api<{ pack?: unknown }>('GET', `pack-links/${code}`);
+    const p = r.status < 300 ? parseSharedPack(code, r.data?.pack) : null;
+    if (!p) throw new Error(r.status === 404 || r.status < 300 ? 'Ссылка больше не работает — попроси новую у друга.' : 'Сайт VORDA не ответил — попробуй ещё раз через минуту.');
+    return p;
   },
   async shared_pack_install({ code }) {
     const p = await h.shared_pack_get({ code });
     if (p.catalogId) {
-      await call<string>('install_pack', { source: { kind: 'catalog', id: p.catalogId } });
-      return { slug: p.catalogId };
+      const jobId = await call<string>('install_pack', { source: { kind: 'catalog', id: p.catalogId } });
+      jobByCatalog.set(p.catalogId, jobId);
+      return { slug: null, jobId, via: 'install' as const };
     }
-    // Своя сборка друга: создаём такую же и ставим моды по одному (с зависимостями — content_install)
+    if (p.catalog) {
+      const c = p.catalog;
+      const source = c.source === 'curseforge' ? { kind: 'curseforge', projectId: Number(c.projectId), fileId: c.fileId ? Number(c.fileId) : null } : { kind: 'modrinth', projectId: c.projectId, versionId: c.fileId };
+      return { slug: null, jobId: await call<string>('install_pack', { source }), via: 'install' as const };
+    }
+    // Своя сборка друга: такая же версия и загрузчик, моды — одним планом ядра (зависимости, проверка совместимости,
+    // параллельная загрузка). Раньше — content_install по одному без зависимостей, ошибки молча пропускались.
+    if (!p.minecraft || !p.loader) throw new Error('В ссылке нет версии Minecraft — попроси у друга новую ссылку.');
     const inst = await call<BInstance>('library_create', { name: p.name, minecraft: p.minecraft, loader: fromLoader(p.loader) });
-    for (const it of p.items)
-      await call('content_install', { slug: inst.id, source: it.source === 'curseforge' ? { kind: 'curseforge', projectId: Number(it.projectId) } : { kind: 'modrinth', projectId: it.projectId } }).catch(() => null);
-    return { slug: inst.id };
+    const jobId = await call<string>('catalog_build', { slug: inst.id, items: shareItemRefs(p.items) });
+    return { slug: inst.id, jobId, via: 'build' as const };
   },
   async instance_open_folder({ slug, folder }) {
     await call('open_folder', { slug, folder });
@@ -1353,7 +1363,7 @@ function quietNote(p: BInstall): string | null {
 function progress(p: BInstall): T.InstallProgress {
   const frac = p.bytesTotal ? p.bytesDone / p.bytesTotal : p.total ? p.done / p.total : 0;
   if (p.slug) jobsBySlug.set(p.slug, frac);
-  return { id: p.catalogId ?? p.slug ?? p.jobId, name: p.title, progress: Math.min(1, frac), speedKbs: p.speedBps ? Math.round(p.speedBps / 1024) : null, stage: STAGE[p.stage] ?? p.stage, paused: false, done: p.stage === 'done', error: null, note: quietNote(p) };
+  return { id: p.catalogId ?? p.slug ?? p.jobId, jobId: p.jobId, slug: p.slug ?? null, name: p.title, progress: Math.min(1, frac), speedKbs: p.speedBps ? Math.round(p.speedBps / 1024) : null, stage: STAGE[p.stage] ?? p.stage, paused: false, done: p.stage === 'done', error: null, note: quietNote(p) };
 }
 
 /* ---------- События ---------- */
@@ -1365,7 +1375,7 @@ const ev: EvMap = {
       const d = e.payload;
       if (d.slug) jobsBySlug.delete(d.slug);
       lastActive.delete(d.jobId);
-      cb({ id: d.catalogId ?? d.slug ?? d.jobId, name: '', progress: 1, speedKbs: null, stage: 'Готово', paused: false, done: true, error: d.canceled ? 'cancelled' : d.error, note: null, verdict: d.verify ? verdictFromCore(d.verify) : null });
+      cb({ id: d.catalogId ?? d.slug ?? d.jobId, jobId: d.jobId, slug: d.slug, name: '', progress: 1, speedKbs: null, stage: 'Готово', paused: false, done: true, error: d.canceled ? 'cancelled' : d.error, note: null, verdict: d.verify ? verdictFromCore(d.verify) : null });
     });
     return () => (a(), b());
   },

@@ -14,11 +14,12 @@ use serde_json::{json, Value};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 
-/// Внутренний флаг до запуска, как у «Смотреть друга»: голос включается сборкой с `VORDA_VOICE=1`
-/// (и `VITE_VORDA_VOICE=1` для интерфейса). Без флага мост отвечает прежним отказом, а маршруты `voice/*` закрыты.
+/// С 2.0.1 голос — в обычной сборке (жалоба игрока 28.11: в старом лаунчере голос был). Главный выключатель — сайт
+/// (`VOICE_ENABLED`): пока он выключен, `voice/*` отвечает 404 и интерфейс голос не показывает. Собрать без голоса —
+/// `VORDA_VOICE=0` (и `VITE_VORDA_VOICE=0`): тогда мост отвечает прежним отказом, а маршруты `voice/*` закрыты.
 pub const ENABLED: bool = match option_env!("VORDA_VOICE") {
-    Some(v) => v.len() == 1 && v.as_bytes()[0] == b'1',
-    None => false,
+    Some(v) => !(v.len() == 1 && v.as_bytes()[0] == b'0'),
+    None => true,
 };
 pub const OFF: &str = "unknown command";
 pub const EVENT: &str = "vorda:voice:control";
