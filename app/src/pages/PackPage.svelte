@@ -134,7 +134,7 @@
               <span class="bar"><i style:transform="scaleX({pr})"></i></span>
               {#if inst?.note}<span class="quiet" role="status">{inst.note}</span>{/if}
               <div class="pa">
-                <button class="btn sm fx" onclick={() => call('install_pause', { id, paused: !inst?.paused })}>{inst?.paused ? 'Продолжить' : 'Пауза'}</button>
+                <!-- «Пауза» убрана (сверка с 1.x, 29.11): install_pause в ядре нет — кнопка только показывала ошибку -->
                 <button class="btn sm ghost fx" onclick={() => call('install_cancel', { id })}>Отменить</button>
               </div>
             </div>

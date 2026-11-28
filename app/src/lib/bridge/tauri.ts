@@ -718,6 +718,9 @@ const h: H = {
     if (r.breaks.length) return { ok: false, reason: 'required_by', dependents: r.breaks };
     return { ok: false, reason: 'requires', missing: r.needs };
   },
+  async instance_remove_content({ slug, id }) {
+    await call('content_remove', { slug, kind: contentKind.get(id) ?? 'mods', file: id });
+  },
   async instance_verify({ slug }) {
     // BRIDGE 1.3: content_verify — полная проверка (зависимости с диапазонами, Minecraft, загрузчик, Java, дубли).
     // Старое ядро без этой команды — собираем вердикт из content_check
@@ -779,6 +782,13 @@ const h: H = {
   },
   async instance_snapshot_restore({ slug, id }) {
     await call('snapshot_restore', { slug, id });
+  },
+  async instance_snapshot_delete({ slug, id }) {
+    await call('snapshot_delete', { slug, id });
+  },
+  async instance_duplicate({ slug }) {
+    const r = await call<{ name?: string }>('pack_duplicate', { slug });
+    return { name: String(r?.name ?? 'Копия') };
   },
   async instance_settings({ slug }) {
     const s = await call<{ memoryMode: string; memoryMb: number; javaPath: string; jvmArgs: string; gameTuning: string; link: string; effect: T.Effect | 'catalog'; gameWindow?: 'inherit' | 'window' | 'fullscreen'; gameWidth?: number; gameHeight?: number }>('library_settings', { slug });

@@ -729,6 +729,11 @@ const h: Handlers = {
 
   library_list: () => library,
   instance_content: ({ slug }) => contentFor(slug),
+  instance_remove_content: ({ slug, id }) => {
+    const items = contentFor(slug);
+    const k = items.findIndex((x) => x.id === id);
+    if (k >= 0) items.splice(k, 1);
+  },
   instance_toggle_content: ({ slug, id, on }) => {
     const items = contentFor(slug);
     const r = toggleCheck(items, id, on);
@@ -804,6 +809,15 @@ const h: Handlers = {
   },
   instance_snapshot_restore: async () => {
     await wait(900);
+  },
+  instance_snapshot_delete: ({ slug, id }) => {
+    const list = snapsFor(slug);
+    const k = list.findIndex((s) => s.id === id);
+    if (k >= 0) list.splice(k, 1);
+  },
+  instance_duplicate: async ({ slug }) => {
+    await wait(600);
+    return { name: `${library.find((x) => x.slug === slug)?.name ?? 'Сборка'} (копия)` };
   },
   instance_settings: ({ slug }) => {
     const i = library.find((x) => x.slug === slug);

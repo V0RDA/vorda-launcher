@@ -934,6 +934,8 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   library_list: [void, Instance[]];
   instance_content: [{ slug: string }, ContentItem[]];
   instance_toggle_content: [{ slug: string; id: string; on: boolean }, ToggleResult];
+  /** сверка с 1.x (29.11): удалить мод, ресурспак или шейдер из сборки (ядро content_remove) */
+  instance_remove_content: [{ slug: string; id: string }, void];
   instance_verify: [{ slug: string }, Verdict];
   instance_fix: [{ slug: string; fix: IssueFix }, { ok: boolean; message: string }];
   instance_add_files: [{ slug: string; kind: ContentKind; paths: string[] }, { ok: boolean; added: string[]; message: string }];
@@ -942,6 +944,9 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   instance_snapshots: [{ slug: string }, Snapshot[]];
   instance_snapshot_create: [{ slug: string; label: string }, Snapshot];
   instance_snapshot_restore: [{ slug: string; id: string }, void];
+  /** сверка с 1.x (29.11): удалить снимок (ядро snapshot_delete) и копия сборки — «песочница» (ядро pack_duplicate) */
+  instance_snapshot_delete: [{ slug: string; id: string }, void];
+  instance_duplicate: [{ slug: string }, { name: string }];
   instance_settings: [{ slug: string }, InstanceSettings];
   instance_settings_save: [{ slug: string; settings: InstanceSettings }, InstanceSettings];
   instance_repair: [{ slug: string }, void];
