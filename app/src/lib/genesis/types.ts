@@ -52,8 +52,11 @@ export interface Project {
 export interface Choice { id: string; label: string; hint?: string; icon?: string; color?: string }
 export interface Question { id: string; text: string; choices: Choice[]; other?: boolean }
 export interface Warning { code: string; text: string; fix?: string; level?: 'warn' | 'info' }
-export interface Quota { used: number; free: number; plus: boolean; left: number; price: number; vords: number; resetsAt: string }
+/** base / plusFree — недельные лимиты без и с VORDA+ (сайт с 28.11; раньше их не было — тогда 7 и 14) */
+export interface Quota { used: number; free: number; plus: boolean; left: number; price: number; vords: number; resetsAt: string; base?: number; plusFree?: number }
 export type ChatReply =
+  /** Фоновая задача на сайте (ИИ думает 30–120 с): опрашивать тем же genesis_chat {job} */
+  | { kind: 'job'; job: string; stage: string; progress: number; text: string }
   | { kind: 'question'; say: string; question: Question; step: number; steps: number; genre?: Genre }
   | { kind: 'project'; say: string; project: Project; warnings: Warning[]; quota?: Quota }
   | { kind: 'refuse'; say: string; reason?: 'limit' | 'scope' | 'moderation'; quota?: Quota };
@@ -68,7 +71,7 @@ export interface CatalogCard extends ProjectCard { author: string; description: 
 export interface GenesisCommands {
   genesis_quota: [void, Quota];
   /** pay — согласие списать ворды, если бесплатные проекты недели закончились */
-  genesis_chat: [{ idea: string; answers: Answer[]; project?: Project; edit?: string; pay?: boolean }, ChatReply];
+  genesis_chat: [{ idea: string; answers: Answer[]; project?: Project; edit?: string; pay?: boolean; async?: boolean; job?: string }, ChatReply];
   genesis_save: [{ project: Project }, { id: string; revision: number }];
   genesis_projects: [void, ProjectCard[]];
   genesis_project: [{ id: string }, Project];

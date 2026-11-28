@@ -22,6 +22,24 @@
   void load();
   void itemIndex().then((m) => (items = m));
 
+  // 28.11 (QA): набор — 128–150 вордов, а списывался с одного клика (у отдельной вещи есть окно подтверждения).
+  // Первый клик просит подтвердить на самой кнопке, второй — покупает; через 4 с кнопка возвращается.
+  let sure = $state<string | null>(null);
+  let sureTimer: ReturnType<typeof setTimeout> | undefined;
+  function ask(b: Bundle) {
+    if (sure !== b.id) {
+      sure = b.id;
+      clearTimeout(sureTimer);
+      sureTimer = setTimeout(() => (sure = null), 4000);
+      sfx('move');
+      return;
+    }
+    clearTimeout(sureTimer);
+    sure = null;
+    void buy(b);
+  }
+  $effect(() => () => clearTimeout(sureTimer));
+
   async function buy(b: Bundle) {
     busy = b.id;
     const r = await call('bundle_buy', { id: b.id }).catch(() => ({ ok: false as const, code: 'error' as const, message: 'Нет связи с сайтом. Ворды не списаны.' }));
@@ -50,7 +68,7 @@
             {#each b.items as it (it.key)}
               {@const w = items.get(it.key)}
               <span class="th" class:own={it.owned} title={it.name + (it.owned ? ' — уже твоя' : '')}>
-                {#if w}<ItemThumb item={w} size={44} />{:else}<Icon name="cube" size={18} />{/if}
+                {#if w}<ItemThumb item={w} size={40} />{:else}<Icon name="cube" size={18} />{/if}
                 {#if it.owned}<i><Icon name="check" size={10} /></i>{/if}
               </span>
             {/each}
@@ -61,12 +79,13 @@
             {#if b.complete}
               <span class="ok"><Icon name="check" size={14} />Все вещи твои</span>
             {:else}
+              <!-- 28.11: цена — столбиком (старая цена со скидкой над новой), кнопка — своей колонкой справа:
+                   на узкой карточке и при крупном интерфейсе ничто не наезжает друг на друга -->
               <span class="pr">
-                <s class="mono">{part ? b.missingFull : b.full}</s>
+                <span class="was"><s class="mono">{part ? b.missingFull : b.full}</s><em>−{b.discount}%</em></span>
                 <b class="mono"><VordMark size={15} />{part ? b.missingPrice : b.price}</b>
-                <em>−{b.discount}%</em>
               </span>
-              <button class="btn primary fx tight" disabled={!shop || busy !== null} onclick={() => buy(b)}>{busy === b.id ? 'Покупаем…' : part ? 'Докупить' : 'Купить'}</button>
+              <button class="btn primary fx tight buy" disabled={!shop || busy !== null} class:sure={sure === b.id} onclick={() => ask(b)}>{busy === b.id ? 'Покупаем…' : sure === b.id ? 'Да, купить' : part ? 'Докупить' : 'Купить'}</button>
             {/if}
           </div>
           {#if part}<small class="muted">Часть вещей уже есть — платишь только за остальные.</small>{/if}
@@ -95,7 +114,7 @@
   .row {
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(250px, 1fr);
+    grid-auto-columns: minmax(296px, 1fr);
     gap: 10px;
     overflow-x: auto;
     padding-bottom: 6px;
@@ -104,9 +123,10 @@
   .card {
     --t1: rgba(167, 139, 255, 0.22);
     --t2: rgba(94, 226, 255, 0.12);
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 6px;
-    align-content: start;
+    min-width: 0;
     padding: 12px;
     border-radius: var(--r3);
     background: radial-gradient(120% 120% at 0% 0%, var(--t1), transparent 60%), radial-gradient(100% 100% at 100% 100%, var(--t2), transparent 60%), var(--fill);
@@ -141,14 +161,16 @@
   }
   .thumbs {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
   }
   .th {
     position: relative;
     display: grid;
     place-items: center;
-    width: 46px;
-    height: 46px;
+    flex: none;
+    width: 42px;
+    height: 42px;
     border-radius: 10px;
     background: rgba(0, 0, 0, 0.25);
   }
@@ -170,18 +192,29 @@
   .nm {
     font-size: 15px;
   }
+  .nm,
+  .ab {
+    overflow-wrap: anywhere;
+  }
   .ab {
     color: var(--ink-3);
-    line-height: 1.3;
+    line-height: 1.35;
   }
+  /* подвал прижат к низу: у карточек одного ряда цены и кнопки на одной линии */
   .ft {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-top: 4px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 10px;
+    margin-top: auto;
+    padding-top: 8px;
   }
   .pr {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .was {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -190,11 +223,19 @@
     color: var(--ink-4);
     font-size: 12px;
   }
+  .buy {
+    white-space: nowrap;
+  }
+  /* «Да, купить» — второй клик: кнопка заметно меняется, чтобы было видно, что следующий клик спишет ворды */
+  .buy.sure {
+    box-shadow: 0 0 0 2px var(--ink) inset;
+  }
   .pr b {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 17px;
+    font-size: 18px;
+    line-height: 1.1;
   }
   .pr em {
     font-style: normal;

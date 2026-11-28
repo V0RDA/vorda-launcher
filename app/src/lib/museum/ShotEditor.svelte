@@ -152,7 +152,7 @@
         <div class="chips">
           {#each RATIOS as [label, r] (label)}<button class="chip" class:on={ratio === r} onclick={() => ((ratio = r), (zoom = 1))}>{label}</button>{/each}
         </div>
-        <label class="lbl" for="se-zoom">Приблизить <span class="mono">{zoom.toFixed(1)}×</span></label>
+        <label class="lbl" for="se-zoom">Приблизить <span class="mono">{zoom.toFixed(1).replace('.', ',')}×</span></label>
         <input id="se-zoom" type="range" min="1" max="3" step="0.1" bind:value={zoom} />
         <p class="hint">Перетащи рамку мышкой. На выходе — {fitSize(frame.w, frame.h, 1920).w}×{fitSize(frame.w, frame.h, 1920).h}.</p>
         <label class="lbl" for="se-title">Название</label>

@@ -15,7 +15,8 @@
   import { MOD_CORES, packSpecOf, planFor, type HostPack, type ModCore } from './logic';
 
   // plan — тариф, выбранный на карточке тарифа во вкладке «Сервер 24/7»
-  let { onclose, oncreated, onshort, plan: startPlan = 'start' }: { onclose: () => void; oncreated: (s: HostServer) => void; onshort: (need: number) => void; plan?: HostCreate['plan'] } = $props();
+  // trialOk — пробник ещё можно взять (сайт: trial.ok в списке серверов); нет — его карточки в выборе тарифа нет
+  let { onclose, oncreated, onshort, plan: startPlan = 'start', trialOk = true }: { onclose: () => void; oncreated: (s: HostServer) => void; onshort: (need: number) => void; plan?: HostCreate['plan']; trialOk?: boolean } = $props();
   const VERSIONS = ['1.21.1', '1.21.4', '1.20.1', '1.20.4', '1.19.2', '1.18.2', '1.16.5', '1.12.2'];
   const KINDS: { id: HostCreate['kind']; icon: IconName; t: string; d: string }[] = [
     { id: 'vanilla', icon: 'cube', t: 'Ванилла', d: 'Чистый Minecraft' },
@@ -150,12 +151,14 @@
     {/if}
 
     <div class="plans" role="radiogroup" aria-label="Тариф">
-      <button type="button" class="plan fx trial" class:on={trial} role="radio" aria-checked={trial} onclick={() => (plan = 'trial')}>
-        <b>{TRIAL_PLAN.name}</b>
-        <span>{TRIAL_PLAN.ram} ГБ · до {TRIAL_PLAN.players} игроков</span>
-        <span class="pr free">2 часа бесплатно</span>
-        <span class="muted fits">один раз — попробовать</span>
-      </button>
+      {#if trialOk || trial}
+        <button type="button" class="plan fx trial" class:on={trial} role="radio" aria-checked={trial} onclick={() => (plan = 'trial')}>
+          <b>{TRIAL_PLAN.name}</b>
+          <span>{TRIAL_PLAN.ram} ГБ · до {TRIAL_PLAN.players} игроков</span>
+          <span class="pr free">2 часа бесплатно</span>
+          <span class="muted fits">один раз — попробовать</span>
+        </button>
+      {/if}
       {#each HOST_PLANS as p (p.id)}
         <button type="button" class="plan fx" class:on={plan === p.id} role="radio" aria-checked={plan === p.id} onclick={() => (plan = p.id)}>
           <b>{p.name}</b>
@@ -214,7 +217,12 @@
       <input type="checkbox" bind:checked={eula} />
       <span>Принимаю <button type="button" class="link" onclick={() => call('open_url', { url: 'https://aka.ms/MinecraftEULA' })}>лицензионное соглашение Minecraft (EULA)</button></span>
     </label>
-    <p class="muted small">Ворды списываются поминутно, только пока Minecraft в сети. Для создания на балансе нужен час игры.</p>
+    <!-- пробник бесплатный: фраза про ворды и «час игры на балансе» рядом с ним путала (QA 28.11) -->
+    {#if trial}
+      <p class="muted small">Пробный — 2 часа бесплатно, ворды не нужны. Время кончится — сервер уснёт и сохранит мир, продлить можно за ворды.</p>
+    {:else}
+      <p class="muted small">Ворды списываются поминутно, только пока Minecraft в сети. Для создания на балансе нужен час игры.</p>
+    {/if}
     <div class="act">
       <span class="sp"></span>
       <button class="btn primary fx" disabled={!ready || busy}><Icon name="cloud" size={18} />{busy ? 'Создаём…' : 'Создать сервер'}</button>

@@ -33,6 +33,8 @@ export type FailureAction =
   | { kind: 'vorda'; label: string }
   | { kind: 'url'; label: string; url: string }
   | { kind: 'retry'; label: string }
+  /** Вход Microsoft кодом устройства (microsoft.com/link) вместо окна. */
+  | { kind: 'code'; label: string }
   | { kind: 'elyby'; label: string };
 
 export function failureActions(code: GameAuthFailureCode | undefined): FailureAction[] {
@@ -69,6 +71,11 @@ export function failureActions(code: GameAuthFailureCode | undefined): FailureAc
         { kind: 'vorda', label: 'Играть под ником VORDA' },
         { kind: 'elyby', label: 'Войти через Ely.by' },
       ];
+    case 'window':
+      return [
+        { kind: 'code', label: 'Войти кодом' },
+        { kind: 'retry', label: 'Открыть окно снова' },
+      ];
     case 'region':
     case 'banned':
       return [{ kind: 'vorda', label: 'Играть под ником VORDA' }];
@@ -76,6 +83,9 @@ export function failureActions(code: GameAuthFailureCode | undefined): FailureAc
       return [{ kind: 'retry', label: 'Получить новый код' }];
   }
 }
+
+/** Через сколько показать «Окно зависло? Войди кодом», пока ждём вход в окне Microsoft. */
+export const WINDOW_HINT_AFTER_MS = 45_000;
 
 /** Ожидание входа Microsoft от ядра (`GameAccounts.pending`). `window` — запасной вход в окне login.live.com (L20). */
 export interface MsPending {

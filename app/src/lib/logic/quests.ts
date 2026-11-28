@@ -33,7 +33,11 @@ export function questGo(title: string): QuestGo {
 
 /** Сколько ещё можно получить на этой неделе */
 export function rewardLeft(list: Quest[]): number {
-  return list.filter((q) => !q.claimed).reduce((s, q) => s + q.reward, 0);
+  const sum = list.filter((q) => !q.claimed).reduce((s, q) => s + q.reward, 0);
+  // все задания недели платят из общего недельного лимита (сайт: QUEST_WEEKLY_CAP, в ответе — solo.left):
+  // «можно получить ещё 177», когда лимита осталось 2, — обещание, которого сайт не выполнит
+  const cap = list.find((q) => q.solo)?.solo;
+  return cap && Number.isFinite(cap.left) ? Math.min(sum, Math.max(0, cap.left)) : sum;
 }
 
 /** Через сколько дней обновятся (понедельник 00:00) */

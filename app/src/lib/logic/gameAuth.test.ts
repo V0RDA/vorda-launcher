@@ -28,6 +28,8 @@ describe('game auth', () => {
     expect(failureActions('no-xbox')[0]).toMatchObject({ kind: 'url' });
     expect(failureActions('expired')).toEqual([{ kind: 'retry', label: 'Получить новый код' }]);
     expect(failureActions(undefined)[0].kind).toBe('retry');
+    // 802B9F31: окно Microsoft не дошло до конца — первым предлагаем вход кодом, потом окно заново.
+    expect(failureActions('window').map((x) => x.kind)).toEqual(['code', 'retry']);
   });
 
   it('formats the code and the timer', () => {

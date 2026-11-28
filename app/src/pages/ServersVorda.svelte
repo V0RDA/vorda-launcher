@@ -3,6 +3,7 @@
   // открытого сервера (онлайн с сайта, пинг, «Играть» — лаунчер сам ставит версию и входит с пропуском) и размытые
   // карточки «Скоро» с замком. Привилегии анархии — за ворды, выдаёт только сервер (site/lib/servers.mjs).
   import Icon from '$lib/icons/Icon.svelte';
+  import { plural } from '$lib/logic/text';
   import Sheet from '$lib/components/Sheet.svelte';
   import ServerArt from '$lib/servers/ServerArt.svelte';
   import * as api from '$lib/servers/api';
@@ -233,7 +234,7 @@
       {/if}
       {#if confirm}
         <div class="confirm panel" role="dialog" aria-label="Подтверждение покупки">
-          <span>Купить <b>«{confirm.product.name}»</b> за <b>{confirm.product.price} ворд</b>{confirm.product.days ? ` на ${confirm.product.days} дней` : ''}?</span>
+          <span>Купить <b>«{confirm.product.name}»</b> за <b>{confirm.product.price} {plural(confirm.product.price, ['ворд', 'ворда', 'вордов'])}</b>{confirm.product.days ? ` на ${confirm.product.days} дней` : ''}?</span>
           <div class="cb">
             <button class="btn fx" onclick={() => (confirm = null)} disabled={buying}>Отмена</button>
             <button class="btn primary fx" onclick={buy} disabled={buying}>{buying ? 'Покупаем…' : 'Купить'}</button>

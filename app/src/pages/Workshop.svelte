@@ -18,7 +18,7 @@
   import { drawnRect, fitStep, PAD } from '$lib/workshop/fit';
   import { withProcWings } from '$lib/workshop/procWings';
   import { dragScroll } from '$lib/workshop/dragScroll';
-  import { RARITY, SLOT_NAME, TABS, buildGraffiti, buildItems, stateOf, visible, vords, type CatalogFile, type Filter, type GraffitiFile, type Sort, type TabId, type WItem } from '$lib/workshop/catalog';
+  import { RARITY, SLOT_NAME, TABS, buildGraffiti, buildItems, plural, stateOf, visible, vords, type CatalogFile, type Filter, type GraffitiFile, type Sort, type TabId, type WItem } from '$lib/workshop/catalog';
   import { DEFAULT_LOOK, LOOK_SLOTS, conflictOf, keysOf, missing, modLook, normalizeLook, onlyOwned, ownedFile, sameLook, wear, type Look } from '$lib/workshop/look';
   import { capeTexture, presetSkin, SCENES } from '$lib/workshop/texture';
   import { readSkinFile, skinUrl } from '$lib/workshop/skins';
@@ -191,6 +191,12 @@
   /* ---------- Действия с вещью ---------- */
   let selKey = $state<string | null>(null);
   const selected = $derived(selKey ? (byKey.get(selKey) ?? null) : null);
+  // Описание вещи — две строки, целиком по «ещё» (владелец 28.11: длинный текст занимал полкарточки).
+  let aboutOpen = $state(false);
+  $effect(() => {
+    void selKey;
+    aboutOpen = false;
+  });
   // Предпросмотр (бриф §13, §15 второй части): состояние анимации, скорость, пауза, шкала, без эффектов, только вещь, нейтральный фон
   let anim = $state<'idle' | 'walk' | 'move'>('idle');
   const playing = $derived(anim === 'move');
@@ -469,7 +475,7 @@
       {@const needPlus = unowned.some((i) => i.m === 'skinplus')}
       <div class="trybar" role="status">
         <Icon name="eye" size={18} />
-        <span><b>Примерка</b> · {unowned.length === 1 ? `«${unowned[0].name}» ещё не твоя` : `${unowned.length} вещи ещё не твои`} — это видишь только ты.</span>
+        <span><b>Примерка</b> · {unowned.length === 1 ? `«${unowned[0].name}» ещё не твоя` : `${unowned.length} ${plural(unowned.length, ['вещь', 'вещи', 'вещей'])} ещё не твои`} — это видишь только ты.</span>
         {#if needPlus}
           <button class="btn sm primary fx" onclick={() => openWallet('plus')}><Icon name="crown" size={16} />Skin+ — в VORDA+</button>
         {/if}
@@ -491,7 +497,10 @@
         <div class="dt">
           <b>{selected.name}</b>
           <span><span class="rc">{RARITY[selected.rarity].name}</span> · {selected.kind === 'dance' ? 'Танец' : selected.kind === 'emote' ? 'Эмоция' : SLOT_NAME[selected.slot]}{selected.duo ? ' · парное' : ''}</span>
-          {#if selected.about}<span class="muted">{selected.about}</span>{/if}
+          {#if selected.about}
+            <span class="muted about" class:open={aboutOpen} title={aboutOpen ? undefined : selected.about}>{selected.about}</span>
+            {#if selected.about.length > 90}<button class="more fx tight" onclick={() => (aboutOpen = !aboutOpen)}>{aboutOpen ? 'свернуть' : 'ещё'}</button>{/if}
+          {/if}
           {#if selConflicts.length}<span class="warnline"><Icon name="info" size={12} />{selConflicts.join(' ')}</span>{/if}
           {#if selected.slot === 'graffiti' && selected.owned}<span class="muted">Уже в колесе граффити: клавиша G в игре.</span>
           {:else if selState === 'streak'}<span class="muted">Откроется, когда «Костёр» горит {selected.streak} дней подряд (рекорд — {streakBest}).</span>
@@ -877,12 +886,16 @@
     border: 1px solid var(--ac-line);
     animation: pop var(--t-el) both;
   }
+  /* до двух строк: на 1366×768 фраза «ещё не твоя — это видишь только ты» обрезалась на середине */
   .trybar span {
     flex: 1;
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    line-height: 1.35;
   }
   .trybar .btn,
   .detail .btn {
@@ -926,6 +939,30 @@
   }
   .dt b {
     font-size: 15px;
+  }
+  .about {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .about.open {
+    display: block;
+  }
+  .more {
+    justify-self: start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent, #39d0ff);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .more:hover {
+    text-decoration: underline;
   }
   .rc {
     color: var(--rc);

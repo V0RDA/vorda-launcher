@@ -3,6 +3,7 @@
 import type * as S from './shop';
 import type { AvatarId, Quest } from './types';
 import { FRIENDS } from './mock-data';
+import { challengeBoard } from './challengeBoard';
 import catalog from '../workshop/catalog.json';
 import skinplus from '../../../public/skinplus/catalog.json';
 import graffiti from '../../../public/graffiti/catalog.json';
@@ -276,17 +277,24 @@ export const shopMock: Handlers = {
   },
   // Испытания на серверах VORDA (сервер на проде): состояние недели — в localStorage мока; результат попытки
   // «присылает сервер» через mockChallengeFinish (mock.ts, challenge_start после игры)
-  challenges_list: () => ({
-    enabled: true,
-    server: 'challenges.playvorda.ru',
-    week: CH_WEEK,
-    caps: { weekly: 40, left: Math.max(0, 40 - CH_ITEMS.filter((c) => ch(c.id).rewarded).reduce((a, c) => a + c.reward, 0)) },
-    items: CH_ITEMS.map((c) => {
-      const me = ch(c.id);
-      const top = board(c.id)[0];
-      return { ...c, rewardThisWeek: me.rewarded ? 0 : c.reward, best: me.bestMs ? { timeMs: me.bestMs } : null, record: top ? { timeMs: top.timeMs, nickname: top.nickname } : null };
-    }),
-  }),
+  // 28.11: мок отдаёт ответ в формате сайта (site/lib/challenges.mjs list: rewardThisWeek — запись о выплате или null,
+  // best — число, caps — {cap, paid, left}) и пропускает его через тот же разбор, что и мост Tauri, — превью видит то же,
+  // что игрок (раньше мок отдавал готовые числа, и «+[object Object]» на проде в превью не воспроизводился).
+  challenges_list: () => {
+    const paid = CH_ITEMS.filter((c) => ch(c.id).rewarded).reduce((a, c) => a + c.reward, 0);
+    return challengeBoard({
+      ok: true,
+      enabled: true,
+      server: 'challenges.playvorda.ru',
+      week: CH_WEEK,
+      caps: { cap: 40, paid, left: Math.max(0, 40 - paid) },
+      items: CH_ITEMS.map((c) => {
+        const me = ch(c.id);
+        const top = board(c.id)[0];
+        return { ...c, rank: 'time', rewardThisWeek: me.rewarded ? { status: 'paid', vords: c.reward } : null, best: me.bestMs ?? null, record: top ? { place: 1, timeMs: top.timeMs, nickname: top.nickname } : null };
+      }),
+    });
+  },
   challenge_ticket: ({ challengeId }) => ({ ticket: 'vct_mock', attemptId: 'ca_' + challengeId + Date.now().toString(36), expiresAt: new Date(Date.now() + 60_000).toISOString(), server: 'challenges.playvorda.ru' }),
   // challenge_start живёт в mock.ts: ему нужен общий game-state мока
   challenge_start: () => {

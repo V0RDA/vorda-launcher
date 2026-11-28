@@ -16,7 +16,7 @@
   import { router, go } from '$lib/state/router.svelte';
   import { app } from '$lib/state/app.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
-  import { call, type Friend, type FriendRequest, type Lobby } from '$lib/bridge';
+  import { call, type Friend, type FriendHit, type FriendRequest, type Lobby } from '$lib/bridge';
   import type { FriendsTab } from '$lib/logic/routes';
   import { relTime, plural } from '$lib/logic/text';
   import { sfx } from '$lib/sound/audio';
@@ -63,20 +63,63 @@
   const asTitle = (k: 'microsoft' | 'elyby' | 'vorda') => (k === 'microsoft' ? 'лицензия Microsoft' : k === 'elyby' ? 'Ely.by' : 'без лицензии, ник VORDA');
 
   let addNick = $state('');
-  async function add(e: Event) {
-    e.preventDefault();
-    const r = await call('friend_add', { nick: addNick.trim() });
+  const reload = () => {
+    void call('friend_requests').then((r) => (reqs = r));
+    void call('friends_list').then((f) => (friends = f));
+  };
+  async function add(e?: Event, nick = addNick) {
+    e?.preventDefault();
+    hits = [];
+    const r = await call('friend_add', { nick: nick.trim() });
     if (r.ok) {
-      toasts.ok(`Заявка отправлена ${addNick}`, 'Когда примет — появится в списке.');
+      // Встречная заявка: он уже звал — сайт сразу сделал друзьями
+      if (r.accepted) toasts.ok(`${nick.trim()} теперь в друзьях`, 'Он уже отправлял тебе заявку — вы друзья.');
+      else toasts.ok(`Заявка отправлена ${nick.trim()}`, 'Когда примет — появится в списке.');
       addNick = '';
-    } else toasts.error('Не получилось', 'Проверь ник: 3–16 символов, латиница.');
+      reload();
+    } else toasts.error('Не получилось', r.message || (r.code === 'offline' ? 'Нет связи с сайтом VORDA — попробуй через минуту.' : 'Проверь ник: 3–16 символов, латиница.'));
   }
+  // Свой ник для друзей (29.11): друг добавляет по нику VORDA — его видно здесь, с кнопкой «Скопировать».
+  const myNick = $derived(app.account?.nick ?? '');
+  async function copyNick() {
+    try { await navigator.clipboard.writeText(myNick); toasts.ok('Ник скопирован', 'Отправь его другу — он добавит тебя в «Друзья».'); } catch { /* буфер недоступен */ }
+  }
+  // Заявки и список обновляются, пока страница открыта: принятая другом заявка видна без перезахода.
+  $effect(() => {
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      void call('friend_requests').then((r) => (reqs = r));
+      void call('friends_list').then((f) => (friends = f));
+    }, 30_000);
+    return () => clearInterval(t);
+  });
   async function answer(r: FriendRequest, accept: boolean) {
-    await call('friend_request_answer', { id: r.id, accept });
+    const res = await call('friend_request_answer', { id: r.id, accept });
+    if (!res.ok) {
+      toasts.error('Не получилось', res.message);
+      reload();
+      return;
+    }
     reqs = (reqs ?? []).filter((x) => x.id !== r.id);
     sfx(accept ? 'ready' : 'back');
-    if (accept) toasts.ok(`${r.nick} теперь в друзьях`);
+    if (accept) {
+      toasts.ok(`${r.nick} теперь в друзьях`);
+      void call('friends_list').then((f) => (friends = f));
+    }
   }
+  // Подсказки ника (29.11): начало логина VORDA или точный ник Minecraft — сайт ищет сам, раз в 300 мс после ввода.
+  let hits = $state<FriendHit[]>([]);
+  let hitTimer = 0;
+  function suggest() {
+    clearTimeout(hitTimer);
+    const q = addNick.trim().replace(/^@/, '');
+    if (q.length < 2) return void (hits = []);
+    hitTimer = window.setTimeout(async () => {
+      const found = await call('friend_search', { q });
+      if (addNick.trim().replace(/^@/, '') === q) hits = found.filter((h) => h.friendship !== 'accepted');
+    }, 300);
+  }
+  const hitNote = (h: FriendHit) => (h.friendship === 'pending' ? (h.requestedByMe ? 'заявка уже отправлена' : 'ждёт твоего ответа') : h.byMinecraft ? 'ник Minecraft' : '');
   const join = (f: Friend) => app.joinFriend(f);
 
   // Позвать: выбрать сборку
@@ -138,7 +181,14 @@
       {#if !party.current}<button class="btn fx" class:primary={!playingNow.some((f) => f.joinable)} class:glass={playingNow.some((f) => f.joinable)} onclick={() => ((wizard = true), sfx('open'))}><Icon name="party" size={18} />Создать пати</button>{/if}
     </div>
     <form class="add" onsubmit={add}>
-      <input class="input" placeholder="Ник друга" bind:value={addNick} aria-label="Ник друга" maxlength="16" />
+      <input class="input" placeholder="Ник друга в VORDA" bind:value={addNick} oninput={suggest} onblur={() => setTimeout(() => (hits = []), 200)} aria-label="Ник друга в VORDA или Minecraft" maxlength="17" autocomplete="off" />
+      {#if hits.length}
+        <ul class="hits" role="listbox" aria-label="Похожие ники">
+          {#each hits as h (h.id)}
+            <li><button type="button" role="option" aria-selected="false" disabled={h.friendship === 'pending' && h.requestedByMe} onmousedown={(e) => e.preventDefault()} onclick={() => (h.friendship === 'pending' && !h.requestedByMe ? ((tab = 'requests'), (hits = [])) : add(undefined, h.nick))}><Avatar id={h.avatar} src={h.avatarUrl ?? null} size={24} /><b>{h.nick}</b>{#if hitNote(h)}<small>{hitNote(h)}</small>{/if}</button></li>
+          {/each}
+        </ul>
+      {/if}
       <button class="btn glass fx" disabled={addNick.trim().length < 3}><Icon name="userPlus" size={18} />Добавить</button>
     </form>
   </div>
@@ -146,6 +196,7 @@
   <div class="body scroll">
     {#key tab}
       <div class="tp">
+        {#if myNick && tab !== 'party'}<button type="button" class="mynick" onclick={copyNick} title="Скопировать свой ник">Твой ник для друзей: <b>{myNick}</b><Icon name="copy" size={14} /></button>{/if}
         {#if party.current && tab !== 'requests'}<PartyLobby oninvite={() => ((morePeople = true), sfx('open'))} />{/if}
         {#if tab === 'friends'}
           {#if friends === null}
@@ -374,6 +425,9 @@
     padding: 8px 0 0 48px;
   }
   .head {
+    /* подсказки ника (.hits) выпадают поверх списка ниже */
+    position: relative;
+    z-index: 5;
     display: flex;
     align-items: center;
     gap: 24px;
@@ -404,7 +458,66 @@
     display: flex;
     gap: 8px;
   }
+  .hits {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 6px);
+    left: 0;
+    min-width: 240px;
+    margin: 0;
+    padding: 6px;
+    list-style: none;
+    border-radius: 12px;
+    background: var(--surface-2, #121a2e);
+    box-shadow: 0 12px 32px #0008, inset 0 0 0 1px #ffffff14;
+  }
+  .hits button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .hits button:hover:not(:disabled), .hits button:focus-visible {
+    background: #ffffff10;
+  }
+  .hits button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .hits small {
+    margin-left: auto;
+    color: var(--text-2, #a9b6d8);
+    font-size: 11.5px;
+  }
+  .mynick {
+    display: flex;
+    align-items: center;
+    margin: 0 0 12px;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-2, #a9b6d8);
+    font: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .mynick b {
+    color: var(--text, #fff);
+  }
+  .mynick:hover b {
+    text-decoration: underline;
+  }
   .add {
+    position: relative;
     margin-left: auto;
     display: flex;
     gap: 8px;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ContentHit, ContentPage, ContentPlan, ContentQuery, ItemRef, PlanItem } from '../bridge/content';
-import { GENRES, baseMods, buildFullPack, clampSize, compose, familyOf, fillerOk, fullPackRequest, packName, perfMods, toggleGenre, type GenreId } from './fullPack';
+import { GENRES, baseMods, buildFullPack, clampSize, compose, familyOf, fillerOk, fillerPages, fillerPool, fullPackRequest, packName, perfMods, toggleGenre, type GenreId } from './fullPack';
 import { ruQueries } from './ruQuery';
 
 const hit = (slug: string, title: string, categories: string[] = ['mobs'], compat: 'ok' | 'no' = 'ok'): ContentHit => ({
@@ -160,5 +160,28 @@ describe('OWNER 23.11: «Попросить своими словами» пон
     expect(ruQueries('медная руда')).toEqual(['ores']);
     expect(ruQueries('мини игры')).toEqual(['minigames']);
     expect(ruQueries('карта мира')).toEqual(['map']);
+  });
+});
+
+describe('28.11: подбор быстрее и с иконками', () => {
+  it('добор: страниц столько, сколько нужно, одинаковые категории разных жанров — один запрос', async () => {
+    expect(fillerPages(0, 3)).toBe(0);
+    expect(fillerPages(90, 9)).toBe(1);
+    expect(fillerPages(135, 1)).toBe(3);
+    expect(fillerPages(30, 2)).toBe(2);
+    const asked: string[] = [];
+    const api = { ...fakeApi(), async search(q: ContentQuery) { asked.push(`${q.category ?? q.text}:${q.page ?? 0}`); return page([]); } };
+    // «Приключения» и «Боссы» делят категорию adventure, «Боссы» и «Хоррор» — mobs
+    await fillerPool(api, { ...forge, kind: 'instance' } as never, ['adventure', 'bosses', 'horror'], 1);
+    expect(asked.length).toBe(new Set(asked).size);
+    expect(asked.filter((a) => a === 'adventure:0')).toHaveLength(1);
+  });
+
+  it('иконка из плана ядра достаётся модам из списка VORDA, у которых её не было', async () => {
+    const api = fakeApi();
+    const withIcons = { ...api, async plan(a: { items: ItemRef[] }) { const p = await api.plan(a); return { ...p, items: p.items.map((i) => ({ ...i, icon: `https://cdn.modrinth.com/data/${i.key.slice(3)}/icon.png` })) }; } };
+    const r = await buildFullPack(withIcons, { ...forge, kind: 'instance' } as never, { genres: ['tech'], size: 20 }, []);
+    expect(r.picks.length).toBeGreaterThan(5);
+    expect(r.picks.every((p) => p.icon?.startsWith('https://cdn.modrinth.com/'))).toBe(true);
   });
 });

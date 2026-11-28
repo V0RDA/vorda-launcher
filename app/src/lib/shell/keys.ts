@@ -1,9 +1,12 @@
 // Клавиатура: Esc — назад, Tab — Центр управления, F11 — окно на весь экран (Ctrl+K убран по решению владельца, поиск — кнопкой в шапке),
 // стрелки — пространственная навигация по элементам с кутиками (как в Patina OS).
+import { stepUiScale } from '../logic/uiScale';
 import { ui } from '../state/ui.svelte';
 import { router } from '../state/router.svelte';
 import { sfx } from '../sound/audio';
 import { win } from '../state/window.svelte';
+import { prefs } from '../state/prefs.svelte';
+import { toasts } from '../state/toasts.svelte';
 
 const FIELD = 'input, textarea, select, [contenteditable="true"]';
 // Эти элементы сами обрабатывают стрелки. Карточки-«опции» в каруселях — нет: их ведёт пространственная навигация
@@ -64,6 +67,8 @@ export function spatial(from: HTMLElement, dir: 'up' | 'down' | 'left' | 'right'
   return best;
 }
 
+let zoomToast = 0;
+
 export function installKeys() {
   window.addEventListener('keydown', (e) => {
     const active = document.activeElement as HTMLElement | null;
@@ -72,6 +77,21 @@ export function installKeys() {
       e.preventDefault();
       void win.toggle();
       return;
+    }
+    // 28.11 «Размер интерфейса»: Ctrl + «+» / «−» / «0» в любом месте (и на цифровом блоке)
+    if (e.ctrlKey && !e.altKey && !e.metaKey) {
+      const dir = e.key === '+' || e.key === '=' || e.code === 'NumpadAdd' ? 1 : e.key === '-' || e.code === 'NumpadSubtract' ? -1 : e.key === '0' || e.code === 'Numpad0' ? 0 : null;
+      if (dir !== null) {
+        e.preventDefault();
+        const next = stepUiScale(prefs.v.uiScale ?? 100, dir);
+        if (next !== (prefs.v.uiScale ?? 100)) {
+          prefs.set('uiScale', next);
+          // один тост на серию нажатий: прежний закрываем
+          if (zoomToast) toasts.close(zoomToast);
+          zoomToast = toasts.show({ title: `Размер интерфейса: ${next} %`, text: 'Ctrl и 0 — обычный размер. Точнее — в Настройках.', icon: 'monitor' });
+        }
+        return;
+      }
     }
     if (e.key === 'Escape') {
       if (ui.close()) return e.preventDefault();

@@ -130,7 +130,7 @@
           {:else if inst || mine?.state === 'installing'}
             {@const pr = inst?.progress ?? mine?.progress ?? 0}
             <div class="progress" role="progressbar" aria-valuenow={Math.round(pr * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Установка">
-              <div class="pt"><b>{inst?.stage ?? 'Ставим'}</b><span class="mono">{Math.round(pr * 100)}%{inst?.speedKbs ? ` · ${(inst.speedKbs / 1024).toFixed(1)} МБ/с` : ''}</span></div>
+              <div class="pt"><b>{inst?.stage ?? 'Ставим'}</b><span class="mono">{Math.round(pr * 100)}%{inst?.speedKbs ? ` · ${(inst.speedKbs / 1024).toFixed(1).replace('.', ',')} МБ/с` : ''}</span></div>
               <span class="bar"><i style:transform="scaleX({pr})"></i></span>
               {#if inst?.note}<span class="quiet" role="status">{inst.note}</span>{/if}
               <div class="pa">

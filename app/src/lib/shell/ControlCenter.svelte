@@ -80,7 +80,7 @@
           <div class="di">
             <div class="dt">
               <b>{d.name}</b>
-              <span class="mono">{Math.round(d.progress * 100)}%{d.paused ? ' · пауза' : d.speedKbs ? ` · ${(d.speedKbs / 1024).toFixed(1)} МБ/с` : ''}</span>
+              <span class="mono">{Math.round(d.progress * 100)}%{d.paused ? ' · пауза' : d.speedKbs ? ` · ${(d.speedKbs / 1024).toFixed(1).replace('.', ',')} МБ/с` : ''}</span>
             </div>
             <span class="muted st">{d.note ?? d.stage}</span>
             <div class="dr">

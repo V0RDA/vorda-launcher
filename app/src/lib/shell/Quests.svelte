@@ -46,7 +46,7 @@
   }
   const run = $derived(questRun.run);
   const runQuest = $derived(run ? (quests.sorted.find((q) => q.slot === run.slot) ?? null) : null);
-  const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} ГБ` : `${Math.max(1, Math.round(n / 1e6))} МБ`);
+  const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} ГБ` : `${Math.max(1, Math.round(n / 1e6))} МБ`);
   const runStage = $derived(runQuest?.stages?.find((st) => st.current) ?? null);
   const paused = (q: Quest) => !!q.world && q.world.status === 'paused';
   const HOW: { icon: IconName; t: string; d: string }[] = [

@@ -1,6 +1,7 @@
 // Адаптер к ядру по docs/BRIDGE.md v1.0. Интерфейс говорит на своих типах (types.ts),
 // здесь они переводятся в команды и события ядра. Всё, чего в контракте нет, честно
 // отклоняется русским текстом — интерфейс покажет его в тосте или пустом состоянии.
+import { clampUiScale } from '../logic/uiScale';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { BridgeImpl } from './index';
@@ -529,11 +530,11 @@ const h: H = {
   },
   async read_preferences() {
     const p = await call<CorePrefs>('read_preferences');
-    return prefsFromCore(p, { storagePath: storageRoot, clock24: localGet('clock24', true), uiScale: localGet<100 | 115 | 130>('uiScale', 100), season: localGet<'auto' | 'on' | 'off'>('season', 'auto') });
+    return prefsFromCore(p, { storagePath: storageRoot, clock24: localGet('clock24', true), uiScale: localGet<number>('uiScale', 100), season: localGet<'auto' | 'on' | 'off'>('season', 'auto') });
   },
   async save_preferences({ prefs: v }) {
     localSet('clock24', v.clock24);
-    localSet('uiScale', v.uiScale ?? 100);
+    localSet('uiScale', clampUiScale(v.uiScale ?? 100));
     localSet('season', v.season ?? 'auto');
     // Первый запуск: выбранный диск становится хранилищем
     if (v.storagePath && v.storagePath !== storageRoot) {
@@ -605,9 +606,10 @@ const h: H = {
     const r = await call<BGameAccounts>('game_accounts');
     return { microsoftReady: r.microsoftReady, elybyReady: r.elybyReady ?? false };
   },
-  async game_account_microsoft_start() {
-    // Свой client id — код устройства; без него ядро открывает окно login.live.com (pending.window, L20).
-    return msStart((await call<BGameAccounts>('game_account_microsoft_start')).pending);
+  async game_account_microsoft_start(args) {
+    // Свой client id — код устройства; без него ядро открывает окно login.live.com (pending.window, L20),
+    // а mode 'code' — код устройства тем же клиентом (окно зависло или не открылось).
+    return msStart((await call<BGameAccounts>('game_account_microsoft_start', { mode: args?.mode ?? null })).pending);
   },
   // Ядро опрашивает Microsoft само; здесь — только состояние: код ещё ждёт, ошибка или выбран вошедший аккаунт.
   async game_account_microsoft_poll() {
@@ -1042,13 +1044,34 @@ const h: H = {
       }));
   },
   async friend_request_answer({ id, accept }) {
-    // Сайт: принять — PUT friends {userId, action:'accept'}, отклонить — DELETE friends {userId}
-    if (accept) await api('PUT', 'friends', { userId: id, action: 'accept' });
-    else await api('DELETE', 'friends', { userId: id });
+    // Сайт: принять — PUT friends {userId, action:'accept'}, отклонить — DELETE friends {userId}.
+    // 29.11: код ответа проверяется — раньше 409/401 тоже показывались как «теперь в друзьях».
+    const r = accept ? await api<{ error?: string }>('PUT', 'friends', { userId: id, action: 'accept' }) : await api<{ error?: string }>('DELETE', 'friends', { userId: id });
+    if (r.status < 300) return { ok: true as const };
+    return { ok: false as const, message: (typeof r.data?.error === 'string' && r.data.error) || (r.status === 401 ? 'Войди в аккаунт VORDA — друзья привязаны к нему.' : 'Сайт VORDA не ответил. Попробуй ещё раз.') };
   },
   async friend_add({ nick }) {
-    const r = await api<{ error?: string }>('POST', 'friends', { nickname: nick });
-    return r.status < 300 ? { ok: true } : { ok: false, code: 'nick_invalid', message: r.data?.error };
+    // 29.11: причину отказа сайта (не найден, уже в друзьях, лимит, нужен вход) — игроку как есть, а не «проверь ник»
+    const r = await api<{ error?: string }>('POST', 'friends', { nickname: nick.trim().replace(/^@/, '') });
+    if (r.status < 300) return { ok: true, accepted: (r.data as { accepted?: boolean } | null)?.accepted === true };
+    const message = typeof r.data?.error === 'string' ? r.data.error : undefined;
+    return { ok: false, code: r.status === 429 ? 'rate_limited' : r.status === 0 ? 'offline' : r.status >= 500 ? 'server' : 'nick_invalid',
+      message: message ?? (r.status === 401 ? 'Войди в аккаунт VORDA — друзья привязаны к нему.' : undefined) };
+  },
+  async friend_search({ q }) {
+    const query = q.trim().replace(/^@/, '');
+    if (!/^[A-Za-z0-9_]{2,16}$/.test(query)) return [];
+    const r = await api<{ items?: Record<string, unknown>[] }>('GET', `friends/search?q=${encodeURIComponent(query)}`).catch(() => null);
+    const items = r && r.status < 300 && Array.isArray(r.data?.items) ? r.data.items : [];
+    return items.map((x) => ({
+      id: String(x.id),
+      nick: String(x.nickname ?? 'Игрок'),
+      avatar: (AVATARS as string[]).includes(String(x.avatar)) ? (x.avatar as T.AvatarId) : 'traveler',
+      avatarUrl: typeof x.avatarUrl === 'string' && /^\/api\/avatars\/[0-9a-f]{32}\.png$/.test(x.avatarUrl) ? 'https://playvorda.ru' + x.avatarUrl : null,
+      byMinecraft: x.byMinecraft === true,
+      friendship: x.friendship === 'accepted' || x.friendship === 'pending' ? x.friendship : null,
+      requestedByMe: x.requestedByMe === true,
+    }));
   },
   async friend_invite({ friendId, slug }) {
     const identity = await call('pack_identity', { slug }).catch(() => null);
@@ -1065,12 +1088,17 @@ const h: H = {
   async friend_report({ friendId, reason }) {
     await api('POST', 'safety/reports', { userId: friendId, reason });
   },
+  // 28.11 (проверка прода, site-release): сайт принимает ответ на приглашение как PUT invites {id, action}
+  // (site/lib/service.mjs, так же game_bridge.rs). Прежний POST invites/<id> ядро отклоняло белым списком — кнопки молчали.
   async invite_answer({ id, accept }) {
-    await api('POST', `invites/${id}`, { accept });
+    // истёкшее (410) или уже обработанное (409) приглашение не мешает зайти к другу — вход идёт через VORDA Link
+    await api('PUT', 'invites', { id, action: accept ? 'accept' : 'decline' }).catch(() => null);
   },
+  // Сайт отдаёт {items, mine}, а не массив — «Поиск пати» был всегда пустым
   async party_lobbies() {
     const r = await api<unknown>('GET', 'lobbies');
-    return (Array.isArray(r.data) ? r.data : []) as T.Lobby[];
+    const d = r.data as { items?: unknown } | unknown[] | null;
+    return (Array.isArray(d) ? d : Array.isArray((d as { items?: unknown })?.items) ? (d as { items: unknown[] }).items : []) as T.Lobby[];
   },
   async party_join({ id }) {
     await api('POST', `lobbies/${id}/join`);
@@ -1081,7 +1109,8 @@ const h: H = {
       call<BUser | null>('account_get', { verify: false }),
       api<Record<string, unknown>>('GET', 'profile').catch(() => null),
       api<Record<string, unknown>>('GET', 'streak').catch(() => null),
-      api<Record<string, unknown>>('GET', 'wallet').catch(() => null),
+      // баланс игрока — hosting/balance (копейки; /api/wallet на сайте — админский, отвечал 404 на каждом открытии профиля)
+      api<Record<string, unknown>>('GET', 'hosting/balance').catch(() => null),
     ]);
     const acc = account(u ?? { id: '', nickname: 'Игрок', avatar: null, email: null });
     acc.level = Number(p?.data?.level ?? 0);
@@ -1089,7 +1118,7 @@ const h: H = {
       account: acc,
       streakDays: Number(s?.data?.days ?? 0),
       streakBest: Number(s?.data?.best ?? 0),
-      wordBalance: Number(w?.data?.balance ?? 0),
+      wordBalance: w && w.status < 300 ? Math.floor(Number((w.data?.balance as { total?: unknown } | undefined)?.total ?? 0) / 100) : 0,
       achievements: ((p?.data?.achievements as T.Achievement[] | undefined) ?? []).map((a) => ({ ...a, progress: a.progress ?? null })),
     };
   },

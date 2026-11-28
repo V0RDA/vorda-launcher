@@ -1,5 +1,6 @@
 // Настройки: интерфейс ↔ ядро (BRIDGE §2 Preferences). Отдельно от tauri.ts, чтобы проверить тестом,
 // что каждый контрол «Настроек» проходит туда-обратно без потерь.
+import { clampUiScale } from '../logic/uiScale';
 import type * as T from './types';
 
 export interface CorePrefs {
@@ -43,7 +44,7 @@ export const GFX_FROM: Record<CorePrefs['graphics'], T.Gfx> = { auto: 'auto', be
 export interface LocalPrefs {
   storagePath: string;
   clock24: boolean;
-  uiScale?: 100 | 115 | 130;
+  uiScale?: number;
   season?: 'auto' | 'on' | 'off';
 }
 
@@ -62,7 +63,7 @@ export function prefsFromCore(p: CorePrefs, local: LocalPrefs): T.Preferences {
     keyHints: p.keyHints,
     windowSize: p.windowSize,
     clock24: local.clock24,
-    uiScale: local.uiScale ?? 100,
+    uiScale: clampUiScale(local.uiScale ?? 100),
     season: local.season ?? 'auto',
     sfx: p.sounds,
     sfxVolume: p.soundVolume,

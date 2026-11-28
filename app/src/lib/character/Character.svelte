@@ -58,7 +58,7 @@
 
   // Случайная эмоция раз в 20–40 с, пока лаунчер не спит. Длительность — по анимации;
   // две последние не повторяются, чтобы персонаж не казался зацикленным.
-  type Emote = '' | 'wave' | 'nod' | 'spin' | 'hop' | 'look' | 'jump' | 'dive' | 'walk' | 'stretch' | 'cheer' | 'dance' | 'punch' | 'shrug';
+  type Emote = '' | 'wave' | 'nod' | 'spin' | 'hop' | 'look' | 'jump' | 'dive' | 'sink' | 'walk' | 'stretch' | 'cheer' | 'dance' | 'punch' | 'shrug';
   const IDLE: { e: Exclude<Emote, ''>; ms: number }[] = [
     { e: 'wave', ms: 1500 },
     { e: 'nod', ms: 1300 },
@@ -109,7 +109,8 @@
   // Волна 3: прыжок вперёд в портал под ногами — ниже кромки портала фигура обрезается и «проваливается»
   let diving = $state(false);
   $effect(() => {
-    if (!cue || still) return;
+    // запуск игры (dive) играет и у неподвижного персонажа (слабый ПК): это одна CSS-анимация корпуса, без rAF
+    if (!cue || (still && cue.kind !== 'dive')) return;
     if (cue.kind === 'turn') {
       turned = true;
       const t = setTimeout(() => (turned = false), 1600);
@@ -121,7 +122,8 @@
       play(it.e, it.ms);
     }
     if (cue.kind === 'dive') {
-      play('dive', 2600);
+      // e: 'calm' — спокойная версия (28.11): без прыжка, плавно опускается в портал
+      play(cue.e === 'calm' ? 'sink' : 'dive', 2600);
       diving = true;
       const t = setTimeout(() => (diving = false), 2600);
       return () => clearTimeout(t);
@@ -473,6 +475,16 @@
   .e-dive {
     animation: dive 2.6s linear forwards;
   }
+  /* «Спокойнее» (системное уменьшение движения, 28.11): руки чуть вверх, лёгкое приседание и плавный спуск сквозь кромку */
+  .e-sink {
+    animation: sink 2.6s linear forwards;
+  }
+  .e-sink .a-armR {
+    animation: sinkArmR 2.6s ease-in-out forwards;
+  }
+  .e-sink .a-armL {
+    animation: sinkArmL 2.6s ease-in-out forwards;
+  }
   .portal .ring {
     position: absolute;
     left: 50%;
@@ -640,6 +652,42 @@
       translate: 0 calc(var(--px) * 40);
       scale: 1.08;
       opacity: 0;
+    }
+  }
+  @keyframes sink {
+    0% {
+      translate: 0 0;
+      animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
+    }
+    18% {
+      translate: 0 calc(var(--px) * 0.8);
+      animation-timing-function: cubic-bezier(0.45, 0, 0.75, 0.5);
+    }
+    82% {
+      translate: 0 calc(var(--px) * 40);
+      opacity: 1;
+    }
+    100% {
+      translate: 0 calc(var(--px) * 40);
+      opacity: 0;
+    }
+  }
+  @keyframes sinkArmR {
+    0% {
+      transform: rotateX(0deg) rotateZ(2deg);
+    }
+    30%,
+    100% {
+      transform: rotateX(120deg) rotateZ(10deg);
+    }
+  }
+  @keyframes sinkArmL {
+    0% {
+      transform: rotateX(0deg) rotateZ(-2deg);
+    }
+    30%,
+    100% {
+      transform: rotateX(120deg) rotateZ(-10deg);
     }
   }
   @keyframes diveArmR {

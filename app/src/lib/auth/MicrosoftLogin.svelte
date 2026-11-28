@@ -2,12 +2,14 @@
   // Вход Microsoft кодом устройства: ядро открывает microsoft.com/link и само опрашивает Microsoft;
   // здесь — крупный код, копирование в один клик, QR для телефона и таймер жизни кода.
   // Без своего client id (L20) ядро вместо кода открывает окно login.live.com — тогда показываем «войди в окне».
+  // Окно может не дойти до конца (802B9F31: «зависло после пароля») — через 45 с предлагаем вход кодом тем же клиентом,
+  // ядро само закрывает окно через 10 минут с ошибкой «window».
   import Icon from '../icons/Icon.svelte';
   import BrandMark from './BrandMark.svelte';
   import QrCode from './QrCode.svelte';
   import SkinHead from './SkinHead.svelte';
   import { call, type DeviceCode, type GameAccount, type GameAuthFailureCode } from '../bridge';
-  import { failureActions, formatLeft, shortUrl, splitCode, type FailureAction } from '../logic/gameAuth';
+  import { WINDOW_HINT_AFTER_MS, failureActions, formatLeft, shortUrl, splitCode, type FailureAction } from '../logic/gameAuth';
   import { sfx } from '../sound/audio';
 
   let {
@@ -27,17 +29,23 @@
   let now = $state(Date.now());
   let copied = $state(false);
   let flow = 0;
+  /** Последний вход шёл в окне Microsoft — после ошибки предложить вход кодом. */
+  let wasWindow = $state(false);
+  let windowSince = $state(0);
+  const stuck = $derived(view.s === 'code' && !!view.code.window && now - windowSince > WINDOW_HINT_AFTER_MS);
 
   const total = $derived(view.s === 'code' ? Math.max(1, view.code.expiresIn * 1000) : 1);
   const left = $derived(view.s === 'code' ? Math.max(0, view.until - now) : 0);
 
-  async function start() {
+  async function start(mode?: 'code') {
     const my = ++flow;
     view = { s: 'starting' };
     copied = false;
     try {
-      const code = await call('game_account_microsoft_start');
+      const code = await call('game_account_microsoft_start', mode ? { mode } : undefined);
       if (my !== flow) return;
+      wasWindow = !!code.window;
+      windowSince = Date.now();
       view = { s: 'code', code, until: Date.now() + code.expiresIn * 1000 };
       poll(my, code.interval);
     } catch (e) {
@@ -91,6 +99,7 @@
 
   function act(a: FailureAction) {
     if (a.kind === 'retry') return void start();
+    if (a.kind === 'code') return void start('code');
     if (a.kind === 'vorda') return onvorda();
     if (a.kind === 'elyby') return onely();
     void call('open_url', { url: a.url });
@@ -124,15 +133,22 @@
       <li>
         <b>Войди в окне Microsoft</b>
         <span>Пароль вводится только на странице Microsoft.</span>
-        <button class="link fx tight" onclick={start}><Icon name="refresh" size={14} />Открыть окно заново</button>
+        <button class="link fx tight" onclick={() => start()}><Icon name="refresh" size={14} />Открыть окно заново</button>
       </li>
       <li>
         <b>Разреши доступ</b>
         <span>Окно закроется само, и аккаунт появится здесь.</span>
       </li>
     </ol>
+    {#if stuck}
+      <div class="stuck">
+        <p><b>Окно зависло или пустое?</b> Войди кодом: откроется microsoft.com/link в твоём браузере — там всё как на сайте Microsoft, можно и с телефона.</p>
+        <button class="btn primary fx" onclick={() => start('code')}><Icon name="external" size={16} />Войти кодом</button>
+      </div>
+    {/if}
     <div class="timer">
       <span class="wait"><span class="spin"></span>Ждём вход в окне Microsoft…</span>
+      {#if !stuck}<button class="link fx tight" onclick={() => start('code')}>Не открывается окно? Войти кодом</button>{/if}
     </div>
   {:else if view.s === 'code'}
     {@const groups = splitCode(view.code.userCode)}
@@ -171,7 +187,9 @@
       <p class="muted">Лицензия подключена и выбрана для игры.</p>
     </div>
   {:else}
-    {@const actions = failureActions(view.code).filter((a) => a.kind !== 'vorda' || vordaNick)}
+    {@const base = failureActions(view.code)}
+    <!-- После окна «Получить новый код» не к месту: предлагаем вход кодом и окно заново. -->
+    {@const actions = (wasWindow && base[0]?.kind === 'retry' ? failureActions('window') : base).filter((a) => a.kind !== 'vorda' || vordaNick)}
     <div class="fail">
       <span class="ico"><Icon name="alert" size={22} /></span>
       <p>{view.error}</p>
@@ -179,7 +197,7 @@
     <div class="row">
       {#each actions as a, i (a.label)}
         <button class="btn fx" class:primary={i === 0} onclick={() => act(a)}>
-          {#if a.kind === 'url'}<Icon name="external" size={16} />{:else if a.kind === 'vorda'}<BrandMark brand="vorda" size={18} />{:else if a.kind === 'elyby'}<BrandMark brand="elyby" size={18} />{:else}<Icon name="refresh" size={16} />{/if}
+          {#if a.kind === 'url' || a.kind === 'code'}<Icon name="external" size={16} />{:else if a.kind === 'vorda'}<BrandMark brand="vorda" size={18} />{:else if a.kind === 'elyby'}<BrandMark brand="elyby" size={18} />{:else}<Icon name="refresh" size={16} />{/if}
           {a.label}
         </button>
       {/each}
@@ -309,6 +327,21 @@
   .timer {
     display: grid;
     gap: 8px;
+  }
+  .stuck {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+    padding: 12px 14px;
+    border-radius: var(--r2);
+    background: var(--ac-soft);
+    border: 1px solid color-mix(in srgb, var(--ac) 30%, transparent);
+    animation: pop var(--t-el) var(--ease-in) both;
+  }
+  .stuck p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.45;
   }
   .track {
     height: 4px;

@@ -215,7 +215,7 @@
         <ul class="kv">
           <li><Icon name="memory" size={15} />{s.plan.ram} ГБ памяти</li>
           <li><Icon name="friends" size={15} />до {s.plan.players} игроков</li>
-          <li><Icon name="vord" size={15} />{vords(s.perHour)} в час{#if wallet.plus}<span class="muted"> · с VORDA+</span>{:else if s.plan.perHourPlus && s.plan.perHourPlus < s.plan.perHour}<span class="muted"> · с VORDA+ {s.plan.perHourPlus}</span>{/if}</li>
+          <li><Icon name="vord" size={15} />{s.plan.id === 'trial' ? 'после бесплатных часов — ' : ''}{vords(s.perHour)} в час{#if wallet.plus}<span class="muted"> · с VORDA+</span>{:else if s.plan.perHourPlus && s.plan.perHourPlus < s.plan.perHour}<span class="muted"> · с VORDA+ {s.plan.perHourPlus}</span>{/if}</li>
         </ul>
         <p class="muted small">Платишь только за часы игры. Спит — не платишь. Запуск — бесплатно.</p>
       </div>

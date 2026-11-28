@@ -248,6 +248,17 @@ async function plan({ target, items }: { target?: ContentTarget | null; items: I
     const m = shaderMod(t.loader, t.minecraft);
     if (m && !items.some((i) => i.key === `mr:${m}`)) queue.push({ ref: { key: `mr:${m}`, kind: 'mod', title: m === 'iris' ? 'Iris' : 'Oculus' }, user: false, by: 'шейдеров' });
   }
+  // Как ядро (28.11): версии — волнами параллельно, а не по одному
+  const vcache = new Map<string, Promise<ContentVersion[]>>();
+  const versionsOf = (ref: ItemRef) => {
+    const w = wanted(ref.kind, t);
+    const q = new URLSearchParams();
+    if (w.length) q.set('loaders', JSON.stringify(w));
+    if (ref.kind === 'mod' || ref.kind === 'datapack') q.set('game_versions', JSON.stringify([t.minecraft]));
+    const url = `/project/${ref.key.slice(3)}/version?${q}`;
+    if (!vcache.has(url)) vcache.set(url, mr<MrVersion[]>(url).then((l) => l.map(versionOf)));
+    return vcache.get(url)!;
+  };
   // До 300 узлов, как PLAN_NODES в ядре: «полная сборка» VORDA AI — до 150 модов и их зависимости
   for (let n = 0; n < queue.length && n < 300; n++) {
     const { ref, user, by } = queue[n];
@@ -255,12 +266,10 @@ async function plan({ target, items }: { target?: ContentTarget | null; items: I
     // Плагин в клиентскую сборку — его версия-мод (если есть)
     if (ref.kind === 'plugin' && !SERVER.includes(t.loader)) ref.kind = base.kind = 'mod';
     let vs: ContentVersion[] = [];
+    // волна: следующие 48 из очереди уже в пути, пока разбираем этот
+    for (const x of queue.slice(n + 1, n + 48)) void versionsOf(x.ref).catch(() => null);
     try {
-      const w = wanted(ref.kind, t);
-      const q = new URLSearchParams();
-      if (w.length) q.set('loaders', JSON.stringify(w));
-      if (ref.kind === 'mod' || ref.kind === 'datapack') q.set('game_versions', JSON.stringify([t.minecraft]));
-      vs = (await mr<MrVersion[]>(`/project/${ref.key.slice(3)}/version?${q}`)).map(versionOf);
+      vs = await versionsOf(ref);
     } catch (e) {
       out.push({ ...base, status: 'no', reason: (e as Error).message, install: false });
       continue;
@@ -280,10 +289,11 @@ async function plan({ target, items }: { target?: ContentTarget | null; items: I
     for (const d of v.dependencies) if (d.kind === 'required' && !seen.has(d.key)) queue.push({ ref: { key: d.key, kind: 'mod' }, user: false, by: item.title });
   }
   const ids = [...new Set([...out, ...added].map((p) => p.key.slice(3)))];
-  const names = await mr<{ id: string; slug: string; title: string }[]>(`/projects?ids=${encodeURIComponent(JSON.stringify(ids))}`).catch(() => []);
+  const names = await mr<{ id: string; slug: string; title: string; icon_url?: string | null }[]>(`/projects?ids=${encodeURIComponent(JSON.stringify(ids))}`).catch(() => []);
   for (const p of [...out, ...added]) {
     const n = names.find((x) => `mr:${x.id}` === p.key || `mr:${x.slug}` === p.key);
     if (!p.title) p.title = n?.title ?? p.key.slice(3);
+    if (n?.icon_url) p.icon = n.icon_url; // как ядро 28.11: иконка из того же пакетного запроса
   }
   // Как ядро (content_catalog.rs ALTERNATIVES): не подходит — равноценный аналог с версией под цель (владелец 27.11)
   for (const p of out.filter((x) => x.status === 'no' && x.kind === 'mod')) {

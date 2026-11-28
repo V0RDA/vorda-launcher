@@ -135,224 +135,224 @@
    "id": "graffiti-baza",
    "name": "База",
    "set": "words",
-   "price": 10,
+   "price": 8,
    "cell": 18
   },
   {
    "id": "graffiti-imba",
    "name": "Имба",
    "set": "words",
-   "price": 10,
+   "price": 8,
    "cell": 19
   },
   {
    "id": "graffiti-krinzh",
    "name": "Кринж",
    "set": "words",
-   "price": 10,
+   "price": 8,
    "cell": 20
   },
   {
    "id": "graffiti-vibe",
    "name": "Вайб",
    "set": "vibe",
-   "price": 20,
+   "price": 15,
    "cell": 21
   },
   {
    "id": "graffiti-minus-vibe",
    "name": "Минус вайб",
    "set": "vibe",
-   "price": 10,
+   "price": 8,
    "cell": 22
   },
   {
    "id": "graffiti-rofl",
    "name": "Рофл",
    "set": "words",
-   "price": 10,
+   "price": 8,
    "cell": 23
   },
   {
    "id": "graffiti-zhiza",
    "name": "Жиза",
    "set": "words",
-   "price": 10,
+   "price": 8,
    "cell": 24
   },
   {
    "id": "graffiti-hype",
    "name": "Хайп",
    "set": "vibe",
-   "price": 20,
+   "price": 15,
    "cell": 25
   },
   {
    "id": "graffiti-sigma",
    "name": "Сигма",
    "set": "vibe",
-   "price": 20,
+   "price": 15,
    "cell": 26
   },
   {
    "id": "graffiti-auf",
    "name": "Ауф",
    "set": "vibe",
-   "price": 20,
+   "price": 15,
    "cell": 27
   },
   {
    "id": "graffiti-chill",
    "name": "Чилл",
    "set": "vibe",
-   "price": 20,
+   "price": 15,
    "cell": 28
   },
   {
    "id": "graffiti-lyuto",
    "name": "Люто",
    "set": "words",
-   "price": 10,
+   "price": 8,
    "cell": 29
   },
   {
    "id": "graffiti-zhest",
    "name": "Жесть",
    "set": "words",
-   "price": 10,
+   "price": 8,
    "cell": 30
   },
   {
    "id": "graffiti-ponyal",
    "name": "Я понял",
    "set": "words",
-   "price": 10,
+   "price": 8,
    "cell": 31
   },
   {
    "id": "graffiti-altushka",
    "name": "Альтушка",
    "set": "anime",
-   "price": 40,
+   "price": 29,
    "cell": 32
   },
   {
    "id": "graffiti-neko",
    "name": "Нэко-тян",
    "set": "anime",
-   "price": 40,
+   "price": 29,
    "cell": 33
   },
   {
    "id": "graffiti-kun",
    "name": "Кун",
    "set": "anime",
-   "price": 40,
+   "price": 29,
    "cell": 34
   },
   {
    "id": "graffiti-demon",
    "name": "Демонесса",
    "set": "anime",
-   "price": 40,
+   "price": 29,
    "cell": 35
   },
   {
    "id": "graffiti-angel",
    "name": "Ангелок",
    "set": "anime",
-   "price": 20,
+   "price": 15,
    "cell": 36
   },
   {
    "id": "graffiti-kawaii",
    "name": "Кавай",
    "set": "anime",
-   "price": 20,
+   "price": 15,
    "cell": 37
   },
   {
    "id": "graffiti-uwu",
    "name": "UwU",
    "set": "anime",
-   "price": 10,
+   "price": 8,
    "cell": 38
   },
   {
    "id": "graffiti-nya",
    "name": "Ня",
    "set": "anime",
-   "price": 10,
+   "price": 8,
    "cell": 39
   },
   {
    "id": "graffiti-anime-eye",
    "name": "Аниме-глаз",
    "set": "anime",
-   "price": 20,
+   "price": 15,
    "cell": 40
   },
   {
    "id": "graffiti-crown",
    "name": "Корона",
    "set": "crown",
-   "price": 20,
+   "price": 15,
    "cell": 41
   },
   {
    "id": "graffiti-king",
    "name": "Король района",
    "set": "crown",
-   "price": 40,
+   "price": 29,
    "cell": 42
   },
   {
    "id": "graffiti-queen",
    "name": "Королева",
    "set": "crown",
-   "price": 40,
+   "price": 29,
    "cell": 43
   },
   {
    "id": "graffiti-diamond-crown",
    "name": "Алмазная корона",
    "set": "crown",
-   "price": 40,
+   "price": 29,
    "cell": 44
   },
   {
    "id": "graffiti-capybara",
    "name": "Капибара",
    "set": "fun",
-   "price": 20,
+   "price": 15,
    "cell": 45
   },
   {
    "id": "graffiti-cat-vibe",
    "name": "Кот на вайбе",
    "set": "vibe",
-   "price": 20,
+   "price": 15,
    "cell": 46
   },
   {
    "id": "graffiti-bro",
    "name": "Бро",
    "set": "fun",
-   "price": 10,
+   "price": 8,
    "cell": 47
   },
   {
    "id": "graffiti-lightning",
    "name": "Молния",
    "set": "fun",
-   "price": 10,
+   "price": 8,
    "cell": 48
   },
   {
    "id": "graffiti-drip",
    "name": "Дрип",
    "set": "vibe",
-   "price": 20,
+   "price": 15,
    "cell": 49
   }
  ]

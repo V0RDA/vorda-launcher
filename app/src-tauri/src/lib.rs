@@ -1447,9 +1447,10 @@ fn game_account_add_offline(core: Core_<'_>, name: String) -> Res<game_accounts:
 }
 
 #[tauri::command]
-async fn game_account_microsoft_start(app: AppHandle, core: Core_<'_>) -> Res<game_accounts::View> {
-    // Без своего client id ядро открывает окно входа login.live.com (L20), для него нужен AppHandle.
-    core.players.microsoft_start(&app).await
+async fn game_account_microsoft_start(app: AppHandle, core: Core_<'_>, mode: Option<String>) -> Res<game_accounts::View> {
+    // Без своего client id ядро открывает окно входа login.live.com (L20), для него нужен AppHandle;
+    // `mode: "code"` — вход кодом устройства (microsoft.com/link) тем же клиентом, когда окно не справилось.
+    core.players.microsoft_start(&app, mode.as_deref() == Some("code")).await
 }
 
 #[tauri::command]

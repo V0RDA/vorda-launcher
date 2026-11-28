@@ -195,7 +195,7 @@
       <span class="safe" aria-hidden="true"><i>Заголовок и кнопки</i></span>
     </div>
     <Slider label="Приближение" min={1} max={3} step={0.05} value={draft.crop.z} format={(v) => `×${v.toFixed(2)}`} oninput={(v) => draft && (draft.crop = clampCrop({ ...draft.crop, z: v }))} />
-    <p class="meta mono">{draft.name} · {draft.w}×{draft.h} · {(draft.blob.size / MB).toFixed(1)} МБ</p>
+    <p class="meta mono">{draft.name} · {draft.w}×{draft.h} · {(draft.blob.size / MB).toFixed(1).replace('.', ',')} МБ</p>
     {#if hint}<p class="warn"><Icon name="alert" size={14} />{hint}</p>{/if}
     {#if error}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
     <div class="row">
@@ -234,7 +234,7 @@
         </button>
         <div class="oc">
           <b class="on1">{saved.name}</b>
-          <small class="muted mono">{saved.w}×{saved.h} · {(saved.blob.size / MB).toFixed(1)} МБ</small>
+          <small class="muted mono">{saved.w}×{saved.h} · {(saved.blob.size / MB).toFixed(1).replace('.', ',')} МБ</small>
           <div class="row">
             {#if !on('custom')}<button class="btn sm primary fx" onclick={() => pick('custom')}><Icon name="check" size={14} />Поставить</button>{/if}
             <button class="btn sm glass fx" onclick={editSaved}><Icon name="crop" size={14} />Кадр</button>

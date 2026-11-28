@@ -44,6 +44,8 @@
   const enabled = $derived(hosts?.enabled ?? false);
   const mine = $derived(hosts?.items ?? []);
   const plus = $derived(wallet.plus || !!hosts?.plus);
+  // Бесплатный пробник (28.11): сайт говорит, можно ли его взять; старый сайт молчит — плашки нет
+  const trial = $derived(enabled ? (hosts?.trial ?? null) : null);
   // С VORDA+ час дешевле на 20 % (сайт: hourlyRate, site/lib/hosting/plans.mjs)
   const rateOf = (perHour: number) => (plus ? Math.round(perHour * 0.8) : perHour);
 
@@ -122,6 +124,26 @@
         </div>
       </div>
     </section>
+
+    <!-- 1½. Пробник: «Попробовать бесплатно — 2 часа» (один раз на аккаунт, компьютер и лицензию) -->
+    {#if trial?.ok}
+      <section class="trial panel">
+        <span class="tg"><Icon name="gift" size={22} /></span>
+        <div class="tt">
+          <b>Попробовать бесплатно — {trial.hours} {trial.hours === 1 ? 'час' : 'часа'}</b>
+          <p class="muted small">Пробный сервер: ванилла или лёгкие плагины, до 4 игроков, без вордов. Время кончится — сервер уснёт и сохранит мир, а продлить можно за ворды.</p>
+        </div>
+        <button class="btn primary fx" onclick={() => create('trial')}><Icon name="play" size={16} />Попробовать</button>
+      </section>
+    {:else if trial?.why === 'email'}
+      <section class="trial panel dim">
+        <span class="tg"><Icon name="gift" size={22} /></span>
+        <div class="tt">
+          <b>Пробный сервер на {trial.hours} часа — бесплатно</b>
+          <p class="muted small">Подтверди почту в профиле VORDA — и пробный сервер твой.</p>
+        </div>
+      </section>
+    {/if}
 
     <!-- 2. Мои серверы -->
     {#if failed}
@@ -220,6 +242,7 @@
 {#if creating}
   <HostCreate
     plan={creating}
+    trialOk={!!trial?.ok}
     onclose={() => (creating = null)}
     oncreated={(s) => {
       creating = null;
@@ -252,6 +275,48 @@
   .link {
     color: var(--ac);
     text-decoration: underline;
+  }
+
+  /* ---------- 1½. Пробник: бесплатные часы ---------- */
+  .trial {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
+    padding: 16px 20px;
+    border-radius: 18px;
+    border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line));
+    background: linear-gradient(100deg, color-mix(in srgb, var(--ok) 12%, transparent), transparent 70%);
+    animation: up 0.45s var(--ease) both;
+  }
+  .trial.dim {
+    border-color: var(--line);
+    background: none;
+  }
+  .trial .tg {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+  }
+  .trial .tt {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  .trial b {
+    font-size: 16px;
+  }
+  @media (max-width: 720px) {
+    .trial {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+    .trial .btn {
+      grid-column: 1 / -1;
+    }
   }
 
   /* ---------- 1. Hero ---------- */

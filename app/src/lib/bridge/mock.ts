@@ -7,7 +7,7 @@ import type { LoaderVersion } from '../logic/loaderVersions';
 import { memPlan } from '../logic/memory';
 import { FEATURED, FRIENDS, GENRE_EFFECT, LOBBIES, WORLDS } from './mock-data';
 import { queryCatalog } from '../logic/filters';
-import { shortPhrase } from '../logic/text';
+import { plural, shortPhrase } from '../logic/text';
 import { toggleCheck } from '../logic/content';
 import { shopMock, mockChallengeFinish } from './shop-mock';
 import { watchMock } from './watch-mock';
@@ -413,6 +413,8 @@ let gameAccounts: T.GameAccount[] = load('gameAccounts', []);
 const pendingReg = new Map<string, { code: string; nick: string }>();
 let devicePolls = 0;
 let msPolls = 0;
+/** Мок: вход идёт в окне Microsoft (а не кодом). */
+let msInWindow = false;
 const mkAccount = (email: string, nick: string): T.VordaAccount => ({ id: 'acc-' + nick.toLowerCase(), nick, email, avatar: 'traveler', level: 7, plus: false });
 const mkGame = (id: string, kind: T.GameAccountKind, name: string, skinUrl: string | null = null, capeUrl: string | null = null, slim = false): T.GameAccount => ({
   id,
@@ -481,7 +483,7 @@ function aiReply(message: string, slug: string | null): T.AiReply {
     };
   }
   if (/памят|лаг|тормоз/.test(m)) {
-    const text = `Посмотрел «${target.name}»: ${target.modCount ?? 'много'} модов, игре выделено 4 ГБ. Уточни, как именно лагает — от этого зависит лечение.`;
+    const text = `Посмотрел «${target.name}»: ${target.modCount != null ? `${target.modCount} ${plural(target.modCount, ['мод', 'мода', 'модов'])}` : 'много модов'}, игре выделено 4 ГБ. Уточни, как именно лагает — от этого зависит лечение.`;
     return {
       text,
       actions: [],
@@ -630,19 +632,21 @@ const h: Handlers = {
   auth_reset_link: () => 'https://playvorda.ru/reset',
 
   game_accounts: () => gameAccounts,
-  // Сценарии входа для ручной проверки: ?ms=off|window|no-license|child|no-xbox|not-approved (или localStorage vorda.mock.ms).
-  // window — как ядро без своего client id (L20): окно login.live.com вместо кода устройства.
+  // Сценарии входа для ручной проверки: ?ms=off|window|window-hang|no-license|child|no-xbox|not-approved (или localStorage vorda.mock.ms).
+  // window — как ядро без своего client id (L20): окно login.live.com вместо кода устройства;
+  // window-hang — окно «зависло» (жалоба 802B9F31): ждём вечно, пока игрок не нажмёт «Войти кодом».
   game_account_status: () => ({ microsoftReady: msScenario() !== 'off', elybyReady: true }),
   game_account_add_offline: ({ name }) => putGameAccount(mkGame('off-' + name.toLowerCase(), 'offline', name)),
-  game_account_microsoft_start: () => {
+  game_account_microsoft_start: (args) => {
     if (msScenario() === 'off') throw 'Вход Microsoft скоро: VORDA ждёт одобрения Microsoft. Пока можно играть без лицензии под ником VORDA или войти через Ely.by.';
     msPolls = 0;
-    if (msScenario() === 'window') return { userCode: '', verifyUrl: '', expiresIn: 0, interval: 2, window: true };
+    msInWindow = msScenario().startsWith('window') && args?.mode !== 'code';
+    if (msInWindow) return { userCode: '', verifyUrl: '', expiresIn: 0, interval: 2, window: true };
     return { userCode: 'MS4F9QXZ', verifyUrl: 'https://www.microsoft.com/link?otc=MS4F9QXZ', expiresIn: 900, interval: 2 };
   },
   game_account_microsoft_poll: async () => {
     await wait(200);
-    if (++msPolls < 4) return { state: 'pending' };
+    if (++msPolls < 4 || (msInWindow && msScenario() === 'window-hang')) return { state: 'pending' };
     const fail = MS_FAILURES[msScenario()];
     if (fail) return { state: 'failed', ...fail };
     return { state: 'done', account: putGameAccount(mkGame('ms-steve', 'microsoft', 'Steve_Licensed', '/skins/explorer.png', '/skins/cape-aurora.png')) };
@@ -948,7 +952,8 @@ const h: Handlers = {
     const feat = catalogId ? FEATURED[catalogId] : null;
     return memPlan(modCount, SYSTEM.ramMb, null, null, null, feat?.minRamMb ? { needMb: feat.minRamMb, minMb: null } : null);
   },
-  app_check_update: () => ({ current: '2.0.0', latest: null, url: null, configured: false }),
+  // версия — как в Cargo.toml; канал в моке «не опубликован» (mock.test.ts)
+  app_check_update: () => ({ current: '2.0.1', latest: null, url: null, configured: false }),
   app_update_restart: () => undefined,
     storage_move: async ({ drive }) => {
     await wait(1500);
@@ -1041,10 +1046,15 @@ const h: Handlers = {
     { id: 'r1', nick: 'Pixel_Masha', avatar: 'fox', incoming: true, sentAt: Date.now() - 2 * H },
     { id: 'r2', nick: 'DimaBuilds', avatar: 'knight', incoming: false, sentAt: Date.now() - D },
   ],
-  friend_request_answer: () => undefined,
+  friend_request_answer: () => ({ ok: true }),
   friend_add: async ({ nick }) => {
     await wait(400);
-    return nick.length < 3 ? { ok: false, code: 'nick_invalid' } : { ok: true };
+    return nick.length < 3 ? { ok: false, code: 'nick_invalid', message: 'Ник: 3–16 латинских букв, цифр или _.' } : { ok: true, accepted: nick.toLowerCase() === 'pixel_masha' };
+  },
+  friend_search: async ({ q }) => {
+    await wait(150);
+    const all = ['Pixel_Masha', 'PixelArt_77', 'DimaBuilds', 'Diamond_Kid', 'Steve_2026'];
+    return all.filter((n) => n.toLowerCase().startsWith(q.toLowerCase())).map((n, i) => ({ id: 'h' + i, nick: n, avatar: 'traveler', avatarUrl: null, byMinecraft: false, friendship: n === 'DimaBuilds' ? 'pending' : null, requestedByMe: n === 'DimaBuilds' }));
   },
   friend_invite: () => undefined,
   friend_join: async ({ friendId }) => {

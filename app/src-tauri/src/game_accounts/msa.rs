@@ -32,9 +32,15 @@ pub const LIVE_AUTHORIZE_URL: &str = "https://login.live.com/oauth20_authorize.s
 pub const LIVE_TOKEN_URL: &str = "https://login.live.com/oauth20_token.srf";
 pub const LIVE_REDIRECT: &str = "https://login.live.com/oauth20_desktop.srf";
 pub const LIVE_SCOPE: &str = "service::user.auth.xboxlive.com::MBI_SSL";
-/// Куда может ходить окно входа: страницы входа и учётной записи Microsoft (account.live.com — подтверждение
-/// почты/телефона и сброс пароля по ходу входа, signup.live.com — «Создать учётную запись»). Остальное — запрет.
-pub const LOGIN_HOSTS: [&str; 4] = ["login.live.com", "login.microsoftonline.com", "account.live.com", "signup.live.com"];
+/// Код устройства для того же публичного клиента (microsoft.com/link) — запасной путь, когда окно входа не справилось
+/// (жалоба 802B9F31, 28.11: окно «зависало» после пароля). Опрос — `LIVE_TOKEN_URL` с `DEVICE_GRANT`.
+pub const LIVE_DEVICE_URL: &str = "https://login.live.com/oauth20_connect.srf";
+/// Куда может ходить окно входа: домены Microsoft целиком (с поддоменами). После пароля вход проходит через
+/// промежуточные страницы на разных хостах: privacynotice.account.microsoft.com («Обновили заявление о
+/// конфиденциальности»), account.microsoft.com / account.live.com (подтверждение почты, телефона, защита аккаунта),
+/// согласие, «Не выходить из системы». Раньше список был из 4 хостов, и такой переход молча отменялся — окно
+/// оставалось на странице пароля с вечной загрузкой. Остальные сайты окно не открывает: их ссылки уходят в браузер.
+pub const LOGIN_DOMAINS: [&str; 7] = ["live.com", "microsoft.com", "microsoftonline.com", "live.net", "msauth.net", "msftauth.net", "passport.net"];
 
 /// Чем получаем ключ Microsoft.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +68,26 @@ impl Client {
     /// Вход в отдельном окне login.live.com, а не кодом устройства.
     pub fn uses_window(&self) -> bool {
         matches!(self, Self::Public)
+    }
+
+    /// Запрос кода устройства: свой id — v2 `consumers`, запасной — login.live.com с тем же scope, что у окна.
+    pub fn device_url(&self) -> &'static str {
+        match self {
+            Self::Own(_) => DEVICE_URL,
+            Self::Public => LIVE_DEVICE_URL,
+        }
+    }
+
+    pub fn device_form(&self) -> Vec<(&'static str, String)> {
+        match self {
+            Self::Own(id) => device_form(id),
+            Self::Public => live_device_form(),
+        }
+    }
+
+    /// Опрос кода устройства — на тот же адрес, где выдаются и обновляются ключи.
+    pub fn poll_form(&self, device_code: &str) -> Vec<(&'static str, String)> {
+        poll_form(self.id(), device_code)
     }
 
     pub fn token_url(&self) -> &'static str {
@@ -99,9 +125,16 @@ pub fn live_authorize_url(state: &str) -> String {
     url::Url::parse_with_params(LIVE_AUTHORIZE_URL, params).map(String::from).unwrap_or_else(|_| LIVE_AUTHORIZE_URL.into())
 }
 
-/// Можно ли окну входа перейти на этот адрес: только https и только страницы входа Microsoft.
+/// Можно ли окну входа перейти на этот адрес: только https и только домены Microsoft (`LOGIN_DOMAINS`).
 pub fn login_page(url: &url::Url) -> bool {
-    url.scheme() == "https" && url.port().is_none() && url.host_str().is_some_and(|h| LOGIN_HOSTS.iter().any(|allowed| h.eq_ignore_ascii_case(allowed)))
+    let Some(host) = url.host_str().filter(|_| url.scheme() == "https" && url.port().is_none()) else { return false };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    LOGIN_DOMAINS.iter().any(|d| host == *d || host.strip_suffix(d).is_some_and(|rest| rest.ends_with('.')))
+}
+
+/// Код устройства для запасного публичного клиента (login.live.com).
+pub fn live_device_form() -> Vec<(&'static str, String)> {
+    vec![("client_id", PUBLIC_CLIENT_ID.into()), ("scope", LIVE_SCOPE.into()), ("response_type", "device_code".into())]
 }
 
 /// Переход окна входа на redirect: `None` — это не redirect (обычная страница входа);
@@ -604,10 +637,15 @@ mod tests {
         assert!(ok("https://login.microsoftonline.com/consumers/oauth2/authorize"));
         assert!(ok("https://account.live.com/proofs/Add"));
         assert!(ok("https://signup.live.com/signup"));
+        // 802B9F31: промежуточные страницы после пароля — раньше отменялись, окно «зависало».
+        assert!(ok("https://privacynotice.account.microsoft.com/notice?ru=https://login.live.com/x"));
+        assert!(ok("https://account.microsoft.com/security"));
+        assert!(ok("https://Login.Live.com./ppsecure/post.srf"));
         assert!(!ok("http://login.live.com/oauth20_authorize.srf"));
         assert!(!ok("https://login.live.com.evil.example/"));
+        assert!(!ok("https://evillive.com/"));
+        assert!(!ok("https://notmicrosoft.com/"));
         assert!(!ok("https://evil.example/?login.live.com"));
-        assert!(!ok("https://www.microsoft.com/"));
         assert!(!ok("https://login.live.com:8443/"));
         assert!(!ok("about:blank"));
         assert!(!ok("file:///C:/Windows/win.ini"));
@@ -646,6 +684,27 @@ mod tests {
         assert_eq!(form["redirect_uri"], LIVE_REDIRECT);
         assert_eq!(form["scope"], LIVE_SCOPE);
         assert!(!form.contains_key("client_secret"));
+    }
+
+    #[test]
+    fn public_client_can_sign_in_with_a_device_code() {
+        let public = Client::Public;
+        assert_eq!(public.device_url(), "https://login.live.com/oauth20_connect.srf");
+        let form = form_map(&public.device_form());
+        assert_eq!(form["client_id"], PUBLIC_CLIENT_ID);
+        assert_eq!(form["scope"], LIVE_SCOPE);
+        assert_eq!(form["response_type"], "device_code");
+        let poll = form_map(&public.poll_form("dc"));
+        assert_eq!((poll["client_id"].as_str(), poll["grant_type"].as_str(), poll["device_code"].as_str()), (PUBLIC_CLIENT_ID, DEVICE_GRANT, "dc"));
+        // Ответ login.live.com (проверен 28.11): ссылка без otc — подставляем код сами.
+        let reply = json!({"user_code": "JJTTCHFL", "device_code": "DAQ-x", "verification_uri": "https://www.microsoft.com/link", "interval": 5, "expires_in": 900});
+        assert_eq!(parse_device(200, &reply).unwrap().url, "https://www.microsoft.com/link?otc=JJTTCHFL");
+        let pending = json!({"error": "authorization_pending", "error_description": "The user must input their code."});
+        assert_eq!(parse_poll(400, &pending), Poll::Pending);
+        // Свой id — прежний код устройства v2.
+        let own = Client::Own("11111111-aaaa".into());
+        assert_eq!(own.device_url(), DEVICE_URL);
+        assert_eq!(form_map(&own.poll_form("dc"))["client_id"], "11111111-aaaa");
     }
 
     #[test]

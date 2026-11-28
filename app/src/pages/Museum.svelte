@@ -4,6 +4,7 @@
      Только в сборке с VITE_VORDA_MUSEUM=1 (lib/pages.ts). -->
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { plural } from '$lib/logic/text';
   import Tabs from '$lib/components/Tabs.svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import WorkCard from '$lib/museum/WorkCard.svelte';
@@ -100,7 +101,7 @@
             </span>
             {#if c.prizes.length}
               <span class="pz">
-                {#each c.prizes.slice(0, 3) as p (p.place)}<span><b>{p.place}</b>{p.vords ? `${p.vords} ворд` : ''}{p.plusDays ? ` + ${p.plusDays} дн. VORDA+` : ''}</span>{/each}
+                {#each c.prizes.slice(0, 3) as p (p.place)}<span><b>{p.place}</b>{p.vords ? `${p.vords} ${plural(p.vords, ['ворд', 'ворда', 'вордов'])}` : ''}{p.plusDays ? ` + ${p.plusDays} дн. VORDA+` : ''}</span>{/each}
               </span>
             {/if}
             <span class="go">{c.phase === 'open' ? 'Участвовать' : c.phase === 'voting' ? 'Голосовать' : 'Открыть'}<Icon name="next" size={16} /></span>

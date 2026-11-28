@@ -17,6 +17,9 @@ describe('задания недели', () => {
   });
   it('сколько осталось получить и когда обновятся', () => {
     expect(rewardLeft([q('a', 0, 1, false, 7), q('b', 1, 1, true, 15), q('c', 1, 1, false, 3)])).toBe(10);
+    // недельный лимит вордов (solo.left) ограничивает сумму
+    const capped = [q('a', 0, 1, false, 7), q('c', 1, 1, false, 3)].map((x) => ({ ...x, solo: { cap: 15, paid: 13, left: 2 } }));
+    expect(rewardLeft(capped)).toBe(2);
     expect(daysToReset(new Date('2026-11-16T10:00:00'))).toBe(7); // понедельник
     expect(daysToReset(new Date('2026-11-22T10:00:00'))).toBe(1); // воскресенье
   });

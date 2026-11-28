@@ -27,6 +27,8 @@ const CF_API: &str = "https://api.curseforge.com";
 const MR_PER_MINUTE: usize = 240;
 const DISK_LIMIT: u64 = 64 * 1024 * 1024;
 const PLAN_NODES: usize = 300;
+/// Сколько версий проектов плана качать одной параллельной волной (одновременно — не больше gate()).
+const PLAN_WAVE: usize = 48;
 
 // ---------- Типы ----------
 
@@ -1102,7 +1104,7 @@ async fn slot(limiter: &Mutex<Limiter>, cap: usize) {
 
 fn gate() -> &'static tokio::sync::Semaphore {
     static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
-    GATE.get_or_init(|| tokio::sync::Semaphore::new(4))
+    GATE.get_or_init(|| tokio::sync::Semaphore::new(8))
 }
 
 #[derive(Debug)]
@@ -1726,6 +1728,10 @@ trait Meta {
     async fn version_project(&self, version_id: &str) -> Option<String>;
     /// Названия и slug проектов по ключам.
     async fn names(&self, keys: &[String]) -> HashMap<String, (String, String)>;
+    /// 28.11: иконки проектов Modrinth по ключам (тот же пакетный запрос, что у names — из кэша, без лишней сети).
+    async fn icons(&self, _keys: &[String]) -> HashMap<String, String> {
+        HashMap::new()
+    }
 }
 
 struct Live<'a> {
@@ -1832,6 +1838,25 @@ impl Meta for Live<'_> {
         }
         out
     }
+
+    async fn icons(&self, keys: &[String]) -> HashMap<String, String> {
+        let mut out = HashMap::new();
+        let mr: Vec<&str> = keys.iter().filter_map(|k| k.strip_prefix("mr:")).filter(|i| valid_mr_id(i)).collect();
+        for chunk in mr.chunks(100) {
+            // тот же адрес, что в names(): ответ уже в кэше памяти
+            let ids = Value::Array(chunk.iter().map(|i| json!(i)).collect()).to_string();
+            let url = format!("{MR_API}/projects?ids={}", enc(&ids));
+            if let Ok((v, _)) = cached(&url, Duration::from_secs(3600), true, http_json(&url, None, None)).await {
+                for p in v.as_array().into_iter().flatten() {
+                    if let Some(icon) = https(p["icon_url"].as_str()) {
+                        out.insert(format!("mr:{}", st(p, "id")), icon.clone());
+                        out.insert(format!("mr:{}", st(p, "slug")), icon);
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 // ---------- План сборщика ----------
@@ -1859,6 +1884,9 @@ pub struct PlanItem {
     pub file_name: Option<String>,
     pub size: u64,
     pub source: Option<String>,
+    /// 28.11: иконка проекта (https, Modrinth) — у модов из списка VORDA AI её не было, в окне подбора стоял пазл.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Пойдёт ли в установку.
     pub install: bool,
     #[serde(skip)]
@@ -2002,7 +2030,36 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
     }
     let user_count = items.len();
     let mut processed = 0usize;
+    // 28.11 «подбор слишком долгий»: раньше версии каждого мода спрашивались строго по очереди — на сборку из 100 модов
+    // это 100+ последовательных запросов к Modrinth. Теперь — волнами: всё, что сейчас стоит в очереди, качается
+    // параллельно (сколько разрешит gate() и лимит Modrinth), а дальше очередь разбирается как раньше, по готовым ответам.
+    let mut fetched: HashMap<(String, Kind), Result<Vec<Version>, String>> = HashMap::new();
+    let wants_versions = |kind: Kind| {
+        let kind = if kind == Kind::Plugin && !target.is_server() { Kind::Mod } else { kind };
+        let wrong = match (kind, target.is_server()) {
+            (Kind::Mod | Kind::Shader | Kind::Resourcepack, true) | (Kind::World, true) | (Kind::Modpack, _) => true,
+            (Kind::Shader, false) => shader_mod(target.loader(), &target.minecraft).is_none(),
+            _ => false,
+        };
+        (!wrong && !(target.loader() == "vanilla" && kind == Kind::Mod)).then_some(kind)
+    };
     while let Some((raw_key, kind, title, parent)) = queue.pop_front() {
+        if let Some(k) = wants_versions(kind).filter(|k| !raw_key.starts_with("mrv:") && !alias.contains_key(&raw_key) && !fetched.contains_key(&(raw_key.clone(), *k))) {
+            let mut wave: Vec<(String, Kind)> = vec![(raw_key.clone(), k)];
+            for (qk, qkind, _, _) in queue.iter() {
+                if wave.len() >= PLAN_WAVE {
+                    break;
+                }
+                if let Some(qk2) = wants_versions(*qkind).filter(|_| !qk.starts_with("mrv:") && !alias.contains_key(qk)) {
+                    let pair = (qk.clone(), qk2);
+                    if !fetched.contains_key(&pair) && !wave.contains(&pair) {
+                        wave.push(pair);
+                    }
+                }
+            }
+            let got = futures_util::future::join_all(wave.iter().map(|(key, kind)| meta.versions(key, *kind, target))).await;
+            fetched.extend(wave.into_iter().zip(got));
+        }
         processed += 1;
         if nodes.len() >= PLAN_NODES {
             break;
@@ -2049,7 +2106,11 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
             node.status = "no".into();
             node.reason = "В чистом Minecraft моды не работают.".into();
         } else {
-            match meta.versions(&key, kind, target).await {
+            let list = match fetched.remove(&(key.clone(), kind)) {
+                Some(r) => r,
+                None => meta.versions(&key, kind, target).await,
+            };
+            match list {
                 Err(e) => {
                     node.status = "no".into();
                     node.reason = e;
@@ -2112,7 +2173,11 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
     // Названия и slug — одним запросом.
     let keys: Vec<String> = nodes.iter().map(|n| n.key.clone()).chain(nodes.iter().flat_map(|n| n.incompatible.clone())).collect();
     let names = meta.names(&keys).await;
+    let icons = meta.icons(&keys).await;
     for n in &mut nodes {
+        if n.icon.is_none() {
+            n.icon = icons.get(&n.key).cloned();
+        }
         if let Some((title, slug)) = names.get(&n.key) {
             if n.title.is_empty() {
                 n.title = title.clone();
@@ -3915,6 +3980,9 @@ mod tests {
         async fn names(&self, keys: &[String]) -> HashMap<String, (String, String)> {
             keys.iter().filter_map(|k| self.names.get(k).map(|n| (k.clone(), n.clone()))).collect()
         }
+        async fn icons(&self, keys: &[String]) -> HashMap<String, String> {
+            keys.iter().filter_map(|k| self.names.get(k).map(|n| (k.clone(), format!("https://cdn.modrinth.com/data/{}/icon.png", n.1)))).collect()
+        }
     }
 
     fn fake() -> Fake {
@@ -3968,6 +4036,25 @@ mod tests {
         assert_eq!(plural(10, "зависимость", "зависимости", "зависимостей"), "10 зависимостей");
         assert_eq!(plural(22, "зависимость", "зависимости", "зависимостей"), "22 зависимости");
         assert_eq!(plural(11, "мод", "мода", "модов"), "11 модов");
+    }
+
+    #[test]
+    fn plan_items_carry_icons_and_many_mods_are_planned_in_waves() {
+        // 28.11: у модов из списка VORDA AI не было иконок; версии качаются волнами — результат тот же, что по одному
+        let fabric = target("1.20.1", "fabric");
+        let p = run(plan_with(&fake(), &fabric, &items(&[("mr:create-fabric", Kind::Mod), ("mr:sodium", Kind::Mod)]), &HashSet::new()));
+        assert_eq!(p.items[0].icon.as_deref(), Some("https://cdn.modrinth.com/data/create-fabric/icon.png"));
+        assert_eq!(p.added[0].icon.as_deref(), Some("https://cdn.modrinth.com/data/fabric-api/icon.png"));
+        let all = [("mr:create-fabric", Kind::Mod), ("mr:sodium", Kind::Mod), ("mr:needy", Kind::Mod), ("mr:embeddium", Kind::Mod), ("mr:iris", Kind::Mod), ("mr:luckperms", Kind::Mod), ("mr:terralith", Kind::Datapack)];
+        let unknown: Vec<String> = (0..113).map(|i| format!("mr:unknown{i}")).collect();
+        let mut many: Vec<(&str, Kind)> = all.to_vec();
+        many.extend(unknown.iter().map(|k| (k.as_str(), Kind::Mod)));
+        let p = run(plan_with(&fake(), &fabric, &items(&many), &HashSet::new()));
+        assert_eq!(p.items.len(), 120);
+        let by = |slug: &str| p.items.iter().find(|i| i.slug == slug).map(|i| i.status.clone()).unwrap_or_default();
+        assert_eq!((by("create-fabric"), by("sodium"), by("needy"), by("luckperms")), ("ok".into(), "ok".into(), "no".into(), "ok".into()));
+        assert!(p.items.iter().filter(|i| i.key.starts_with("mr:unknown")).all(|i| i.status == "no"));
+        assert_eq!(p.install.iter().filter(|i| i.key == "mr:FAPI").count(), 1, "зависимость — одна установка");
     }
 
     #[test]

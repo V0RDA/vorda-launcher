@@ -12,6 +12,16 @@ export interface Line { who: 'me' | 'ai'; text: string }
 export interface BuildStep { id: string; label: string; done: number; total: number }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Связь пропала во время опроса: задача на сайте продолжается, «Попробовать снова» её подхватит. */
+export const GENESIS_NET = 'Нет связи с сайтом VORDA. Проверь интернет и нажми «Попробовать снова» — проект продолжит собираться и не потеряется.';
+/** Шаги работы архитектора на сайте — для полосы прогресса (stage из ответа задачи). */
+export const GEN_STEPS: { id: string; label: string }[] = [
+  { id: 'think', label: 'Идея' },
+  { id: 'plan', label: 'Замысел' },
+  { id: 'build', label: 'Предметы и существа' },
+  { id: 'check', label: 'Проверка' },
+  { id: 'models', label: 'Модели' },
+];
 const HORROR = /хорр|страш|ужас|жут|крик|тьм|призрак|кошмар|скример|преслед/i;
 
 class Flow {
@@ -33,6 +43,9 @@ class Flow {
   offline = $state(false);
   build = $state<BuildStep[]>([]);
   history = $state<{ rev: number; text: string }[]>([]);
+  /** Идёт фоновая работа ИИ на сайте: что сейчас делает и сколько готово */
+  job = $state<{ stage: string; progress: number; text: string } | null>(null);
+  #pay = false;
 
   horror = $derived(this.genre === 'horror' || this.project?.genre === 'horror' || (this.stage !== 'idea' && HORROR.test(this.idea)));
 
@@ -66,6 +79,7 @@ class Flow {
     this.answers = [];
     this.lines = [{ who: 'me', text }];
     this.refused = null;
+    this.#pay = false;
     this.stage = 'ask';
     if (HORROR.test(text)) this.genre = 'horror';
     await this.#ask();
@@ -83,13 +97,13 @@ class Flow {
     if (!t || !this.project || this.thinking) return;
     this.thinking = true;
     try {
-      const r = await call('genesis_chat', { idea: this.idea, answers: this.answers, project: this.project, edit: t });
+      const r = await this.#run({ idea: this.idea, answers: this.answers, project: this.project, edit: t });
       if (r.kind === 'project') {
         this.history = [...this.history, { rev: r.project.revision, text: t }];
         this.project = r.project;
         this.warnings = r.warnings;
         toasts.show({ kind: 'ok', title: 'Поправил', text: r.say });
-      } else toasts.show({ kind: 'info', title: 'VORDA AI', text: r.say });
+      } else if (r.kind !== 'job') toasts.show({ kind: 'info', title: 'VORDA AI', text: r.say });
     } catch (e) {
       toasts.error('Не получилось', e instanceof Error ? e.message : String(e));
     } finally {
@@ -100,13 +114,45 @@ class Flow {
   /** Бесплатные проекты недели закончились — игрок согласился потратить ворды. */
   async pay() {
     this.refused = null;
-    await this.#ask(true);
+    this.#pay = true;
+    await this.#ask();
   }
 
-  async #ask(pay = false) {
+  /** «Попробовать снова»: та же просьба — сайт подхватит ту же задачу, если она ещё идёт или уже готова. */
+  async retry() {
+    this.refused = null;
+    await this.#ask();
+  }
+
+  /**
+   * Запрос к архитектору фоновой задачей: сайт отвечает сразу {kind:'job'}, дальше — опрос раз в 1,5 с с честным
+   * этапом и процентом. Сбой связи при опросе — до 6 повторов подряд, затем GENESIS_NET (задача на сайте живёт дальше).
+   */
+  async #run(args: { idea: string; answers: Answer[]; project?: Project; edit?: string; pay?: boolean }): Promise<ChatReply> {
+    let r: ChatReply = await call('genesis_chat', { ...args, async: true });
+    let misses = 0;
+    while (r.kind === 'job') {
+      const job = r.job;
+      this.job = { stage: r.stage, progress: r.progress, text: r.text };
+      await wait(1500);
+      try {
+        r = await call('genesis_chat', { idea: '', answers: [], job });
+        misses = 0;
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e);
+        if (text === GENESIS_OFFLINE || /не найдена/.test(text)) throw e;
+        if (++misses > 6) throw new Error(GENESIS_NET);
+        this.job = { ...this.job, text: 'Связь прерывается — жду сайт VORDA…' };
+      }
+    }
+    return r;
+  }
+
+  async #ask() {
     this.thinking = true;
+    this.job = null;
     try {
-      const r: ChatReply = await call('genesis_chat', { idea: this.idea, answers: this.answers, ...(pay ? { pay } : {}) });
+      const r: ChatReply = await this.#run({ idea: this.idea, answers: this.answers, ...(this.#pay ? { pay: true } : {}) });
       if (r.kind === 'question') {
         this.question = r.question;
         this.step = r.step;
@@ -121,7 +167,7 @@ class Flow {
         if (r.project.genre) this.genre = r.project.genre;
         this.lines = [...this.lines, { who: 'ai', text: r.say }];
         this.stage = 'preview';
-      } else {
+      } else if (r.kind === 'refuse') {
         this.question = null;
         this.refused = { text: r.say, reason: r.reason };
         if (r.quota) this.quota = r.quota;
@@ -130,9 +176,10 @@ class Flow {
     } catch (e) {
       const text = e instanceof Error ? e.message : String(e);
       if (text === GENESIS_OFFLINE) this.offline = true;
-      this.refused = { text, reason: text === GENESIS_OFFLINE ? 'offline' : undefined };
+      this.refused = { text, reason: text === GENESIS_OFFLINE ? 'offline' : text === GENESIS_NET ? 'net' : undefined };
     } finally {
       this.thinking = false;
+      this.job = null;
     }
   }
 

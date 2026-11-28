@@ -40,6 +40,8 @@ pub enum FailureCode {
     RateLimit,
     Network,
     Server,
+    /// Окно входа Microsoft не дошло до конца (таймаут, страница не открылась) — интерфейс предлагает войти кодом.
+    Window,
 }
 
 /// Ошибка входа: текст для человека и код, по которому интерфейс предлагает действие («Играть под ником VORDA», поле 2FA).
@@ -124,6 +126,17 @@ struct Inner {
 }
 
 const INTERRUPTED: &str = "Вход прерван: пользователь VORDA сменился.";
+/// Сколько ждать окно входа Microsoft. Обычный вход с паролем и кодом из SMS — 1–3 минуты.
+const WINDOW_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+fn window_timeout() -> Failure {
+    Failure {
+        code: FailureCode::Window,
+        message: "Окно Microsoft не завершило вход за 10 минут. Войди кодом — откроется microsoft.com/link в твоём браузере, \
+                  там можно войти так же, как на сайте Microsoft."
+            .into(),
+    }
+}
 
 struct Shared {
     dir: PathBuf,
@@ -504,17 +517,19 @@ impl GameAccounts {
     }
 
     /// Вход Microsoft. Свой client id — кодом устройства: ядро открывает microsoft.com/link и опрашивает Microsoft в фоне.
-    /// Без него — запасной публичный клиент: отдельное окно login.live.com, ядро ловит redirect с кодом (L20).
-    pub async fn microsoft_start(&self, app: &tauri::AppHandle) -> Res<View> {
+    /// Без него — запасной публичный клиент: отдельное окно login.live.com, ядро ловит redirect с кодом (L20);
+    /// `by_code` — тот же публичный клиент кодом устройства (окно зависло, не открылось или игроку так удобнее).
+    pub async fn microsoft_start(&self, app: &tauri::AppHandle, by_code: bool) -> Res<View> {
         self.lock().failure = None;
-        match self.0.ms.clone() {
-            msa::Client::Own(client) => self.device_start(client).await,
-            msa::Client::Public => self.window_start(app),
+        let client = self.0.ms.clone();
+        if client.uses_window() && !by_code {
+            return self.window_start(app);
         }
+        self.device_start(client).await
     }
 
-    async fn device_start(&self, client: String) -> Res<View> {
-        let (status, reply) = self.form(msa::DEVICE_URL, &msa::device_form(&client)).await.map_err(|f| f.message)?;
+    async fn device_start(&self, client: msa::Client) -> Res<View> {
+        let (status, reply) = self.form(client.device_url(), &client.device_form()).await.map_err(|f| f.message)?;
         let start = msa::parse_device(status, &reply).map_err(|f| f.message)?;
         let expires = util::time_ms() + start.expires_in * 1000;
         let generation = self.0.flow.fetch_add(1, Ordering::Relaxed) + 1;
@@ -588,11 +603,19 @@ impl GameAccounts {
                     }
                     false
                 }
-                None => msa::login_page(target),
+                None if msa::login_page(target) => true,
+                None => {
+                    // Не Microsoft (справка, сайт игры): окно туда не идёт, ссылка открывается в браузере игрока.
+                    // Вход при этом не обрывается и не «висит» молча.
+                    if target.scheme() == "https" {
+                        let _ = crate::system::open_external(target.as_str());
+                    }
+                    false
+                }
             }
         };
         let on_closed = {
-            let this = self.clone();
+            let (this, settled) = (self.clone(), settled.clone());
             move || {
                 if !settled.swap(true, Ordering::SeqCst) {
                     this.finish_flow(generation, Some(Failure { code: FailureCode::Declined, message: "Окно входа Microsoft закрыто — вход отменён.".into() }));
@@ -603,8 +626,17 @@ impl GameAccounts {
         if let Ok(mut slot) = self.0.login_window.lock() {
             *slot = Some(closer);
         }
-        let expires = util::time_ms() + 30 * 60 * 1000;
+        let expires = util::time_ms() + WINDOW_TIMEOUT.as_millis() as u64;
         self.lock().pending = Some(PendingCode { code: String::new(), url: String::new(), expires_at: util::iso_from_ms(expires), interval: 2, window: true });
+        // Не ждём вечно: окно, которое не дошло до конца за WINDOW_TIMEOUT, закрываем с понятной ошибкой и кнопкой «Войти кодом».
+        let this = self.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(WINDOW_TIMEOUT).await;
+            if this.0.flow.load(Ordering::Relaxed) == generation && this.lock().pending.as_ref().is_some_and(|p| p.window) && !settled.swap(true, Ordering::SeqCst) {
+                this.close_login_window();
+                this.finish_flow(generation, Some(window_timeout()));
+            }
+        });
         Ok(self.view())
     }
 
@@ -635,7 +667,7 @@ impl GameAccounts {
         self.sign_in(generation, wipe, msa::PUBLIC_CLIENT_ID, &access, &refresh).await;
     }
 
-    async fn poll_device(&self, client: String, start: msa::DeviceStart, expires: u64, generation: u64) {
+    async fn poll_device(&self, client: msa::Client, start: msa::DeviceStart, expires: u64, generation: u64) {
         let wipe = self.generation();
         let current = || self.0.flow.load(Ordering::Relaxed) == generation;
         let finish = |failure: Option<Failure>| self.finish_flow(generation, failure);
@@ -645,7 +677,7 @@ impl GameAccounts {
             if !current() {
                 return;
             }
-            let Ok((status, reply)) = self.form(msa::TOKEN_URL, &msa::poll_form(&client, &start.device_code)).await else {
+            let Ok((status, reply)) = self.form(client.token_url(), &client.poll_form(&start.device_code)).await else {
                 continue; // сеть моргнула — спросим ещё раз
             };
             let (access, refresh) = match msa::parse_poll(status, &reply) {
@@ -657,7 +689,7 @@ impl GameAccounts {
                 msa::Poll::Failed(failure) => return finish(Some(failure)),
                 msa::Poll::Done { access, refresh } => (access, refresh),
             };
-            return self.sign_in(generation, wipe, &client, &access, &refresh).await;
+            return self.sign_in(generation, wipe, client.id(), &access, &refresh).await;
         }
         finish(Some(Failure { code: FailureCode::Expired, message: "Код устарел. Начни вход заново.".into() }));
     }
@@ -992,6 +1024,10 @@ mod tests {
         let failure = Failure { code: FailureCode::NoLicense, message: "m".into() };
         assert_eq!(serde_json::to_value(&failure).unwrap(), json!({"code": "no-license", "message": "m"}));
         assert_eq!(serde_json::to_value(FailureCode::NotApproved).unwrap(), json!("not-approved"));
+        // Окно Microsoft не дошло до конца — интерфейс по коду «window» предлагает войти кодом устройства.
+        let timeout = window_timeout();
+        assert_eq!(serde_json::to_value(timeout.code).unwrap(), json!("window"));
+        assert!(timeout.message.contains("microsoft.com/link") && !timeout.message.contains("  "));
         assert_eq!(serde_json::to_value(FailureCode::NoXbox).unwrap(), json!("no-xbox"));
     }
 

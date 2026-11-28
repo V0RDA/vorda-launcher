@@ -4,6 +4,7 @@
   // Свои .jar/.zip — тоже через ядро, с той же проверкой.
   import Sheet from './Sheet.svelte';
   import Icon from '../icons/Icon.svelte';
+  import ModIcon from './ModIcon.svelte';
   import { call, type ContentKind, type ModHit, type ModInstallResult } from '../bridge';
   import { compact } from '../logic/text';
   import { sfx } from '../sound/audio';
@@ -79,7 +80,7 @@
       {:else}
         {#each hits as h (h.name)}
           <div class="hit">
-            {#if h.icon}<img src={h.icon} alt="" width="40" height="40" loading="lazy" />{:else}<span class="ph"><Icon name="puzzle" size={18} /></span>{/if}
+            <ModIcon src={h.icon} title={h.name} size={40} radius={10} />
             <span class="ht"><b>{h.name}</b><span>{h.summary}{h.downloads ? ` · ${compact(h.downloads)} загрузок` : ''}</span></span>
             <button class="btn sm fx tight" disabled={busy !== null} onclick={() => install(h)}>{busy === h.name ? 'Ставим…' : 'Поставить'}</button>
           </div>
@@ -129,17 +130,6 @@
     padding: 8px;
     border-radius: var(--r1);
     background: rgba(255, 255, 255, 0.04);
-  }
-  .hit img,
-  .ph {
-    width: 40px;
-    height: 40px;
-    border-radius: var(--r1);
-    flex: none;
-    display: grid;
-    place-items: center;
-    background: var(--bg-3);
-    color: var(--ac);
   }
   .ht {
     flex: 1;

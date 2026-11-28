@@ -6,16 +6,19 @@ name: launcher
 on:
   push:
     paths: ["app/**", ".github/workflows/launcher.yml"]
+    # Метка v* (например v2.0.1) — после зелёных проверок пакеты Linux публикуются в GitHub Releases:
+    # оттуда их забирает сервер для playvorda.ru/download (артефакты Actions без входа не скачать).
+    tags: ["v*"]
   pull_request:
     paths: ["app/**", ".github/workflows/launcher.yml"]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 concurrency:
   group: launcher-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -80,6 +83,31 @@ jobs:
             app/src-tauri/target/release/bundle/appimage/*.AppImage
             app/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
+
+  release-linux:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # только эта задача может создать релиз
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vorda-linux
+          path: out
+      - name: Контрольные суммы
+        run: cd out && find . -type f \( -name '*.AppImage' -o -name '*.deb' \) -exec sha256sum {} + | sed 's#\./[^ ]*/##' > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: VORDA ${{ github.ref_name }} — Linux (бета)
+          body: |
+            Пакеты Linux (бета): AppImage подходит для большинства дистрибутивов, .deb — для Ubuntu/Debian.
+            Windows-установщик и Android — на https://playvorda.ru/download
+          files: |
+            out/**/*.AppImage
+            out/**/*.deb
+            out/SHA256SUMS.txt
+          fail_on_unmatched_files: true
 
 # --- macOS (пока нет) -------------------------------------------------------------------------------
 # Когда вернёмся к macOS: раскомментировать, добавить tauri.macos.conf.json (targets: ["dmg"]) и

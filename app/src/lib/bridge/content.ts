@@ -92,6 +92,8 @@ export interface PlanItem {
   fileName: string | null;
   size: number;
   source: 'modrinth' | 'curseforge' | null;
+  /** 28.11: иконка проекта (ядро берёт её из того же пакетного запроса, что и названия) */
+  icon?: string | null;
   install: boolean;
   /** 27.11: мод не подходит, есть равноценный аналог с версией под цель — «Заменить» */
   alternative?: { key: string; title: string; version: string | null } | null;
