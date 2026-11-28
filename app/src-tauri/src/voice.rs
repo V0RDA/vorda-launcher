@@ -41,10 +41,8 @@ fn text(v: &Value, max: usize) -> String {
 
 /// Снимок от интерфейса → то, что увидит мод. Всё пересобирается: в игру не уходит ничего, кроме этих полей.
 pub fn sanitize(v: &Value) -> Value {
-    let status = match v["status"].as_str() {
-        Some(s @ ("calling" | "ringing" | "connected")) => s,
-        _ => "idle",
-    };
+    // только три известных статуса; всё прочее — «idle» (не просто unwrap_or: чужая строка в мод не уходит)
+    let status = v["status"].as_str().filter(|s| matches!(*s, "calling" | "ringing" | "connected")).unwrap_or("idle");
     if status == "idle" {
         return json!({"status": "idle"});
     }

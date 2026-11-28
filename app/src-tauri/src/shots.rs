@@ -155,7 +155,7 @@ fn reveal(file: &Path) -> Res<()> {
         use std::os::windows::process::CommandExt;
         // Путь — из папки сборки, проверенный path_of: кавычек в путях Windows не бывает.
         let arg = format!("/select,\"{}\"", file.display());
-        return std::process::Command::new("explorer.exe").raw_arg(arg).spawn().map(|_| ()).map_err(|_| "Не удалось открыть Проводник.".into());
+        std::process::Command::new("explorer.exe").raw_arg(arg).spawn().map(|_| ()).map_err(|_| "Не удалось открыть Проводник.".into())
     }
     #[cfg(not(windows))]
     crate::system::open_folder(file.parent().ok_or("Скриншот не найден.")?)
