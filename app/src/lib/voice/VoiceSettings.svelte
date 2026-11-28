@@ -91,6 +91,7 @@
       {#if s.mode === 'open'}
         <Slider label="Порог: тише — не передаём" min={GATE.min} max={GATE.max} step={1} value={s.gateDb} format={(v) => `${v} дБ`} onchange={(v) => voice.saveSettings({ gateDb: v })} />
       {/if}
+      <Slider label="Громкость собеседников" min={0} max={200} step={5} value={s.volume} format={(v) => `${v} %`} onchange={(v) => voice.saveSettings({ volume: v })} />
       <Slider label="Громкость микрофона" min={0} max={200} step={5} value={s.micGain} format={(v) => `${v} %`} onchange={(v) => voice.saveSettings({ micGain: v })} />
       <Switch label="Шумоподавление" hint="Убирает вентилятор, клавиатуру и гул" checked={s.noiseSuppression} onchange={(v) => voice.saveSettings({ noiseSuppression: v })} />
       <Switch label="Подавление эха" hint="Нужно, если играешь без наушников" checked={s.echoCancellation} onchange={(v) => voice.saveSettings({ echoCancellation: v })} />

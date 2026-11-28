@@ -33,6 +33,9 @@ export interface CorePrefs {
   boost?: boolean;
   /** L12: дискретная видеокарта для игры (HKCU UserGpuPreferences) */
   discreteGpu?: boolean;
+  vordaMod?: boolean;
+  autoRussian?: boolean;
+  autoOpenWorld?: boolean;
   gameWidth: number;
   gameHeight: number;
 }
@@ -82,6 +85,9 @@ export function prefsFromCore(p: CorePrefs, local: LocalPrefs): T.Preferences {
     gameHeight: p.gameHeight,
     boost: !!p.boost,
     discreteGpu: p.discreteGpu !== false,
+    vordaMod: p.vordaMod !== false,
+    autoRussian: p.autoRussian !== false,
+    autoOpenWorld: !!p.autoOpenWorld,
   };
 }
 
@@ -116,5 +122,8 @@ export function prefsToCore(v: T.Preferences): CorePrefs {
     gameHeight: v.gameHeight,
     boost: !!v.boost,
     discreteGpu: v.discreteGpu !== false,
+    vordaMod: v.vordaMod !== false,
+    autoRussian: v.autoRussian !== false,
+    autoOpenWorld: !!v.autoOpenWorld,
   };
 }

@@ -97,6 +97,13 @@ export interface Preferences {
   boost?: boolean;
   /** L12: запускать игру на мощной (дискретной) видеокарте — ядро пишет настройку Windows для javaw.exe (по умолчанию да) */
   discreteGpu?: boolean;
+  /** Сверка с 1.x (29.11): были в «Настройках → Игра» 1.x; ядро читает (prefs.rs), переключателей не было */
+  /** ставить мод VORDA Nexus в подходящие сборки (по умолчанию да) */
+  vordaMod?: boolean;
+  /** русский язык игры и модов при установке и запуске (по умолчанию да) */
+  autoRussian?: boolean;
+  /** открывать мир друзьям через VORDA Link сразу при входе в мир (по умолчанию нет) */
+  autoOpenWorld?: boolean;
 }
 
 /** FPS-бустер (BRIDGE 1.7, ядро boost.rs): замер Nexus за первые 2 минуты в мире — медиана по запускам */
@@ -1010,6 +1017,9 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   friend_invite: [{ friendId: string; slug: string }, void];
   friend_join: [{ friendId: string }, { slug: string | null }];
   friend_report: [{ friendId: string; reason: string }, void];
+  /** сверка с 1.x: «Удалить из друзей» (DELETE friends) и «Заблокировать» (POST safety/blocks) */
+  friend_remove: [{ friendId: string }, void];
+  friend_block: [{ friendId: string }, void];
   invite_answer: [{ id: string; accept: boolean }, void];
   party_lobbies: [void, Lobby[]];
   party_join: [{ id: string }, void];

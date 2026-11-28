@@ -9,6 +9,17 @@
   import * as api from '$lib/servers/api';
   import { activeRank, onlineText, pendingKits, pingTone, untilText, requestKey, wipeText, type Ping, type PlayPhase, type Product, type Shop, type VordaServer } from '$lib/servers/logic';
   import { wallet } from '$lib/state/wallet.svelte';
+  import { toasts } from '$lib/state/toasts.svelte';
+
+  // Сверка с 1.x (29.11): «Скопировать адрес» был у миров VORDA в 1.x — для входа из другого лаунчера или с телефона
+  async function copyAddress(s: VordaServer) {
+    try {
+      await navigator.clipboard.writeText(s.address!);
+      toasts.ok('Адрес скопирован', s.address!);
+    } catch {
+      toasts.error('Не получилось скопировать', s.address!);
+    }
+  }
 
   let list = $state<VordaServer[] | null>(null);
   let error = $state('');
@@ -155,6 +166,9 @@
           <span class="grow"></span>
           {#if s.shop && s.state === 'open'}
             <button class="btn fx" onclick={() => openShop(s)}><Icon name="crown" size={16} />Привилегии</button>
+          {/if}
+          {#if s.state === 'open' && s.address}
+            <button class="ibtn fx" onclick={() => copyAddress(s)} aria-label="Скопировать адрес {s.address}" title="Скопировать адрес"><Icon name="copy" size={16} /></button>
           {/if}
           {#if s.state === 'open'}
             <button class="btn primary play fx" disabled={ph === 'preparing'} onclick={() => play(s)}>

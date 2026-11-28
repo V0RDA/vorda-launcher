@@ -8,7 +8,8 @@ export interface Member {
   nickname: string;
   avatar: AvatarId | null;
   avatarUrl: string | null;
-  state: 'joined' | 'ringing';
+  /** dropped — у участника пропала связь, комната ждёт его 5 минут */
+  state: 'joined' | 'ringing' | 'dropped';
   muted: boolean;
   joinedAt: string | null;
   /** С этим участником — только через relay (TURN): вы не друзья или это лобби (сайт, G28-6) */
@@ -22,6 +23,8 @@ export interface Room {
   max: number;
   ownerId: string;
   members: Member[];
+  /** Кто только что отклонил звонок или не ответил (сайт, последние 60 с) */
+  ended?: { id: string; nickname: string; state: 'declined' | 'missed' }[];
 }
 export interface Ring {
   roomId: string;
@@ -83,7 +86,9 @@ const rid = (id: string) => {
 };
 
 export const voiceApi = {
-  state: async () => (await B()).api<{ room: Room | null; rings: Ring[] }>('GET', 'voice/state'),
+  state: async () => (await B()).api<{ room: Room | null; rings: Ring[]; back?: { roomId: string; kind: 'call' | 'lobby' }[] }>('GET', 'voice/state'),
+  /** Вернуться в комнату после обрыва, когда токен потерян (перезапуск лаунчера) */
+  rejoin: async (roomId: string) => (await B()).api<{ room: Room; token: string }>('POST', `voice/rooms/${rid(roomId)}/rejoin`, {}),
   call: async (friendIds: string[]) => (await B()).api<{ room: Room; token: string }>('POST', 'voice/rooms', { friendIds }),
   lobby: async (lobbyId: string) => (await B()).api<{ room: Room; token: string }>('POST', 'voice/rooms/lobby', { lobbyId }),
   answer: async (roomId: string, accept: boolean) => (await B()).api<{ room?: Room; token?: string }>('POST', `voice/rooms/${rid(roomId)}/answer`, { accept }),

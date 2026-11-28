@@ -34,4 +34,7 @@ export const DEFAULT_PREFS_UI: Preferences = {
   gameHeight: 900,
   boost: false,
   discreteGpu: true,
+  vordaMod: true,
+  autoRussian: true,
+  autoOpenWorld: false,
 };

@@ -156,6 +156,10 @@ pub fn apply_rights(wardrobe: &Value, owned: &Value, catalog: &Value, plan: &Val
             }
         }
         if let Some(extended) = map.get_mut("extended").and_then(Value::as_object_mut) {
+            // некупленный скин — скин аккаунта, а не «explorer» поверх него (29.11, мод 1.5.3 понимает «account»)
+            if extended.get("skin").and_then(Value::as_str).is_some_and(|id| ok("skin", id) == Some(false)) {
+                extended.insert("skin".into(), json!("account"));
+            }
             extended.retain(|slot, value| value.as_str().is_none_or(|id| ok(slot, id) != Some(false)));
         }
     }
@@ -179,20 +183,48 @@ pub fn apply_rights(wardrobe: &Value, owned: &Value, catalog: &Value, plan: &Val
     (look, Value::Object(out))
 }
 
-/// Перепроверить сохранённый образ по сайту и сохранить результат (при запуске сборки). Нет сети — образ как был.
+/// 29.11: один раз — прежний «explorer» по умолчанию → скин аккаунта (`extended.skin = "account"`; верхнее поле
+/// остаётся «explorer» для модов до 1.5.3). Explorer стоял в каждом сохранённом образе, отличить выбранный нельзя,
+/// а мод надевал его поверх скина Ely.by/Microsoft («пропадают скины»). Возвращает, поменялось ли что-то.
+pub fn migrate_account_skin(state: &mut Value) -> bool {
+    if state["accountSkin"] == true {
+        return false;
+    }
+    if let Some(obj) = state.as_object_mut() {
+        obj.insert("accountSkin".into(), json!(true));
+    }
+    match state["wardrobe"]["extended"].as_object_mut() {
+        Some(ext) if ext.get("skin").and_then(Value::as_str).is_none_or(|s| s == "explorer") => {
+            ext.insert("skin".into(), json!("account"));
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Перепроверить сохранённый образ по сайту (при запуске сборки). Нет сети — образ как был.
+/// 29.11: результат — отдельно (`applied`), выбор игрока (`wardrobe`) не трогаем. Раньше один неверный ответ
+/// каталога (скин owned=false) навсегда переписывал выбранный скин в «explorer».
 pub fn reverify_saved(profile: &Path, catalog: &Value, plan: &Value) {
     let path = profile.join(STATE);
-    let Ok(Some(state)) = util::read_json::<Value>(&path, 256 * 1024) else { return };
+    let Ok(Some(mut state)) = util::read_json::<Value>(&path, 256 * 1024) else { return };
+    migrate_account_skin(&mut state);
     let (look, owned) = apply_rights(&state["wardrobe"], &state["owned"], catalog, plan);
     if let Ok((look, owned)) = validate(&look, &owned) {
-        let _ = util::write_json(&path, &json!({"wardrobe": look, "owned": owned, "at": util::iso_now(), "verified": true}));
+        state["applied"] = json!({"wardrobe": look, "owned": owned, "at": util::iso_now()});
+        let _ = util::write_json(&path, &state);
     }
 }
 
 /// Кладёт сохранённый образ в `config/` сборки. `false` — образа ещё нет.
 pub fn write_to_pack(profile: &Path, dir: &Path) -> Res<bool> {
-    let Some(state) = util::read_json::<Value>(&profile.join(STATE), 256 * 1024)? else { return Ok(false) };
-    let (wardrobe, owned) = validate(&state["wardrobe"], &state["owned"])?;
+    let Some(mut state) = util::read_json::<Value>(&profile.join(STATE), 256 * 1024)? else { return Ok(false) };
+    if migrate_account_skin(&mut state) {
+        let _ = util::write_json(&profile.join(STATE), &state);
+    }
+    // проверенный сайтом образ этого запуска, если он есть; иначе — выбор игрока как есть
+    let src = if state["applied"].is_object() { &state["applied"] } else { &state };
+    let (wardrobe, owned) = validate(&src["wardrobe"], &src["owned"])?;
     let config = dir.join("config");
     if !util::real_dir(dir) {
         return Err("Папка сборки недоступна.".into());
@@ -227,7 +259,8 @@ pub fn sync(layout: &Layout, profile: &Path, wardrobe: &Value, owned: &Value, sk
     without_skin_plus(&mut wardrobe);
     let skin_plus = skin_plus.filter(|v| !v.is_null()).map(validate_skin_plus).transpose()?;
     std::fs::create_dir_all(profile).map_err(|e| e.to_string())?;
-    util::write_json(&profile.join(STATE), &json!({"wardrobe": wardrobe, "owned": owned, "at": util::iso_now()}))?;
+    // новый выбор игрока: прежняя проверка (`applied`) к нему не относится; перенос скина аккаунта уже не нужен
+    util::write_json(&profile.join(STATE), &json!({"wardrobe": wardrobe, "owned": owned, "at": util::iso_now(), "accountSkin": true}))?;
     match &skin_plus {
         Some(value) => util::write_json(&profile.join(SKINPLUS_STATE), value)?,
         None => {
@@ -332,9 +365,44 @@ mod tests {
         assert_eq!(l["hat"], "cap", "бесплатное остаётся");
         assert_eq!(l["extended"], json!({"hat": "cap", "wings": "builtin"}));
         assert_eq!(o, json!({"version": 1, "moves": ["palm-code"]}));
+        // 29.11: некупленный скин в extended — скин аккаунта
+        let (l2, _) = apply_rights(&json!({"version": 1, "skin": "explorer", "extended": {"skin": "dragon"}}), &owned, &json!({"items": [{"slot": "skin", "id": "dragon", "source": "shop", "owned": false}]}), &json!({}));
+        assert_eq!(l2["extended"]["skin"], "account");
         // С VORDA+ — срок с сайта, цвет ника из палитры игрока.
         let (_, o) = apply_rights(&look, &owned, &catalog, &json!({"plus": {"active": true, "endsAt": "2026-12-31T00:00:00Z"}}));
         assert_eq!(o["plus"], json!({"active": true, "until": "2026-12-31T00:00:00Z", "nick": "gold"}));
+    }
+
+    #[test]
+    fn reverify_keeps_the_choice_and_old_explorer_becomes_account_skin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profile");
+        let pack = tmp.path().join("pack");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&pack).unwrap();
+        // образ старого лаунчера: explorer по умолчанию + купленный скин в другом слоте
+        let state = json!({"wardrobe": {"version": 1, "skin": "explorer", "cape": "dragon", "extended": {"skin": "explorer", "cape": "dragon"}}, "owned": {"version": 1, "moves": []}});
+        util::write_json(&profile.join(STATE), &state).unwrap();
+        // каталог один раз ответил «плащ не куплен»
+        let bad = json!({"items": [{"slot": "cape", "id": "dragon", "source": "shop", "owned": false}]});
+        reverify_saved(&profile, &bad, &json!({}));
+        let saved: Value = util::read_json(&profile.join(STATE), 256 * 1024).unwrap().unwrap();
+        assert_eq!(saved["wardrobe"]["cape"], "dragon", "выбор игрока не переписан");
+        assert_eq!(saved["wardrobe"]["extended"]["skin"], "account", "прежний explorer → скин аккаунта");
+        assert_eq!(saved["applied"]["wardrobe"]["cape"], "none", "в игру этого запуска — проверенное");
+        assert!(write_to_pack(&profile, &pack).unwrap());
+        let written: Value = util::read_json(&pack.join("config").join(WARDROBE_FILE), 64 * 1024).unwrap().unwrap();
+        assert_eq!((written["cape"].as_str(), written["extended"]["skin"].as_str()), (Some("none"), Some("account")));
+        // каталог исправился — плащ снова в игре, без повторной покупки и без выбора заново
+        let good = json!({"items": [{"slot": "cape", "id": "dragon", "source": "shop", "owned": true}]});
+        reverify_saved(&profile, &good, &json!({}));
+        assert!(write_to_pack(&profile, &pack).unwrap());
+        let written: Value = util::read_json(&pack.join("config").join(WARDROBE_FILE), 64 * 1024).unwrap().unwrap();
+        assert_eq!(written["cape"], "dragon");
+        // выбранный потом «Искатель» больше не переносится
+        let mut chosen = json!({"accountSkin": true, "wardrobe": {"extended": {"skin": "explorer"}}});
+        assert!(!migrate_account_skin(&mut chosen));
+        assert_eq!(chosen["wardrobe"]["extended"]["skin"], "explorer");
     }
 
     #[test]

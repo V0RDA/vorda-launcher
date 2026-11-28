@@ -151,7 +151,8 @@ pub fn read(path_dir: &Path) -> Option<String> {
 pub fn apply(wardrobe: &Value, owned: &Value, rights: Option<&Rights>, free: &[String]) -> (Value, Value) {
     let empty = Rights::default();
     let r = rights.unwrap_or(&empty);
-    let allowed = |id: &str| r.items.iter().any(|i| i == id) || free.iter().any(|f| f == id) || matches!(id, "none" | "explorer" | "Idle" | "custom");
+    // «account» (29.11) — скин аккаунта Ely.by/Microsoft: не вещь, мод Nexus 1.5.3 его не заменяет
+    let allowed = |id: &str| r.items.iter().any(|i| i == id) || free.iter().any(|f| f == id) || matches!(id, "none" | "explorer" | "Idle" | "custom" | "account");
     let mut look = wardrobe.clone();
     if let Some(map) = look.as_object_mut() {
         for (slot, value) in map.iter_mut() {
@@ -169,6 +170,10 @@ pub fn apply(wardrobe: &Value, owned: &Value, rights: Option<&Rights>, free: &[S
             }
         }
         if let Some(extended) = map.get_mut("extended").and_then(Value::as_object_mut) {
+            // скин, которого нет в правах, — не «explorer» поверх скина игрока, а скин его аккаунта (29.11)
+            if extended.get("skin").and_then(Value::as_str).is_some_and(|id| !allowed(id)) {
+                extended.insert("skin".into(), json!("account"));
+            }
             extended.retain(|_, value| value.as_str().is_none_or(allowed));
         }
     }
@@ -257,6 +262,11 @@ mod tests {
         assert_eq!(l["emote"], "Idle");
         assert_eq!(l["extended"], json!({"hat": "crown_polar_3"}));
         assert_eq!(o["moves"], json!(["dance_orbit"]));
+        // 29.11: скин аккаунта остаётся; чужой скин в extended — не explorer, а скин аккаунта
+        let mine = json!({"version": 1, "skin": "explorer", "extended": {"skin": "account"}});
+        assert_eq!(apply(&mine, &owned, Some(&rights), &[]).0["extended"]["skin"], "account");
+        let paid = json!({"version": 1, "skin": "explorer", "extended": {"skin": "dragon_lord"}});
+        assert_eq!(apply(&paid, &owned, Some(&rights), &[]).0["extended"]["skin"], "account");
         assert_eq!(o["plus"]["active"], true);
         assert_eq!(o["plus"]["nick"], "gold");
         // Нет токена — только бесплатное, без VORDA+.
