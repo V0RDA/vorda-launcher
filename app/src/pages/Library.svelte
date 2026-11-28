@@ -11,6 +11,7 @@
   import { call, type Instance } from '$lib/bridge';
   import { playTime, relTime } from '$lib/logic/text';
   import { sfx } from '$lib/sound/audio';
+  import { onFileDrop, baseName } from '$lib/shell/fileDrop';
 
   type F = 'all' | 'fav' | 'update' | 'problems';
   let filter = $state<F>('all');
@@ -52,27 +53,28 @@
     toasts.ok(`«${i.name}» в порядке`, 'Можно играть.');
   }
 
-  // Перетаскивание .mrpack / .zip
-  function over(e: DragEvent) {
-    if (!e.dataTransfer?.types.includes('Files')) return;
-    e.preventDefault();
-    drag = true;
-  }
-  async function drop(e: DragEvent) {
-    e.preventDefault();
-    drag = false;
-    const f = e.dataTransfer?.files[0];
-    if (!f) return;
-    if (!/\.(mrpack|zip)$/i.test(f.name)) return toasts.error('Это не сборка', 'Подойдёт файл .mrpack (Modrinth) или .zip (CurseForge).');
-    const path = (f as File & { path?: string }).path ?? f.name;
-    const inst = await call('instance_import', { path });
-    await app.refreshLibrary();
-    sfx('ready');
-    toasts.ok(`«${inst.name}» добавлена`, 'Ставим моды — прогресс на карточке.', { label: 'Открыть', run: () => go({ name: 'instance', slug: inst.slug }) });
+  // Перетаскивание .mrpack / .zip. Сверка с 1.x (29.11): раньше брали File.path — его нет в WebView2, и ядро
+  // отклоняло имя без пути, сборка не добавлялась. Теперь пути — из события окна Tauri (shell/fileDrop.ts).
+  $effect(() =>
+    onFileDrop({
+      hover: (on) => (drag = on),
+      drop: (paths) => void dropPack(paths[0]),
+    }),
+  );
+  async function dropPack(path: string) {
+    if (!/\.(mrpack|zip)$/i.test(path)) return toasts.error('Это не сборка', 'Подойдёт файл .mrpack (Modrinth) или .zip (CurseForge). Моды (.jar) перетаскивай на страницу сборки.');
+    try {
+      const inst = await call('instance_import', { path });
+      await app.refreshLibrary();
+      sfx('ready');
+      toasts.ok(`«${inst.name}» добавлена`, 'Ставим моды — прогресс на карточке.', { label: 'Открыть', run: () => go({ name: 'instance', slug: inst.slug }) });
+    } catch (e) {
+      toasts.error(`Не получилось добавить ${baseName(path)}`, String(e));
+    }
   }
 </script>
 
-<div class="lib" role="region" aria-label="Библиотека" ondragover={over} ondragleave={(e) => e.currentTarget === e.target && (drag = false)} ondrop={drop}>
+<div class="lib" role="region" aria-label="Библиотека">
   <div class="toolbar">
     <h1 class="disp">Библиотека</h1>
     <div class="seg" role="tablist" aria-label="Показать">

@@ -29,6 +29,7 @@
   import { toggleMessage } from '$lib/logic/content';
   import { memHint, memMax, memRedFrom, memZone, MEM_MIN, MEM_STEP } from '$lib/logic/memory';
   import { sfx } from '$lib/sound/audio';
+  import { onFileDrop, baseName } from '$lib/shell/fileDrop';
 
   // Пока страница уходит (анимация смены раздела), маршрут уже другой — держим последнюю сборку, чтобы не мелькало «Сборки нет»
   let lastSlug = '';
@@ -74,6 +75,28 @@
     content = await call('instance_content', { slug });
     await app.verify(slug);
   }
+  // Сверка с 1.x (29.11): перетащить моды на сборку (в 1.x — vorda-drop-files). .jar → моды; .zip → шейдеры или
+  // ресурспаки — смотря какая вкладка «Содержимого» открыта (по умолчанию ресурспаки). Ядро само проверит загрузчик.
+  $effect(() =>
+    onFileDrop({
+      hover: () => {},
+      drop: (paths) => void dropFiles(paths),
+    }),
+  );
+  async function dropFiles(paths: string[]) {
+    if (!i) return;
+    const jars = paths.filter((p) => /\.jar$/i.test(p));
+    const zips = paths.filter((p) => /\.zip$/i.test(p));
+    if (!jars.length && !zips.length) return toasts.error('Эти файлы не подходят', 'На сборку можно перетащить моды (.jar), шейдеры или ресурспаки (.zip).');
+    const zipKind: ContentKind = tab === 'content' && kind === 'shader' ? 'shader' : 'resourcepack';
+    for (const [k, list] of [['mod', jars], [zipKind, zips]] as [ContentKind, string[]][]) {
+      if (!list.length) continue;
+      const r = await call('instance_add_files', { slug, kind: k, paths: list });
+      if (r.ok) toasts.ok(r.message, i.name);
+      else toasts.error(`Не добавили: ${list.map(baseName).join(', ')}`, r.message);
+    }
+    await changed();
+  }
   // Закрытые автором файлы (жалоба игрока, 22.11): что скачать, где, куда положить. Ядро убирает файл из списка, когда он на месте.
   const manualMods = $derived((i?.blocked ?? []).filter((b) => b.folder === 'mods').length);
   let manualCheck = $state(false);
@@ -101,6 +124,23 @@
       sfx('error');
     }
   }
+  // Сверка с 1.x (29.11): удалить мод из сборки — в 1.x было в «Моды», здесь можно было только выключить.
+  // Файл удаляется насовсем, поэтому первое нажатие спрашивает «Удалить?», второе удаляет
+  let sureRemove = $state<string | null>(null);
+  async function removeContent(c: ContentItem) {
+    if (sureRemove !== c.id) return void (sureRemove = c.id);
+    sureRemove = null;
+    try {
+      await call('instance_remove_content', { slug, id: c.id });
+      content = (content ?? []).filter((x) => x.id !== c.id);
+      contentErr = null;
+      toasts.ok(`${c.name} удалён`, c.file);
+      void app.verify(slug);
+    } catch (e) {
+      contentErr = { id: c.id, text: String(e) };
+      sfx('error');
+    }
+  }
 
   /* ---------- Машина времени ---------- */
   let snaps = $state<Snapshot[] | null>(null);
@@ -125,6 +165,15 @@
     toasts.ok(`Вернули «${s.label}»`, new Date(s.createdAt).toLocaleString('ru-RU'));
   }
   const SNAP_KIND = { auto: 'Автоснимок', manual: 'Вручную', safe: 'Страховочный' };
+  async function dropSnap(s: Snapshot) {
+    try {
+      await call('instance_snapshot_delete', { slug, id: s.id });
+      snaps = (snaps ?? []).filter((x) => x.id !== s.id);
+      toasts.ok('Снимок удалён', `${s.label} · освободилось ${s.sizeMb} МБ`);
+    } catch (e) {
+      toasts.error('Не получилось удалить снимок', String(e));
+    }
+  }
 
   /* ---------- Настройки сборки ---------- */
   let st = $state<InstanceSettings | null>(null);
@@ -205,7 +254,7 @@
   /* ---------- Обслуживание ---------- */
   let confirmDelete = $state(false);
   let busy = $state<string | null>(null);
-  async function run(what: 'repair' | 'update' | 'russify') {
+  async function run(what: 'repair' | 'update' | 'copy') {
     busy = what;
     try {
       if (what === 'repair') {
@@ -215,8 +264,10 @@
         await call('instance_update', { slug });
         toasts.show({ title: 'Обновляем', text: 'Перед обновлением сделан страховочный снимок.', icon: 'refresh' });
       } else {
-        await call('instance_russify', { slug });
-        toasts.ok('Русификация установлена', 'Язык игры переключён на русский.');
+        // Сверка с 1.x (29.11): «Русификация» здесь была всегда ошибкой (ядро не умеет переводить моды) — вместо неё
+        // копия сборки, как «песочница» 1.x: пробуй моды в копии, оригинал не тронется
+        const c = await call('instance_duplicate', { slug });
+        toasts.ok('Копия готова', `«${c.name}» уже в библиотеке.`);
       }
       await app.refreshLibrary();
     } finally {
@@ -373,7 +424,10 @@
               <div class="clist">
                 {#each shownContent as c (c.id + ':' + contentRev)}
                   <div class="crow" class:off={!c.enabled}>
-                    <Switch checked={c.enabled} label={c.name} hint={[c.file, c.requires.length ? `нужен: ${c.requires.join(', ')}` : ''].filter(Boolean).join(' · ')} onchange={(v) => toggle(c, v)} />
+                    <div class="crm">
+                      <Switch checked={c.enabled} label={c.name} hint={[c.file, c.requires.length ? `нужен: ${c.requires.join(', ')}` : ''].filter(Boolean).join(' · ')} onchange={(v) => toggle(c, v)} />
+                      <button class="btn sm ghost fx tight" class:danger={sureRemove === c.id} onclick={() => removeContent(c)} onblur={() => sureRemove === c.id && (sureRemove = null)} aria-label="Удалить {c.name}" title="Удалить из сборки">{#if sureRemove === c.id}Удалить?{:else}<Icon name="trash" size={14} />{/if}</button>
+                    </div>
                     {#if contentErr?.id === c.id}<p class="cerr" role="alert"><Icon name="alert" size={14} />{contentErr.text}</p>{/if}
                   </div>
                 {/each}
@@ -389,7 +443,7 @@
               <input class="input" placeholder="Подпись снимка" bind:value={snapLabel} maxlength="60" />
               <button class="btn primary fx" disabled={snapBusy} onclick={snap}>{snapBusy ? 'Снимаем…' : 'Сделать снимок'}</button>
             </div>
-            <p class="muted small">Хранятся последние 5 снимков.</p>
+            <p class="muted small">Автоснимков хранится 5, всего — до 20.</p>
             {#if snaps === null}
               <p class="muted">Загружаем снимки…</p>
             {:else if snaps.length === 0}
@@ -406,7 +460,8 @@
                       <button class="btn sm fx tight" onclick={() => (confirmRestore = null)}>Отмена</button>
                     {:else}
                       <button class="btn sm fx tight" onclick={() => (confirmRestore = s.id)}><Icon name="history" size={14} />Восстановить</button>
-                      <button class="btn sm ghost fx tight" onclick={() => toasts.ok('Копия создана', `«${i.name} — ${s.label}» появится в библиотеке.`)}><Icon name="copy" size={14} />Копия</button>
+                      <!-- «Копия» из снимка была только тостом (копия не создавалась) — вместо неё удаление снимка (сверка с 1.x, 29.11) -->
+                      <button class="btn sm ghost fx tight" onclick={() => dropSnap(s)}><Icon name="trash" size={14} />Удалить</button>
                     {/if}
                   </div>
                 {/each}
@@ -501,7 +556,7 @@
             {/if}
           {:else}
             <div class="svc">
-              {#each [{ id: 'repair', icon: 'wrench', t: 'Починить', d: 'Проверим все файлы сборки и докачаем повреждённые. Миры не трогаем.' }, { id: 'update', icon: 'refresh', t: 'Обновить', d: i.state === 'update' ? 'Есть новая версия. Перед обновлением — снимок.' : 'У тебя последняя версия.' }, { id: 'russify', icon: 'translate', t: 'Русификация', d: 'Перевод модов и квестов от сообщества VORDA.' }] as a (a.id)}
+              {#each [{ id: 'repair', icon: 'wrench', t: 'Починить', d: 'Проверим все файлы сборки и докачаем повреждённые. Миры не трогаем.' }, { id: 'update', icon: 'refresh', t: 'Обновить', d: i.state === 'update' ? 'Есть новая версия. Перед обновлением — снимок.' : 'У тебя последняя версия.' }, { id: 'copy', icon: 'copy', t: 'Копия', d: 'Отдельная сборка с теми же модами и мирами — пробуй в ней, оригинал не тронется.' }] as a (a.id)}
                 <div class="sv panel">
                   <span class="ic"><Icon name={a.icon as 'wrench'} /></span>
                   <span class="st"><b>{a.t}</b><span>{a.d}</span></span>
@@ -857,6 +912,15 @@
     background: none;
     min-width: 0;
     height: 100%;
+  }
+  .crm {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .crm > :global(:first-child) {
+    flex: 1;
+    min-width: 0;
   }
   .crow.off :global(.name) {
     color: var(--ink-3);
