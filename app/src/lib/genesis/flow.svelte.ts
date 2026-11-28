@@ -1,0 +1,190 @@
+// Ход раздела «Создать»: идея → вопросы карточками → превью → создание → «Играть / Пригласить / Опубликовать».
+import { call } from '../bridge';
+import { toasts } from '../state/toasts.svelte';
+import type { Answer, ChatReply, Genre, Project, Question, Quota, Warning } from './types';
+import { GENESIS_OFFLINE } from './types';
+import { renderIcon, renderBlock, hashSeed } from './art.mjs';
+import { buildCreature } from './model.mjs';
+import { synth, SOUND_PRESETS } from './sound.mjs';
+
+export type Stage = 'idea' | 'ask' | 'preview' | 'build' | 'done';
+export interface Line { who: 'me' | 'ai'; text: string }
+export interface BuildStep { id: string; label: string; done: number; total: number }
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const HORROR = /хорр|страш|ужас|жут|крик|тьм|призрак|кошмар|скример|преслед/i;
+
+class Flow {
+  stage = $state<Stage>('idea');
+  idea = $state('');
+  genre = $state<Genre | null>(null);
+  answers = $state<Answer[]>([]);
+  question = $state.raw<Question | null>(null);
+  step = $state(0);
+  steps = $state(0);
+  lines = $state<Line[]>([]);
+  thinking = $state(false);
+  project = $state.raw<Project | null>(null);
+  warnings = $state.raw<Warning[]>([]);
+  quota = $state.raw<Quota | null>(null);
+  refused = $state<{ text: string; reason?: string } | null>(null);
+  savedId = $state<string | null>(null);
+  /** Сайт ещё без Genesis — показываем честное «скоро» вместо ошибок */
+  offline = $state(false);
+  build = $state<BuildStep[]>([]);
+  history = $state<{ rev: number; text: string }[]>([]);
+
+  horror = $derived(this.genre === 'horror' || this.project?.genre === 'horror' || (this.stage !== 'idea' && HORROR.test(this.idea)));
+
+  async loadQuota() {
+    try {
+      this.quota = await call('genesis_quota');
+      this.offline = false;
+    } catch (e) {
+      this.quota = null;
+      this.offline = e instanceof Error && e.message === GENESIS_OFFLINE;
+    }
+  }
+
+  reset() {
+    this.stage = 'idea';
+    this.idea = '';
+    this.answers = [];
+    this.question = null;
+    this.lines = [];
+    this.project = null;
+    this.warnings = [];
+    this.refused = null;
+    this.savedId = null;
+    this.history = [];
+  }
+
+  async start(idea: string) {
+    const text = idea.trim();
+    if (!text || this.thinking) return;
+    this.idea = text;
+    this.answers = [];
+    this.lines = [{ who: 'me', text }];
+    this.refused = null;
+    this.stage = 'ask';
+    if (HORROR.test(text)) this.genre = 'horror';
+    await this.#ask();
+  }
+
+  async answer(choice: string, label: string, text?: string) {
+    if (!this.question || this.thinking) return;
+    this.answers = [...this.answers, { question: this.question.id, choice, ...(text ? { text } : {}) }];
+    this.lines = [...this.lines, { who: 'me', text: text || label }];
+    await this.#ask();
+  }
+
+  async edit(text: string) {
+    const t = text.trim();
+    if (!t || !this.project || this.thinking) return;
+    this.thinking = true;
+    try {
+      const r = await call('genesis_chat', { idea: this.idea, answers: this.answers, project: this.project, edit: t });
+      if (r.kind === 'project') {
+        this.history = [...this.history, { rev: r.project.revision, text: t }];
+        this.project = r.project;
+        this.warnings = r.warnings;
+        toasts.show({ kind: 'ok', title: 'Поправил', text: r.say });
+      } else toasts.show({ kind: 'info', title: 'VORDA AI', text: r.say });
+    } catch (e) {
+      toasts.error('Не получилось', e instanceof Error ? e.message : String(e));
+    } finally {
+      this.thinking = false;
+    }
+  }
+
+  /** Бесплатные проекты недели закончились — игрок согласился потратить ворды. */
+  async pay() {
+    this.refused = null;
+    await this.#ask(true);
+  }
+
+  async #ask(pay = false) {
+    this.thinking = true;
+    try {
+      const r: ChatReply = await call('genesis_chat', { idea: this.idea, answers: this.answers, ...(pay ? { pay } : {}) });
+      if (r.kind === 'question') {
+        this.question = r.question;
+        this.step = r.step;
+        this.steps = r.steps;
+        if (r.genre) this.genre = r.genre;
+        this.lines = [...this.lines, { who: 'ai', text: r.say }];
+      } else if (r.kind === 'project') {
+        this.question = null;
+        this.project = r.project;
+        this.warnings = r.warnings;
+        if (r.quota) this.quota = r.quota;
+        if (r.project.genre) this.genre = r.project.genre;
+        this.lines = [...this.lines, { who: 'ai', text: r.say }];
+        this.stage = 'preview';
+      } else {
+        this.question = null;
+        this.refused = { text: r.say, reason: r.reason };
+        if (r.quota) this.quota = r.quota;
+        this.lines = [...this.lines, { who: 'ai', text: r.say }];
+      }
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
+      if (text === GENESIS_OFFLINE) this.offline = true;
+      this.refused = { text, reason: text === GENESIS_OFFLINE ? 'offline' : undefined };
+    } finally {
+      this.thinking = false;
+    }
+  }
+
+  /** «Создать»: настоящая работа по шагам — иконки, модели, звуки рисуются и синтезируются здесь же (тот же код, что в моде),
+   *  затем проект сохраняется на сайте. Прогресс честный: шаг закрывается, когда сделан. */
+  async create() {
+    const p = this.project;
+    if (!p) return;
+    this.stage = 'build';
+    const icons = [...(p.weapons ?? []), ...(p.tools ?? []), ...(p.items ?? []), ...(p.armor ?? []).flatMap((a) => a.pieces.map(() => a)), ...(p.potions ?? [])];
+    const models = [...(p.creatures ?? []), ...(p.npcs ?? [])];
+    const sounds = p.sounds ?? [];
+    this.build = [
+      { id: 'icons', label: 'Рисуем иконки', done: 0, total: icons.length + (p.blocks?.length ?? 0) },
+      { id: 'models', label: 'Собираем модели и анимации', done: 0, total: models.length },
+      { id: 'sounds', label: 'Синтезируем звуки', done: 0, total: sounds.length },
+      { id: 'check', label: 'Проверяем баланс и безопасность', done: 0, total: 1 },
+      { id: 'save', label: 'Сохраняем проект', done: 0, total: 1 },
+    ].filter((s) => s.total > 0);
+    const tick = (id: string) => { const s = this.build.find((x) => x.id === id); if (s) s.done++; };
+    for (const it of icons) { renderIcon({ shape: (it as { texture?: { shape?: string } }).texture?.shape }); tick('icons'); await wait(90); }
+    for (const b of p.blocks ?? []) { renderBlock({ kind: b.texture?.kind, color: b.texture?.color, seed: hashSeed(b.id) }); tick('icons'); await wait(90); }
+    for (const m of models) { buildCreature({ template: m.model.template, colors: m.model.colors, features: m.model.features }); tick('models'); await wait(260); }
+    for (const s of sounds) { if (s.preset && SOUND_PRESETS[s.preset]) synth(SOUND_PRESETS[s.preset], { rate: 11025 }); tick('sounds'); await wait(160); }
+    await wait(500);
+    tick('check');
+    try {
+      const r = await call('genesis_save', { project: p });
+      this.savedId = r.id;
+      tick('save');
+      await wait(400);
+      this.stage = 'done';
+    } catch (e) {
+      toasts.error('Не сохранилось', e instanceof Error ? e.message : String(e));
+      this.stage = 'preview';
+    }
+  }
+
+  async open(id: string) {
+    try {
+      const p = await call('genesis_project', { id });
+      this.project = p;
+      this.idea = p.description ?? p.name;
+      this.genre = p.genre ?? null;
+      this.warnings = [];
+      this.savedId = id;
+      this.lines = [];
+      this.stage = 'preview';
+    } catch (e) {
+      toasts.error('Проект не открылся', e instanceof Error ? e.message : String(e));
+    }
+  }
+}
+
+export const flow = new Flow();

@@ -1,0 +1,182 @@
+[
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "fabric",
+   "quilt"
+  ],
+  "environment": "client_and_server",
+  "id": "HAqwA6X1",
+  "project_id": "Xbc0uyRg",
+  "author_id": "zvYJrcc6",
+  "featured": false,
+  "name": "6.0.8.1 for 1.20.1",
+  "version_number": "6.0.8.1+build.1744-mc1.20.1",
+  "changelog": "- fixed crash with an optimized limestone or scoria generator (#1834)\n- fix mixi",
+  "changelog_url": null,
+  "date_published": "2025-12-02T17:58:03.504148Z",
+  "downloads": 2481500,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "8sNZ6X5q",
+    "hashes": {
+     "sha512": "6edaddb93bc87bf8204376d3ceddd3e3dfec1d716556a5925802f2ade59ce5a660ded50088fa94188842ff83fc29445363dfa5d423e425b1574092833b6fa896",
+     "sha1": "f750d019bc1230c8c7a8a4ccf549d1db192d7a69"
+    },
+    "url": "https://cdn.modrinth.com/data/Xbc0uyRg/versions/HAqwA6X1/create-fabric-6.0.8.1%2Bbuild.1744-mc1.20.1.jar",
+    "filename": "create-fabric-6.0.8.1+build.1744-mc1.20.1.jar",
+    "primary": true,
+    "size": 32189889,
+    "file_type": null
+   }
+  ],
+  "dependencies": [
+   {
+    "version_id": null,
+    "project_id": "P7dR8mSH",
+    "file_name": null,
+    "dependency_type": "required"
+   }
+  ]
+ },
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "fabric",
+   "quilt"
+  ],
+  "environment": "client_and_server",
+  "id": "XwEwQH3o",
+  "project_id": "Xbc0uyRg",
+  "author_id": "zvYJrcc6",
+  "featured": false,
+  "name": "6.0.8.0 for 1.20.1",
+  "version_number": "6.0.8.0+build.1734-mc1.20.1",
+  "changelog": "- Synced with 6.0.8\n- Searching in the Stockkeeper GUI now syncs with EMI too, n",
+  "changelog_url": null,
+  "date_published": "2025-11-02T21:44:19.871146Z",
+  "downloads": 128946,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "Yid3UYw1",
+    "hashes": {
+     "sha512": "15ec2c9d3ac2840cb472d01983a3029e85af606f15e87714fb55921fc10de50ae31ec5dfd55704b3ba3b3609c7989e43258b5dea09962f2b33d74ace0cc99164",
+     "sha1": "e6130b2805bc3c585d94fcd71cbe688b8f4d396c"
+    },
+    "url": "https://cdn.modrinth.com/data/Xbc0uyRg/versions/XwEwQH3o/create-fabric-6.0.8.0%2Bbuild.1734-mc1.20.1.jar",
+    "filename": "create-fabric-6.0.8.0+build.1734-mc1.20.1.jar",
+    "primary": true,
+    "size": 32188091,
+    "file_type": null
+   }
+  ],
+  "dependencies": [
+   {
+    "version_id": null,
+    "project_id": "P7dR8mSH",
+    "file_name": null,
+    "dependency_type": "required"
+   }
+  ]
+ },
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "fabric",
+   "quilt"
+  ],
+  "environment": "client_and_server",
+  "id": "Ahg9WKTJ",
+  "project_id": "Xbc0uyRg",
+  "author_id": "zvYJrcc6",
+  "featured": false,
+  "name": "6.0.7.0 for 1.20.1",
+  "version_number": "6.0.7.0+build.1728-mc1.20.1",
+  "changelog": "Finally updated to v6, sorry for the wait",
+  "changelog_url": null,
+  "date_published": "2025-10-25T22:15:58.080214Z",
+  "downloads": 59666,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "bLzz7O7S",
+    "hashes": {
+     "sha1": "557838322b964336c7ae5a759d50a536d28d6586",
+     "sha512": "5d02f4636c32279488dc725689b461f1906d944758c55a1c3ea4ca3c30087552ddab6409d596bd389f62fdf3680c9061a0295331cf0bb54c151adfc36712ef7b"
+    },
+    "url": "https://cdn.modrinth.com/data/Xbc0uyRg/versions/Ahg9WKTJ/create-fabric-6.0.7.0%2Bbuild.1728-mc1.20.1.jar",
+    "filename": "create-fabric-6.0.7.0+build.1728-mc1.20.1.jar",
+    "primary": true,
+    "size": 32188887,
+    "file_type": null
+   }
+  ],
+  "dependencies": [
+   {
+    "version_id": null,
+    "project_id": "P7dR8mSH",
+    "file_name": null,
+    "dependency_type": "required"
+   }
+  ]
+ },
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "fabric",
+   "quilt"
+  ],
+  "environment": "client_and_server",
+  "id": "7Ub71nPb",
+  "project_id": "Xbc0uyRg",
+  "author_id": "zvYJrcc6",
+  "featured": false,
+  "name": "Create 1.20.1 v0.5.1.j Patch 3",
+  "version_number": "0.5.1-j-build.1631+mc1.20.1",
+  "changelog": "- Fix goggles not being equippable in the face slot\n- Fix mixers and presses not",
+  "changelog_url": null,
+  "date_published": "2024-12-11T14:53:30.744140Z",
+  "downloads": 2817982,
+  "version_type": "beta",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "Q62OHeqc",
+    "hashes": {
+     "sha1": "dbf69b9ed007259a38f058e96ee203329a24859c",
+     "sha512": "73ff936492c857ae411c10cae0194d64a56b98a1a7a9478ca13fe2a6e3ee155e327cf4590a3888aaa671561b4cf74de97f2f44224d7981b03a546e36236c3de2"
+    },
+    "url": "https://cdn.modrinth.com/data/Xbc0uyRg/versions/7Ub71nPb/create-fabric-0.5.1-j-build.1631%2Bmc1.20.1.jar",
+    "filename": "create-fabric-0.5.1-j-build.1631+mc1.20.1.jar",
+    "primary": true,
+    "size": 24841934,
+    "file_type": null
+   }
+  ],
+  "dependencies": [
+   {
+    "version_id": null,
+    "project_id": "P7dR8mSH",
+    "file_name": null,
+    "dependency_type": "required"
+   }
+  ]
+ }
+]

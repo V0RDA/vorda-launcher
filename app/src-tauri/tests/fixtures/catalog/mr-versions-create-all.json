@@ -1,0 +1,301 @@
+[
+ {
+  "game_versions": [
+   "1.21.1"
+  ],
+  "loaders": [
+   "neoforge"
+  ],
+  "environment": "client_and_server",
+  "id": "UjX6dr61",
+  "project_id": "LNytGWDc",
+  "author_id": "Ud4jzpdg",
+  "featured": false,
+  "name": "Create 6.0.10 for mc1.21.1",
+  "version_number": "6.0.10+mc1.21.1",
+  "changelog": "Create 6.0.10:\n\n\n#### Gameplay Changes\n\n- Improve Recipe Viewer Sync in Stock Ke",
+  "changelog_url": null,
+  "date_published": "2026-04-21T22:20:03.579201Z",
+  "downloads": 5981100,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "V876RuGl",
+    "hashes": {
+     "sha512": "11cc8fc049d2f67f6548c7abfada6b82a3adb5c7ca410a742de04bbca76e03862c518721b88d806f6e6d768a4d68531fdb903a85859b25d1484d550cc7bafd4b",
+     "sha1": "0e97e49837bed766e6f28a4c95b04885d6acc353"
+    },
+    "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/UjX6dr61/create-1.21.1-6.0.10.jar",
+    "filename": "create-1.21.1-6.0.10.jar",
+    "primary": true,
+    "size": 19123767,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ },
+ {
+  "game_versions": [
+   "1.21.1"
+  ],
+  "loaders": [
+   "neoforge"
+  ],
+  "environment": "client_and_server",
+  "id": "n7NADxiG",
+  "project_id": "LNytGWDc",
+  "author_id": "Ud4jzpdg",
+  "featured": false,
+  "name": "Create 6.0.9 for mc1.21.1",
+  "version_number": "mc1.21.1-6.0.9",
+  "changelog": "Create 6.0.9:\n\n\n#### Optimizations\n\n- Slightly improve and optimize GlobalRailwa",
+  "changelog_url": null,
+  "date_published": "2026-01-02T16:55:33.705214Z",
+  "downloads": 1188080,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "Ub8ZBnVQ",
+    "hashes": {
+     "sha1": "bf08bf8980c080f42d6f644f4f44a725cf7c3be9",
+     "sha512": "8b3b3d9b6874f31a538add81390dff26b5f9475da6349dc52fc20dbde802edfc32ead511e12291198591574d42605f916f1acbadc2437056eea615d8586bf7cf"
+    },
+    "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/n7NADxiG/create-1.21.1-6.0.9.jar",
+    "filename": "create-1.21.1-6.0.9.jar",
+    "primary": true,
+    "size": 19019888,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ },
+ {
+  "game_versions": [
+   "1.21.1"
+  ],
+  "loaders": [
+   "neoforge"
+  ],
+  "environment": "client_and_server",
+  "id": "88L641Un",
+  "project_id": "LNytGWDc",
+  "author_id": "Ud4jzpdg",
+  "featured": false,
+  "name": "Create 6.0.8 for mc1.21.1",
+  "version_number": "mc1.21.1-6.0.8",
+  "changelog": "Create 6.0.8:\n\n\n#### Bug Fixes\n\n- Fix StockKeeperRequestScreen focusing search b",
+  "changelog_url": null,
+  "date_published": "2025-11-02T16:12:53.110793Z",
+  "downloads": 435587,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "dLno5Sq6",
+    "hashes": {
+     "sha1": "eee603ac7b083c9cd3a8ded4d4e3ed1a9a836f96",
+     "sha512": "cb3ffee35ee2b2ab212fb4649e75ccfcb8e99ae954cf0b0251591062e3f200e5e639e8f40d7af7c79b7dc71164a027b0e6fbcd5c0bafe2da88f888fc3ffd254c"
+    },
+    "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/88L641Un/create-1.21.1-6.0.8.jar",
+    "filename": "create-1.21.1-6.0.8.jar",
+    "primary": true,
+    "size": 19001557,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ },
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "forge",
+   "neoforge"
+  ],
+  "environment": "client_and_server",
+  "id": "8amzvn9x",
+  "project_id": "LNytGWDc",
+  "author_id": "Ud4jzpdg",
+  "featured": false,
+  "name": "Create 6.0.8 for mc1.20.1",
+  "version_number": "mc1.20.1-6.0.8",
+  "changelog": "Create 6.0.8:\n\n\n#### Bug Fixes\n\n- Fix StockKeeperRequestScreen focusing search b",
+  "changelog_url": null,
+  "date_published": "2025-11-02T16:10:25.364809Z",
+  "downloads": 7335833,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "WyoEI6Wi",
+    "hashes": {
+     "sha512": "5b51f5d31437d9bfbf221b67459abd87260d284874e1e23b7ed1d522b23a48059a3b1d2c1c541428da35dc6be15561b4f3c7f36aac6df3a0e8db6a278f6b0316",
+     "sha1": "b13d912b9247a38d66d11598c121442585a1c1e9"
+    },
+    "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/8amzvn9x/create-1.20.1-6.0.8.jar",
+    "filename": "create-1.20.1-6.0.8.jar",
+    "primary": true,
+    "size": 19170905,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ },
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "forge",
+   "neoforge"
+  ],
+  "environment": "client_and_server",
+  "id": "4GKDLVkw",
+  "project_id": "LNytGWDc",
+  "author_id": "Ud4jzpdg",
+  "featured": false,
+  "name": "Create 6.0.7 for mc1.20.1",
+  "version_number": "mc1.20.1-6.0.7",
+  "changelog": "Create 6.0.7:\n\n\n#### Gameplay Changes\n\n- Computer Craft Integration for Update 6",
+  "changelog_url": null,
+  "date_published": "2025-10-25T22:13:57.058970Z",
+  "downloads": 202644,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "ZPA8fHC4",
+    "hashes": {
+     "sha1": "23b00ed50c303312450c80a5b369f750e1b225d9",
+     "sha512": "6685b1634234bd81febac140ca2bec82bc2f0a03e5347d3414d7ca6ac741ae6aed6043a191afb8e218720394fdd1f428262df0a39ca95c895d62801e649af234"
+    },
+    "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/4GKDLVkw/create-1.20.1-6.0.7.jar",
+    "filename": "create-1.20.1-6.0.7.jar",
+    "primary": true,
+    "size": 19171989,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ },
+ {
+  "game_versions": [
+   "1.21.1"
+  ],
+  "loaders": [
+   "neoforge"
+  ],
+  "environment": "client_and_server",
+  "id": "Q66bMLkk",
+  "project_id": "LNytGWDc",
+  "author_id": "Ud4jzpdg",
+  "featured": false,
+  "name": "Create 6.0.7 for mc1.21.1",
+  "version_number": "mc1.21.1-6.0.7",
+  "changelog": "Create 6.0.7:\n\n\n#### Gameplay Changes\n\n- Computer Craft Integration for Update 6",
+  "changelog_url": null,
+  "date_published": "2025-10-25T22:13:01.727752Z",
+  "downloads": 96756,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "PyO19hDS",
+    "hashes": {
+     "sha1": "3ebd84d405d0c86f79a21a559ee78133b04df703",
+     "sha512": "3a78f1ee7a5d3f003dfef8cd78326fba616fc4298243fded07f886663622732b6eeec15489d3e5196db14bf01ee63bd36fc47bb4ad274865144a00079a05dc6f"
+    },
+    "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/Q66bMLkk/create-1.21.1-6.0.7.jar",
+    "filename": "create-1.21.1-6.0.7.jar",
+    "primary": true,
+    "size": 19004106,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ },
+ {
+  "game_versions": [
+   "1.21.1"
+  ],
+  "loaders": [
+   "neoforge"
+  ],
+  "environment": "client_and_server",
+  "id": "tS7ygzAE",
+  "project_id": "LNytGWDc",
+  "author_id": "Ud4jzpdg",
+  "featured": false,
+  "name": "Create 6.0.6 for mc1.21.1",
+  "version_number": "1.21.1-6.0.6",
+  "changelog": "Create 6.0.6:\n\n\n#### Gameplay Changes\n\n- Wardens can now hear trains and train h",
+  "changelog_url": null,
+  "date_published": "2025-06-11T21:39:08.668681Z",
+  "downloads": 721736,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "i7nigLXs",
+    "hashes": {
+     "sha1": "07453cffbd20bdc5acc8ea7afb472bf55538958b",
+     "sha512": "a65723abb0439ab5bb9dfae0b66db33a7c41422d015be7524912033b6cb39a1ef3a247b4b842981131cd541d141cc257d761b6de4e8837960a98b43054049228"
+    },
+    "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/tS7ygzAE/create-1.21.1-6.0.6.jar",
+    "filename": "create-1.21.1-6.0.6.jar",
+    "primary": true,
+    "size": 18599196,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ },
+ {
+  "game_versions": [
+   "1.20.1"
+  ],
+  "loaders": [
+   "forge",
+   "neoforge"
+  ],
+  "environment": "client_and_server",
+  "id": "JjPQsQVw",
+  "project_id": "LNytGWDc",
+  "author_id": "Ud4jzpdg",
+  "featured": false,
+  "name": "Create 6.0.6 for mc1.20.1",
+  "version_number": "1.20.1-6.0.6",
+  "changelog": "Create 6.0.6:\n\n\n#### Gameplay Changes\n\n- Wardens can now hear trains and train h",
+  "changelog_url": null,
+  "date_published": "2025-06-11T21:37:13.316377Z",
+  "downloads": 1809026,
+  "version_type": "release",
+  "status": "listed",
+  "requested_status": null,
+  "files": [
+   {
+    "id": "RoQw9W4P",
+    "hashes": {
+     "sha1": "c5eb5efad7a4776d558b44b28891f2e33eef03e4",
+     "sha512": "efc7097430ff2e7fe5e54478efbefc52d0017762b59372878a03f79f4eb0446572290bf377e8aba8374f3a9932fdf1cefd4a4650a9a5f3cf6ab0ad9fd05cc30b"
+    },
+    "url": "https://cdn.modrinth.com/data/LNytGWDc/versions/JjPQsQVw/create-1.20.1-6.0.6.jar",
+    "filename": "create-1.20.1-6.0.6.jar",
+    "primary": true,
+    "size": 18764522,
+    "file_type": null
+   }
+  ],
+  "dependencies": []
+ }
+]

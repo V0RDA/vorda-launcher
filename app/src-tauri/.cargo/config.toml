@@ -1,0 +1,11 @@
+# Аудит безопасности R2-3 (по образцу installer/.cargo/config.toml): C-рантайм вшит в vorda-launcher.exe —
+# ему не нужны ни VC++ Redistributable, ни api-ms-win-crt-*.dll. Флаги загрузки DLL — в build.rs, первая строка
+# main() — SetDefaultDllDirectories. Cargo читает этот файл, когда сборка идёт из app/src-tauri (так собирает Tauri).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

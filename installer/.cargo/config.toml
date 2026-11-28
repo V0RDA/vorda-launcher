@@ -1,0 +1,12 @@
+# Аудит безопасности R2-3: CRT вшит в exe. Без этого VORDA-Setup.exe импортирует VCRUNTIME140.dll, Windows ищет его
+# сначала в папке exe (обычно «Загрузки», куда можно подложить свою DLL), а на ПК без VC++ Redistributable установщик
+# вовсе не стартует. Флаги загрузки DLL и отложенный импорт системных DLL — в build.rs (только для самого установщика).
+# Cargo читает этот файл, когда сборка идёт из installer\ (так делает build-all.ps1).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.i686-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

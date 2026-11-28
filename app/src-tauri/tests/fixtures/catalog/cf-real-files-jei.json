@@ -1,0 +1,162 @@
+{
+ "data": [
+  {
+   "id": 9701659,
+   "modId": 238222,
+   "displayName": "15.75.0.236 for Forge 1.20.1",
+   "fileName": "jei-1.20.1-forge-15.75.0.236.jar",
+   "releaseType": 2,
+   "fileDate": "2026-11-19T15:34:55.843Z",
+   "fileLength": 6624162,
+   "downloadCount": 0,
+   "downloadUrl": "https://edge.forgecdn.net/files/9701/659/jei-1.20.1-forge-15.75.0.236.jar",
+   "hashes": [
+    {
+     "value": "f63b0c272cc9250ee6915d26d2ced2ddeb304f76",
+     "algo": 1
+    },
+    {
+     "value": "d5e2d66a8ac74de65039ae843ecbc31d",
+     "algo": 2
+    }
+   ],
+   "gameVersions": [
+    "Client",
+    "1.20.1",
+    "Forge",
+    "Server"
+   ],
+   "dependencies": [
+    {
+     "modId": 1689768,
+     "relationType": 3
+    },
+    {
+     "modId": 1700987,
+     "relationType": 2
+    }
+   ],
+   "isServerPack": false
+  },
+  {
+   "id": 9394360,
+   "modId": 238222,
+   "displayName": "15.74.0.234 for Forge 1.20.1",
+   "fileName": "jei-1.20.1-forge-15.74.0.234.jar",
+   "releaseType": 2,
+   "fileDate": "2026-11-01T12:20:32.637Z",
+   "fileLength": 4805946,
+   "downloadCount": 9,
+   "downloadUrl": "https://edge.forgecdn.net/files/9394/360/jei-1.20.1-forge-15.74.0.234.jar",
+   "hashes": [
+    {
+     "value": "1ae408badfe8b57417f465a06fc4d03215dba993",
+     "algo": 1
+    },
+    {
+     "value": "1776262e184bcc5ec265b30987efa70f",
+     "algo": 2
+    }
+   ],
+   "gameVersions": [
+    "Client",
+    "1.20.1",
+    "Forge",
+    "Server"
+   ],
+   "dependencies": [
+    {
+     "modId": 1700987,
+     "relationType": 2
+    },
+    {
+     "modId": 1689768,
+     "relationType": 3
+    }
+   ],
+   "isServerPack": false
+  },
+  {
+   "id": 9362318,
+   "modId": 238222,
+   "displayName": "15.74.0.233 for Forge 1.20.1",
+   "fileName": "jei-1.20.1-forge-15.74.0.233.jar",
+   "releaseType": 2,
+   "fileDate": "2026-10-29T13:55:41.423Z",
+   "fileLength": 4759670,
+   "downloadCount": 32,
+   "downloadUrl": "https://edge.forgecdn.net/files/9362/318/jei-1.20.1-forge-15.74.0.233.jar",
+   "hashes": [
+    {
+     "value": "5ab6bd2affa47d6e068dbab61318efb0aa4da9ae",
+     "algo": 1
+    },
+    {
+     "value": "314fd29c95051e21ad74cc0c338f7e04",
+     "algo": 2
+    }
+   ],
+   "gameVersions": [
+    "Client",
+    "1.20.1",
+    "Forge",
+    "Server"
+   ],
+   "dependencies": [
+    {
+     "modId": 1700987,
+     "relationType": 2
+    },
+    {
+     "modId": 1689768,
+     "relationType": 3
+    }
+   ],
+   "isServerPack": false
+  },
+  {
+   "id": 9352806,
+   "modId": 238222,
+   "displayName": "15.74.0.232 for Forge 1.20.1",
+   "fileName": "jei-1.20.1-forge-15.74.0.232.jar",
+   "releaseType": 2,
+   "fileDate": "2026-10-28T14:10:29.947Z",
+   "fileLength": 4759629,
+   "downloadCount": 1,
+   "downloadUrl": "https://edge.forgecdn.net/files/9352/806/jei-1.20.1-forge-15.74.0.232.jar",
+   "hashes": [
+    {
+     "value": "7e095c4c5b95a478002df0822975920a4201263e",
+     "algo": 1
+    },
+    {
+     "value": "97cb94d02ae1af465d81be81520ff880",
+     "algo": 2
+    }
+   ],
+   "gameVersions": [
+    "Client",
+    "1.20.1",
+    "Forge",
+    "Server"
+   ],
+   "dependencies": [
+    {
+     "modId": 1689768,
+     "relationType": 3
+    },
+    {
+     "modId": 1700987,
+     "relationType": 2
+    }
+   ],
+   "isServerPack": false
+  }
+ ],
+ "pagination": {
+  "index": 0,
+  "pageSize": 4,
+  "resultCount": 4,
+  "totalCount": 213
+ }
+}

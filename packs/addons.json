@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "about": "Аддоны к популярным модам для конструктора (OWNER-22-11, L23). Ядро вшивает файл (content_catalog.rs) и всё равно проверяет каждый аддон под версию Minecraft и загрузчик сборки. id и названия сверены 22.11.2026: Modrinth API (у аддонов Modrinth есть обязательная зависимость на базовый мод) и CurseForge (api.cfwidget.com). base — ключи базового мода: id Modrinth, slug и id CurseForge.",
+  "mods": [
+    {
+      "title": "Create",
+      "base": ["mr:LNytGWDc", "mr:create", "mr:Xbc0uyRg", "mr:create-fabric", "cf:328085"],
+      "addons": [
+        { "key": "mr:createaddition", "title": "Create Crafts & Additions" },
+        { "key": "mr:create-steam-n-rails", "title": "Create: Steam 'n' Rails" },
+        { "key": "mr:create-enchantment-industry", "title": "Create: Enchantment Industry" },
+        { "key": "mr:create-big-cannons", "title": "Create Big Cannons" },
+        { "key": "mr:create-new-age", "title": "Create: New Age" },
+        { "key": "mr:create-deco", "title": "Create Deco" },
+        { "key": "mr:create-connected", "title": "Create: Connected" },
+        { "key": "mr:create-central-kitchen", "title": "Create: Central Kitchen" },
+        { "key": "mr:create-diesel-generators", "title": "Create: Diesel Generators" }
+      ]
+    },
+    {
+      "title": "Applied Energistics 2",
+      "base": ["mr:XxWD5pD3", "mr:ae2", "cf:223794"],
+      "addons": [
+        { "key": "mr:ae2things", "title": "AE2 Things" },
+        { "key": "cf:609977", "title": "AE2 Things [Forge]" },
+        { "key": "mr:applied-mekanistics", "title": "Applied Mekanistics" },
+        { "key": "cf:622112", "title": "MEGA Cells" },
+        { "key": "cf:965012", "title": "Applied Flux" },
+        { "key": "cf:225194", "title": "AE2 Stuff" },
+        { "key": "cf:229218", "title": "ExtraCells2" },
+        { "key": "cf:304024", "title": "AE2 Wireless Terminal Library" },
+        { "key": "cf:244559", "title": "Wireless Crafting Terminal" },
+        { "key": "cf:623955", "title": "AE2 Fluid Crafting Rework" }
+      ]
+    },
+    {
+      "title": "Mekanism",
+      "base": ["mr:Ce6I4WUE", "mr:mekanism", "cf:268560"],
+      "addons": [
+        { "key": "mr:mekanism-generators", "title": "Mekanism Generators" },
+        { "key": "mr:mekanism-tools", "title": "Mekanism Tools" },
+        { "key": "mr:mekanism-additions", "title": "Mekanism Additions" },
+        { "key": "mr:mekanism-weapons", "title": "Mekanism: Weapons" },
+        { "key": "mr:applied-mekanistics", "title": "Applied Mekanistics" }
+      ]
+    },
+    {
+      "title": "Botania",
+      "base": ["mr:pfjLUfGv", "mr:botania", "cf:225643"],
+      "addons": [
+        { "key": "mr:mythicbotany", "title": "MythicBotany" },
+        { "key": "mr:extrabotany", "title": "Extrabotany" },
+        { "key": "mr:botanical-machinery", "title": "Botanical Machinery" },
+        { "key": "cf:295114", "title": "Botania Tweaks" },
+        { "key": "cf:237152", "title": "Botanical Addons" }
+      ]
+    },
+    {
+      "title": "Tinkers' Construct",
+      "base": ["mr:rxIIYO6c", "mr:tinkers-construct", "cf:74072"],
+      "addons": [
+        { "key": "mr:tinkers-levelling-addon", "title": "Tinkers' Levelling Addon" },
+        { "key": "mr:tinkers-reforged", "title": "Tinkers Reforged" },
+        { "key": "cf:287683", "title": "Construct's Armory" },
+        { "key": "cf:250957", "title": "Tinkers' Tool Leveling" },
+        { "key": "cf:263624", "title": "Moar Tinkers" },
+        { "key": "cf:272671", "title": "Tinkers' Complement" },
+        { "key": "cf:260327", "title": "PlusTiC" }
+      ]
+    },
+    {
+      "title": "Thaumcraft",
+      "base": ["cf:223628"],
+      "addons": [
+        { "key": "cf:285492", "title": "Thaumic JEI" },
+        { "key": "cf:223666", "title": "Thaumic Energistics" },
+        { "key": "cf:75598", "title": "Thaumic Tinkerer" },
+        { "key": "cf:227914", "title": "Thaumic Horizons" },
+        { "key": "cf:230969", "title": "Thaumic Exploration" },
+        { "key": "cf:232192", "title": "Thaumic Bases" },
+        { "key": "cf:319441", "title": "Thaumic Augmentation" },
+        { "key": "cf:316704", "title": "Thaumic Wonders" },
+        { "key": "cf:293505", "title": "Thaumic Periphery" },
+        { "key": "cf:293768", "title": "Thaumic Computers" },
+        { "key": "cf:227328", "title": "Thaumcraft Node Tracker" },
+        { "key": "cf:228268", "title": "Witching Gadgets" },
+        { "key": "cf:224237", "title": "Forbidden Magic" }
+      ]
+    },
+    {
+      "title": "IndustrialCraft 2",
+      "base": ["cf:242638"],
+      "addons": [
+        { "key": "cf:252714", "title": "Advanced Solar Panels" },
+        { "key": "cf:253590", "title": "Gravitation Suite" },
+        { "key": "cf:251205", "title": "Advanced Machines" },
+        { "key": "cf:266251", "title": "Super Solar Panels" }
+      ]
+    }
+  ]
+}

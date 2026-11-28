@@ -1,0 +1,40 @@
+{
+ "data": [
+  {
+   "id": 238222, "gameId": 432, "name": "Just Enough Items (JEI)", "slug": "jei",
+   "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/jei", "sourceUrl": "https://github.com/mezz/JustEnoughItems" },
+   "summary": "View Items and Recipes", "downloadCount": 412345678.0, "classId": 6,
+   "categories": [ { "id": 421, "name": "API and Library", "slug": "library-api" }, { "id": 5191, "name": "Utility & QoL", "slug": "utility-qol" } ],
+   "authors": [ { "id": 17072262, "name": "mezz" } ],
+   "logo": { "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/29/69/64/64/635838945588716414.jpeg", "url": "https://media.forgecdn.net/avatars/29/69/635838945588716414.jpeg" },
+   "screenshots": [ { "title": "Recipes", "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/1/2/310/172/jei.png", "url": "https://media.forgecdn.net/attachments/1/2/jei.png" } ],
+   "mainFileId": 6600309,
+   "latestFilesIndexes": [
+    { "gameVersion": "1.21.1", "fileId": 6600309, "filename": "jei-1.21.1-neoforge-19.21.0.247.jar", "releaseType": 1, "gameVersionTypeId": 77784, "modLoader": 6 },
+    { "gameVersion": "1.20.1", "fileId": 6614392, "filename": "jei-1.20.1-forge-15.20.0.112.jar", "releaseType": 1, "gameVersionTypeId": 75125, "modLoader": 1 },
+    { "gameVersion": "1.20.1", "fileId": 6614391, "filename": "jei-1.20.1-fabric-15.20.0.112.jar", "releaseType": 1, "gameVersionTypeId": 75125, "modLoader": 4 }
+   ],
+   "dateModified": "2026-10-02T11:20:31.123Z", "allowModDistribution": true
+  },
+  {
+   "id": 328085, "gameId": 432, "name": "Create", "slug": "create",
+   "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/create", "sourceUrl": "https://github.com/Creators-of-Create/Create" },
+   "summary": "Aesthetic Technology that empowers the Player", "downloadCount": 151234567.0, "classId": 6,
+   "categories": [ { "id": 412, "name": "Technology", "slug": "technology" } ],
+   "authors": [ { "id": 1, "name": "simibubi" }, { "id": 2, "name": "zelophed" } ],
+   "logo": { "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/1/2/64/64/create.png", "url": "https://media.forgecdn.net/avatars/1/2/create.png" },
+   "screenshots": [], "mainFileId": 5838779,
+   "latestFilesIndexes": [ { "gameVersion": "1.20.1", "fileId": 5838779, "filename": "create-1.20.1-0.5.1.j.jar", "releaseType": 1, "gameVersionTypeId": 75125, "modLoader": 1 } ],
+   "dateModified": "2026-09-14T08:00:00.000Z", "allowModDistribution": true
+  },
+  {
+   "id": 999001, "gameId": 432, "name": "Locked Mod", "slug": "locked-mod",
+   "links": { "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/locked-mod", "sourceUrl": null },
+   "summary": "Author disabled third-party downloads", "downloadCount": 1200, "classId": 6,
+   "categories": [], "authors": [ { "id": 3, "name": "someone" } ], "logo": null, "screenshots": [], "mainFileId": 1,
+   "latestFilesIndexes": [ { "gameVersion": "1.20.1", "fileId": 1, "filename": "locked.jar", "releaseType": 2, "gameVersionTypeId": 75125, "modLoader": 1 } ],
+   "dateModified": "2025-01-01T00:00:00Z", "allowModDistribution": false
+  }
+ ],
+ "pagination": { "index": 0, "pageSize": 20, "resultCount": 3, "totalCount": 3 }
+}

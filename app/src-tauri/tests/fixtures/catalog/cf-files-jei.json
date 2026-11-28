@@ -1,0 +1,15 @@
+{
+ "data": [
+  { "id": 6614392, "modId": 238222, "displayName": "jei-1.20.1-forge-15.20.0.112.jar", "fileName": "jei-1.20.1-forge-15.20.0.112.jar", "releaseType": 1,
+    "fileDate": "2026-10-02T11:18:00.000Z", "fileLength": 1352211, "downloadCount": 912345,
+    "downloadUrl": "https://edge.forgecdn.net/files/6614/392/jei-1.20.1-forge-15.20.0.112.jar",
+    "hashes": [ { "value": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", "algo": 1 }, { "value": "d41d8cd98f00b204e9800998ecf8427e", "algo": 2 } ],
+    "gameVersions": [ "Forge", "1.20.1", "Client", "Server" ], "dependencies": [] },
+  { "id": 6500001, "modId": 238222, "displayName": "jei-1.20.1-forge-15.19.5.99.jar", "fileName": "jei-1.20.1-forge-15.19.5.99.jar", "releaseType": 2,
+    "fileDate": "2026-08-01T10:00:00.000Z", "fileLength": 1340000, "downloadCount": 1000,
+    "downloadUrl": null,
+    "hashes": [ { "value": "1111111111111111111111111111111111111111", "algo": 1 } ],
+    "gameVersions": [ "1.20.1", "Forge" ], "dependencies": [ { "modId": 306612, "relationType": 3 }, { "modId": 394468, "relationType": 5 }, { "modId": 1, "relationType": 2 } ] }
+ ],
+ "pagination": { "index": 0, "pageSize": 4, "resultCount": 2, "totalCount": 2 }
+}

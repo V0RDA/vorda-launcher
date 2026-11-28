@@ -1,0 +1,911 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://playvorda.ru; img-src 'self' data:; font-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Установка VORDA</title>
+<style>
+@font-face{font-family:Unbounded;src:url(fonts/unbounded.woff2) format('woff2');font-weight:200 900;font-display:block}
+@font-face{font-family:Onest;src:url(fonts/onest.woff2) format('woff2');font-weight:100 900;font-display:block}
+:root{
+  --bg:#06070A;--ink:#F4F2EE;--mute:rgba(244,242,238,.62);--faint:rgba(244,242,238,.38);
+  --ac:#F2A36C;--ac-ink:#0B0B0E;--ok:#6BE0C4;--warn:#FFC86B;--bad:#FF7A6E;--cube:#5BC6FA;
+  --e-out:cubic-bezier(.2,.8,.2,1);--e-in:cubic-bezier(.16,1,.3,1);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:500 16px/1.5 Onest,'Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:inherit}
+button:focus,button:focus-visible{outline:none}
+.disp{font-family:Unbounded,Onest,sans-serif}
+.num{font-variant-numeric:tabular-nums}
+.path{font:600 14px/1.4 Onest,sans-serif;color:var(--ink);overflow-wrap:anywhere;user-select:text}
+
+/* ───── Живой фон: конвейер сборок ───── */
+.scene{position:fixed;inset:0;overflow:hidden;z-index:0;background:#06070A}
+.bg img{position:absolute;inset:-60px;width:calc(100% + 120px);height:calc(100% + 120px);object-fit:cover;filter:blur(38px) saturate(1.25);opacity:0;transition:opacity 1.4s ease;will-change:opacity}
+.bg img.on{opacity:.4}
+.shade{position:absolute;inset:0;background:radial-gradient(ellipse 70% 80% at 80% 42%,transparent 30%,rgba(6,7,10,.6) 100%),linear-gradient(90deg,rgba(6,7,10,.9) 0%,rgba(6,7,10,.5) 50%,rgba(6,7,10,.1) 75%,rgba(6,7,10,.35) 100%)}
+/* Лента: один статичный наклон для глубины; от мыши ничего не зависит. */
+.stage{position:absolute;left:584px;right:24px;top:52px;height:372px;perspective:1200px;overflow:hidden}
+.belt{position:absolute;inset:0;transform:rotateY(-10deg) rotateZ(-1.5deg);transition:opacity .45s ease}
+.belt.fade{opacity:0}
+.pack{position:absolute;left:50%;top:0;width:272px;height:153px;margin-left:-136px;border-radius:12px;overflow:hidden;background:#11131A;
+  box-shadow:0 22px 46px rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.1);opacity:0;will-change:transform,opacity}
+.pack img{width:100%;height:100%;object-fit:cover;display:block}
+.pack::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,transparent 55%,rgba(6,7,10,.5));pointer-events:none}
+/* Подсветка у центра — прозрачность по положению карточки, не по таймеру. */
+.pack i{position:absolute;inset:0;z-index:1;border-radius:12px;border:1.5px solid rgba(242,163,108,.85);box-shadow:inset 0 0 0 1px rgba(242,163,108,.3),inset 0 0 30px rgba(242,163,108,.18);opacity:0;pointer-events:none}
+.cap{position:absolute;left:600px;right:28px;top:430px;pointer-events:none}
+.cap .count{font:800 11.5px Onest;letter-spacing:.18em;text-transform:uppercase;color:var(--ac);margin-bottom:8px}
+/* Высота подписи зафиксирована: смена текста не двигает блок. */
+.cap .slot{position:relative;height:124px}
+.cap .body{position:absolute;inset:0;transition:opacity .35s ease}
+.cap .body.hide{opacity:0}
+.cap b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font:700 20px/1.2 Unbounded;letter-spacing:-.01em}
+.cap span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:5px;font-size:14.5px;line-height:1.4;color:rgba(244,242,238,.78)}
+.cap small{display:inline-block;margin-top:9px;padding:3px 9px;border-radius:6px;background:rgba(255,255,255,.08);font:700 12px Onest;color:rgba(244,242,238,.75)}
+.stage,.cap{transition:opacity .8s}
+.dim .stage,.dim .cap{opacity:.35}
+
+/* ───── Каркас окна ───── */
+.top{position:fixed;left:0;right:0;top:0;height:52px;display:flex;align-items:center;gap:12px;padding:0 10px 0 24px;z-index:5}
+.brand{display:flex;align-items:center;gap:10px;font:800 17px Unbounded;letter-spacing:.14em}
+.brand svg{width:26px;height:26px}
+.brand small{font:700 11px Onest;letter-spacing:.2em;color:var(--faint);text-transform:uppercase;margin-left:6px}
+.top .grow{flex:1;align-self:stretch}
+.wbtn{display:grid;place-items:center;width:40px;height:36px;border-radius:8px;color:rgba(244,242,238,.75);transition:background .2s,color .2s}
+.wbtn:hover,.wbtn:focus{background:rgba(255,255,255,.1);color:#fff}
+.wbtn.x:hover,.wbtn.x:focus{background:#C4483D;color:#fff}
+.wbtn svg{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+
+.panel{position:fixed;left:24px;top:60px;bottom:52px;width:540px;z-index:3;border-radius:16px;background:rgba(11,12,17,.74);border:1px solid rgba(255,255,255,.08);box-shadow:0 30px 80px rgba(0,0,0,.45);overflow:hidden}
+.step{position:absolute;inset:0;padding:30px 38px 28px;display:flex;flex-direction:column;opacity:0;visibility:hidden;overflow-y:auto;scrollbar-width:none}
+.step::-webkit-scrollbar{display:none}
+.step>*{flex-shrink:0}
+.step>.notes{flex:1 1 auto;min-height:0;overflow-y:auto;scrollbar-width:none;margin-bottom:14px}
+.notes::-webkit-scrollbar{display:none}
+.note p+p{margin-top:6px}
+.step.now{opacity:1;visibility:visible;animation:enter .6s var(--e-in) both}
+.step.back.now{animation-name:enterBack}
+.step.gone{visibility:visible;animation:leave .38s var(--e-out) both}
+.step.back.gone{animation-name:leaveBack}
+.lbl{font:800 12px Onest;letter-spacing:.18em;text-transform:uppercase;color:var(--ac)}
+h1{font:700 30px/1.18 Unbounded;letter-spacing:-.02em;margin:10px 0 12px}
+h2{font:700 26px/1.2 Unbounded;letter-spacing:-.02em;margin:8px 0 8px}
+.lead{font-size:16.5px;line-height:1.5;color:var(--mute)}
+.spacer{flex:1;min-height:12px}
+.meta{font-size:13.5px;color:var(--faint);margin:0 0 12px}
+.meta b{color:var(--mute);font-weight:700}
+.actions{display:flex;gap:12px;align-items:center}
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:10px;height:56px;padding:0 26px;border-radius:10px;font:800 17px Onest;background:rgba(255,255,255,.09);color:#fff;white-space:nowrap;transition:transform .12s var(--e-out),background .2s,opacity .2s}
+.btn:hover,.btn:focus{background:rgba(255,255,255,.17)}
+.btn:active{transform:translateY(2px)}
+.btn.p{background:var(--ac);color:var(--ac-ink);flex:1}
+.btn.p:hover,.btn.p:focus{background:#F7B482}
+.btn.danger{background:#E2574C;color:#fff;flex:1}
+.btn.danger:hover,.btn.danger:focus{background:#F06A5E}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.btn svg{width:20px;height:20px;stroke:currentColor;stroke-width:2.2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.btn.ghost{background:none;color:var(--mute);padding:0 18px;font-weight:700}
+.btn.ghost:hover,.btn.ghost:focus{background:none;color:var(--ink)}
+/* Финальный экран: круг проявляется, галочка «рисуется» слева направо (два встречных transform), текст поднимается. */
+.okmark{position:relative;width:64px;height:64px;margin:6px 0 18px;flex-shrink:0}
+.okmark svg{position:absolute;inset:0;width:64px;height:64px;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.okmark>svg{stroke:rgba(242,163,108,.45);stroke-width:2.5;fill:rgba(242,163,108,.1)}
+.okmark .tick,.okmark .tick>span{position:absolute;inset:0;overflow:hidden}
+.okmark .tick svg{stroke:var(--ac);stroke-width:5}
+.step.now .okmark>svg{animation:pop .5s var(--e-in) .1s both}
+.step.now .okmark .tick{animation:revA .55s var(--e-out) .4s both}
+.step.now .okmark .tick>span{animation:revB .55s var(--e-out) .4s both}
+.step.now .rise{animation:riseIn .6s var(--e-in) both}
+@keyframes pop{from{opacity:0;transform:scale(.6)}to{opacity:1;transform:none}}
+@keyframes revA{from{transform:translateX(-100%)}to{transform:none}}
+@keyframes revB{from{transform:translateX(100%)}to{transform:none}}
+@keyframes riseIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.link{color:var(--ac);font-weight:700;border-radius:6px;padding:2px 4px;margin:-2px -4px}
+
+/* Кутики фокуса — одинаковые для мыши и клавиатуры */
+.fx{position:relative}
+.fx:focus::after{content:'';position:absolute;inset:-4px;pointer-events:none;z-index:5;border-radius:2px;
+  background:linear-gradient(var(--ac),var(--ac)) left top/12px 2px no-repeat,linear-gradient(var(--ac),var(--ac)) left top/2px 12px no-repeat,
+  linear-gradient(var(--ac),var(--ac)) right top/12px 2px no-repeat,linear-gradient(var(--ac),var(--ac)) right top/2px 12px no-repeat,
+  linear-gradient(var(--ac),var(--ac)) left bottom/12px 2px no-repeat,linear-gradient(var(--ac),var(--ac)) left bottom/2px 12px no-repeat,
+  linear-gradient(var(--ac),var(--ac)) right bottom/12px 2px no-repeat,linear-gradient(var(--ac),var(--ac)) right bottom/2px 12px no-repeat;
+  filter:drop-shadow(0 0 6px var(--ac));animation:brkIn .22s var(--e-in) both,brk 2.4s .22s ease-in-out infinite}
+
+.feats{display:grid;gap:8px;margin-top:20px}
+.feat{display:flex;gap:14px;align-items:center;padding:9px 14px;border-radius:12px;background:rgba(255,255,255,.04)}
+.ico{flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:rgba(255,255,255,.07);color:var(--ac)}
+.ico svg{width:22px;height:22px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.feat b{display:block;font-size:15.5px;font-weight:700}
+.feat span{display:block;font-size:14px;color:var(--mute)}
+.note{display:flex;gap:12px;align-items:flex-start;padding:11px 14px;border-radius:12px;background:rgba(107,224,196,.08);border:1px solid rgba(107,224,196,.22);font-size:14px;line-height:1.45;color:rgba(244,242,238,.85);margin-top:10px}
+.note.warn{background:rgba(255,200,107,.08);border-color:rgba(255,200,107,.25)}
+.note.bad{background:rgba(255,122,110,.1);border-color:rgba(255,122,110,.32)}
+.note svg{flex:none;width:20px;height:20px;margin-top:1px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.note.ok svg{color:var(--ok)}.note.warn svg{color:var(--warn)}.note.bad svg{color:var(--bad)}
+.note .act{margin-top:10px}
+.note .act .btn{height:44px;font-size:15px;padding:0 18px}
+
+/* Диски */
+.drives{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-top:10px;max-height:150px;overflow:auto;padding:8px;margin-left:-8px;margin-right:-8px;scrollbar-width:none}
+.drives::-webkit-scrollbar{display:none}
+.drive{display:flex;flex-direction:column;gap:6px;padding:14px 14px 12px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07);transition:background .2s,border-color .2s,transform .18s var(--e-out)}
+.drive:hover,.drive:focus{background:rgba(255,255,255,.1);transform:translateY(-3px)}
+.drive[aria-checked=true]{border-color:var(--ac);background:rgba(242,163,108,.12)}
+.drive .dl{display:flex;align-items:baseline;gap:8px;font:700 22px Unbounded}
+.drive .dl small{font:700 12px Onest;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:84px}
+.drive .tag{font:800 10px Onest;letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.bar{display:block;height:6px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+.bar i{display:block;height:100%;width:100%;background:var(--ac);transform-origin:left;transition:transform .6s var(--e-out)}
+.drive .bar i{background:rgba(244,242,238,.55)}
+.drive[aria-checked=true] .bar i{background:var(--ac)}
+.drive .df{font-size:13px;color:var(--mute)}
+.where{display:flex;gap:12px;align-items:center;margin-top:10px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.04)}
+.where .grow{flex:1;min-width:0}
+.where small{display:block;font:800 11px Onest;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);margin-bottom:2px}
+.where .btn{height:42px;font-size:14.5px;padding:0 16px}
+.space{display:flex;gap:14px;margin-top:2px;font-size:13.5px;color:var(--mute)}
+.space b{color:var(--ink)}
+
+/* Переключатели */
+.rows{display:grid;gap:8px;margin-top:14px}
+.row{display:flex;align-items:center;gap:16px;width:100%;padding:10px 16px;border-radius:12px;background:rgba(255,255,255,.045);transition:background .2s}
+.row:hover,.row:focus{background:rgba(255,255,255,.1)}
+.row .t{flex:1}
+.row b{display:block;font-size:16.5px;font-weight:700}
+.row span{display:block;font-size:14px;color:var(--mute)}
+.sw{position:relative;width:48px;height:28px;border-radius:14px;background:rgba(255,255,255,.18);transition:background .25s;flex:none}
+.sw i{position:absolute;top:4px;left:4px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .25s var(--e-out)}
+[aria-checked=true] .sw{background:var(--ac)}
+[aria-checked=true] .sw i{transform:translateX(20px)}
+
+/* Прогресс */
+.big{display:flex;align-items:baseline;gap:6px;margin-top:18px}
+.big b{font:700 72px/1 Unbounded;letter-spacing:-.04em}
+.big span{font:700 28px Unbounded;color:var(--mute)}
+.pbar{height:10px;border-radius:5px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:18px;position:relative}
+.pbar i{position:absolute;inset:0;background:var(--ac);transform-origin:left;transform:scaleX(0);transition:transform .35s var(--e-out)}
+.pbar i::after{content:'';position:absolute;inset:0;width:40%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.45),transparent);animation:shine 1.6s linear infinite}
+.pmeta{display:flex;justify-content:space-between;gap:12px;margin-top:10px;font-size:14px;color:var(--mute)}
+.pmeta .file{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:300px}
+.phases{display:grid;gap:4px;margin-top:22px}
+.phase{display:flex;align-items:center;gap:12px;font-size:15.5px;color:var(--faint);transition:color .3s}
+.phase .dot{width:22px;height:22px;border-radius:50%;border:2px solid rgba(244,242,238,.25);display:grid;place-items:center;transition:background .3s,border-color .3s}
+.phase .dot svg{width:13px;height:13px;stroke:var(--ac-ink);stroke-width:3;fill:none;opacity:0;transform:scale(.4);transition:opacity .25s,transform .3s var(--e-in)}
+.phase.on{color:var(--ink)}
+.phase.on .dot{border-color:var(--ac);animation:pulse 1.2s ease-in-out infinite}
+.phase.ok{color:var(--mute)}
+.phase.ok .dot{background:var(--ac);border-color:var(--ac);animation:none}
+.phase.ok .dot svg{opacity:1;transform:none}
+
+/* Шаги внизу и подсказки */
+.foot{position:fixed;left:28px;right:24px;bottom:0;height:52px;display:flex;align-items:center;gap:18px;z-index:4;font-size:13px;color:var(--faint)}
+.dots{display:flex;gap:16px;align-items:center}
+.dots span{display:flex;align-items:center;gap:8px;transition:color .3s}
+.dots span::before{content:'';width:8px;height:8px;border-radius:50%;background:rgba(244,242,238,.25);transition:background .3s,transform .3s}
+.dots span.on{color:var(--ink);font-weight:700}
+.dots span.on::before{background:var(--ac);transform:scale(1.3)}
+.dots span.ok::before{background:rgba(242,163,108,.6)}
+.foot .grow{flex:1}
+.kbd{display:inline-grid;place-items:center;min-width:26px;height:22px;padding:0 6px;border-radius:5px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);font:800 10.5px Onest;color:#fff;margin-right:6px}
+.hint{display:flex;gap:16px}
+
+/* Модальное окно ошибки/подтверждения */
+.modal{position:fixed;inset:0;z-index:8;display:grid;place-items:center;background:rgba(4,5,8,.62);opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s}
+.modal.open{opacity:1;visibility:visible}
+.card{width:480px;padding:32px;border-radius:16px;background:#11131A;border:1px solid rgba(255,255,255,.1);box-shadow:0 40px 100px rgba(0,0,0,.6);transform:translateY(16px) scale(.98);transition:transform .38s var(--e-in)}
+.modal.open .card{transform:none}
+.card .ico{width:52px;height:52px;border-radius:14px;color:var(--bad);background:rgba(255,122,110,.12)}
+.card .ico svg{width:28px;height:28px}
+.card.warn .ico{color:var(--warn);background:rgba(255,200,107,.12)}
+.card h3{font:700 22px/1.25 Unbounded;margin:18px 0 10px}
+.card p{color:var(--mute);font-size:16px;overflow-wrap:anywhere}
+.card .actions{margin-top:26px}
+
+.sound.off .on-ico,.sound:not(.off) .off-ico{display:none}
+
+@keyframes enter{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+@keyframes enterBack{from{opacity:0;transform:translateX(-24px)}to{opacity:1;transform:none}}
+@keyframes leave{from{opacity:1;transform:none}to{opacity:0;transform:translateX(-16px)}}
+@keyframes leaveBack{from{opacity:1;transform:none}to{opacity:0;transform:translateX(16px)}}
+@keyframes brkIn{from{opacity:0;transform:scale(1.08)}to{opacity:1;transform:none}}
+@keyframes brk{0%,100%{opacity:1}50%{opacity:.55}}
+@keyframes shine{from{transform:translateX(-120%)}to{transform:translateX(260%)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){*,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+.reduce *,.reduce *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+/* Без движения куб стоит под красивым углом, а не плоским квадратом */
+</style>
+</head>
+<body>
+<div class="scene" id="scene" aria-hidden="true">
+  <div class="bg" id="bg"><img alt=""><img alt=""></div>
+  <div class="shade"></div>
+  <div class="stage" id="stage"><div class="belt" id="belt"></div></div>
+  <div class="cap" id="cap"><div class="count">Больше 5 000 сборок · в один клик</div>
+    <div class="slot"><div class="body"><b></b><span></span><small></small></div><div class="body hide"><b></b><span></span><small></small></div></div></div>
+</div>
+
+<header class="top" id="top">
+  <div class="brand"><svg viewBox="0 0 64 64" fill="none" stroke="#5BC6FA" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M32 7 55 20.25v26.5L32 60 9 46.75v-26.5L32 7Z"/><path d="m9 20.25 23 13.5 23-13.5M32 33.75V60"/></svg>VORDA<small id="title">Установка</small></div>
+  <div class="grow" id="drag"></div>
+  <button class="wbtn sound fx" id="sound" aria-label="Звук" title="Звук: вкл/выкл"><svg class="on-ico" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg><svg class="off-ico" viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m22 9-6 6M16 9l6 6"/></svg></button>
+  <button class="wbtn fx" id="min" aria-label="Свернуть" title="Свернуть"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button class="wbtn x fx" id="close" aria-label="Закрыть" title="Закрыть"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</header>
+
+<main class="panel" id="panel">
+  <!-- 1. Приветствие -->
+  <section class="step" data-step="welcome">
+    <div class="lbl" id="w-lbl">Версия</div>
+    <h1 id="w-title">Привет! Установим VORDA</h1>
+    <p class="lead" id="w-lead">Лаунчер Minecraft: сборки в один клик, друзья и миры. Установка займёт меньше минуты.</p>
+    <div class="feats" id="w-feats">
+      <div class="feat"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg></div><div><b>Сборки ставятся сами</b><span>Java, моды и настройки — без ручной возни</span></div></div>
+      <div class="feat"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4z"/><path d="M4 7l2-3h12l2 3M9 12h6"/></svg></div><div><b>Миры — на вашем диске</b><span>Выберете, куда складывать сборки и сохранения</span></div></div>
+    </div>
+    <div id="w-note" class="notes"></div>
+    <p class="meta" id="w-size"></p>
+    <div class="actions"><button class="btn fx" id="w-alt" hidden>Изменить параметры</button><button class="btn p fx" id="w-next" data-primary>Начать установку<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>
+  </section>
+
+  <!-- 2. Папка -->
+  <section class="step" data-step="folder">
+    <div class="lbl">Шаг 1 из 2</div>
+    <h2>Куда установить?</h2>
+    <p class="lead">Здесь будут лаунчер, сборки, миры и Java.</p>
+    <div class="drives" id="drives" role="radiogroup" aria-label="Диск"></div>
+    <div class="where"><div class="grow"><small>Папка</small><div class="path" id="f-path"></div><div class="space" id="f-space"></div></div><button class="btn fx" id="f-pick">Другая папка…</button></div>
+    <div id="f-notes" class="notes"></div>
+    <div class="actions"><button class="btn fx" data-back>Назад</button><button class="btn p fx" id="f-next" data-primary>Далее<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>
+  </section>
+
+  <!-- 3. Ярлыки -->
+  <section class="step" data-step="options">
+    <div class="lbl">Шаг 2 из 2</div>
+    <h2>Последние штрихи</h2>
+    <p class="lead">Как удобнее открывать VORDA?</p>
+    <div class="rows">
+      <button class="row fx" role="switch" data-opt="desktop"><div class="ico"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><div class="t"><b>Ярлык на рабочем столе</b><span>Значок VORDA рядом с другими играми</span></div><span class="sw"><i></i></span></button>
+      <button class="row fx" role="switch" data-opt="startMenu"><div class="ico"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></div><div class="t"><b>Ярлык в меню «Пуск»</b><span>Найдётся по поиску Windows</span></div><span class="sw"><i></i></span></button>
+      <button class="row fx" role="switch" data-opt="autostart"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></div><div class="t"><b>Запускать вместе с Windows</b><span>Стартует свёрнутым и сразу готов к игре</span></div><span class="sw"><i></i></span></button>
+    </div>
+    <div class="where"><div class="grow"><small>Папка</small><div class="path" id="o-path"></div></div><button class="btn fx" id="o-change">Изменить</button></div>
+    <div class="spacer"></div>
+    <div class="actions"><button class="btn fx" data-back>Назад</button><button class="btn p fx" id="o-next" data-primary>Установить<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button></div>
+  </section>
+
+  <!-- 4. Установка -->
+  <section class="step" data-step="progress">
+    <div class="lbl" id="p-lbl">Установка</div>
+    <h2 id="p-title">Устанавливаем VORDA</h2>
+    <div class="big"><b class="num" id="p-pct">0</b><span>%</span></div>
+    <div class="pbar"><i id="p-bar"></i></div>
+    <div class="pmeta"><span class="file" id="p-file">Готовим папку</span><span class="num" id="p-bytes"></span></div>
+    <div class="phases" id="phases"></div>
+    <div class="spacer"></div>
+    <div class="actions"><button class="btn fx" id="p-cancel">Отмена</button></div>
+  </section>
+
+  <!-- 5. Готово -->
+  <section class="step" data-step="done">
+    <div class="okmark" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29"/></svg><span class="tick"><span><svg viewBox="0 0 64 64"><path d="m20 33 8.5 8.5L45 24"/></svg></span></span></div>
+    <div class="lbl rise" style="animation-delay:.5s" id="d-lbl">Готово</div>
+    <h1 class="rise" style="animation-delay:.6s" id="d-title">Всё установлено!</h1>
+    <p class="lead rise" style="animation-delay:.7s" id="d-lead">Спасибо за доверие. Приятной игры!</p>
+    <div id="d-notes" class="notes"></div>
+    <div class="actions rise" style="animation-delay:.8s" id="d-actions"></div>
+  </section>
+
+  <!-- Удаление -->
+  <section class="step" data-step="uninstall">
+    <div class="lbl" id="u-lbl">Удаление</div>
+    <h1>Удалить VORDA?</h1>
+    <p class="lead">Лаунчер уберём вместе с ярлыками и записью в «Программах и компонентах».</p>
+    <div class="where"><div class="grow"><small>Установлен в</small><div class="path" id="u-root"></div></div></div>
+    <div class="rows"><button class="row fx" role="switch" id="u-keep" aria-checked="true"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="m9 12 2 2 4-4"/></svg></div><div class="t"><b>Сохранить мои миры и сборки</b><span id="u-data">Считаем размер…</span></div><span class="sw"><i></i></span></button></div>
+    <div id="u-notes"></div>
+    <div class="spacer"></div>
+    <div class="actions"><button class="btn fx" id="u-cancel">Оставить</button><button class="btn danger fx" id="u-go" data-primary>Удалить VORDA</button></div>
+  </section>
+</main>
+
+<footer class="foot" id="foot">
+  <div class="dots" id="dots"></div>
+  <div class="grow"></div>
+  <div class="hint"><span><span class="kbd">Enter</span>дальше</span><span><span class="kbd">Esc</span>назад</span><span><span class="kbd">↑↓</span>выбор</span></div>
+</footer>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+  <div class="card" id="m-card"><div class="ico" id="m-ico"></div><h3 id="m-title"></h3><p id="m-text"></p><div class="actions" id="m-actions"></div></div>
+</div>
+
+<script>
+'use strict';
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const ICON = {
+  err: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>',
+  warn: '<svg viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17v.5"/></svg>',
+  ok: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 5v14l11-7L7 5Z"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></svg>',
+};
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const nf = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 1});
+// «1,3 МБ», «48 МБ», «12,4 ГБ» — без «1 МБ» там, где на деле полтора.
+const size = (b) => b >= 1073741824 ? nf.format(b / 1073741824) + ' ГБ' : b < 10485760 ? nf.format(Math.max(.1, Math.round(b / 104857.6) / 10)) + ' МБ' : Math.round(b / 1048576) + ' МБ';
+
+/* ───── Звук: синтез Web Audio, как в Patina OS ───── */
+const Sound = {
+  on: (() => { try { return localStorage.getItem('vorda-setup-sound') !== 'off'; } catch { return true; } })(),
+  ctx: null, out: null, last: 0,
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return this.ctx; }
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)();
+      const comp = ac.createDynamicsCompressor(); comp.connect(ac.destination);
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 7800; lp.connect(comp);
+      this.out = ac.createGain(); this.out.gain.value = .7; this.out.connect(lp);
+      this.ctx = ac;
+    } catch { this.ctx = null; }
+    return this.ctx;
+  },
+  tone(f, t, d, type, g, slide) {
+    const ac = this.ctx, o = ac.createOscillator(), e = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + d);
+    e.gain.setValueAtTime(.0001, t); e.gain.exponentialRampToValueAtTime(Math.max(g, .0002), t + .012); e.gain.exponentialRampToValueAtTime(.0001, t + d);
+    o.connect(e); e.connect(this.out); o.start(t); o.stop(t + d + .05);
+  },
+  noise(t, d, f1, f2, g) {
+    const ac = this.ctx;
+    if (!this.nb) { const b = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), ch = b.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1; this.nb = b; }
+    const src = ac.createBufferSource(); src.buffer = this.nb;
+    const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(f1, t); bp.frequency.exponentialRampToValueAtTime(f2, t + d);
+    const e = ac.createGain(); e.gain.setValueAtTime(.0001, t); e.gain.exponentialRampToValueAtTime(g, t + d * .35); e.gain.exponentialRampToValueAtTime(.0001, t + d);
+    src.connect(bp); bp.connect(e); e.connect(this.out); src.start(t); src.stop(t + d + .05);
+  },
+  play(n) {
+    if (!this.on || !this.init()) return;
+    const now = performance.now();
+    if (n === 'move') { if (now - this.last < 38) return; this.last = now; }
+    const t = this.ctx.currentTime + .005;
+    try {
+      switch (n) {
+        case 'move': this.tone(1240 + Math.random() * 40, t, .05, 'sine', .05, 1020); this.noise(t, .03, 3000, 2400, .012); break;
+        case 'select': this.tone(659, t, .14, 'triangle', .08); this.tone(988, t + .05, .22, 'triangle', .07); this.tone(1976, t + .05, .16, 'sine', .015); break;
+        case 'back': this.tone(784, t, .09, 'triangle', .07); this.tone(523, t + .05, .16, 'triangle', .06); break;
+        case 'open': this.noise(t, .34, 420, 2600, .05); this.tone(880, t + .04, .26, 'sine', .035, 1175); break;
+        case 'close': this.noise(t, .26, 2400, 420, .045); this.tone(1046, t, .18, 'sine', .03, 784); break;
+        case 'page': this.noise(t, .4, 260, 1800, .04); this.tone(392, t, .4, 'sine', .04, 523); break;
+        case 'on': this.tone(1046, t, .06, 'square', .022); this.tone(1568, t + .045, .08, 'square', .018); break;
+        case 'off': this.tone(1568, t, .06, 'square', .02); this.tone(1046, t + .045, .08, 'square', .018); break;
+        case 'error': this.tone(233, t, .15, 'sawtooth', .035); this.tone(185, t + .12, .22, 'sawtooth', .035); break;
+        case 'tick': this.tone(1568 + Math.random() * 300, t, .06, 'sine', .02); break;
+        case 'ready': [523, 784, 1047, 1568].forEach((f, i) => this.tone(f, t + i * .08, 1, 'sine', .05)); break;
+        case 'launch': [262, 330, 392, 523, 659, 784, 1046].forEach((f, i) => this.tone(f, t + i * .07, 1.6, 'triangle', .045)); this.noise(t, 1.5, 160, 5200, .045); break;
+        case 'boot': this.tone(65, t, 2.4, 'sine', .14, 98); [196, 294, 392, 587].forEach((f, i) => this.tone(f, t + .5 + i * .12, 2, 'sine', .035)); this.noise(t + .4, 1.6, 300, 6000, .025); break;
+        case 'sleep': this.tone(784, t, .6, 'sine', .04, 523); this.tone(392, t + .15, 1, 'sine', .04, 262); break;
+      }
+    } catch {}
+  },
+  toggle() {
+    this.on = !this.on;
+    try { localStorage.setItem('vorda-setup-sound', this.on ? 'on' : 'off'); } catch {}
+    $('#sound').classList.toggle('off', !this.on);
+    if (this.on) this.play('on');
+  },
+};
+
+/* ───── Живой фон: бесконечный конвейер обложек сборок VORDA ───── */
+// Названия и число модов — из каталога VORDA; строка — что ты делаешь в сборке (до 90 знаков).
+const PACKS = [
+  ['celestia-2', 'Celestia', 'Выбираешь происхождение, колдуешь и растишь своё поселение', 413],
+  ['tlou', 'The Last of Us', 'Ищешь припасы в заброшенных городах и держишь убежище', 264],
+  ['freshcraft-industry', 'FreshCraft Industry', 'Строишь производственные линии и свою фабрику на Create', 391],
+  ['avaloria', 'Avaloria', 'Выбираешь класс и профессию, развиваешь живые поселения', 265],
+  ['komam', 'Kingdom of Might and Magic', 'Дерёшься в Epic Fight: уклонения, костры, тёмное фэнтези', 226],
+  ['aeronautics', 'All of Aeronautics', 'Собираешь воздушные корабли на механизмах Create', 242],
+  ['wild-blood', 'Wild Blood', 'Выживаешь с одной жизнью: парирования, уклонения, задания', 319],
+  ['edenium', 'Edenium', 'Колдуешь, чистишь подземелья и бьёшь боссов', 268],
+  ['vortex', 'Vortex', 'Запускаешь Mekanism, строишь базу и ходишь в экспедиции', 228],
+  ['maledictom', 'Maledictom', 'Проходишь историю мира с друзьями и развиваешь магию', 249],
+  ['immortal', 'Immortal', 'Качаешь навыки и готовишься к боссам Cataclysm', 261],
+  ['freshcraft-fantasy', 'FreshCraft Fantasy', 'Осваиваешь заклинания и ходишь на боссов', 406],
+  ['endforia', 'Endforia', 'Собираешь экипировку и спускаешься в опасные подземелья', 143],
+  ['freshcraft', 'FreshCraft Vanilla', 'Обживаешь мир и автоматизируешь хозяйство на Create', 368],
+];
+// Лента едет вверх ровно, без шагов и easing: одна позиция y, один requestAnimationFrame.
+// Каждый кадр меняются только transform и opacity видимых карточек — без раскладки и перерисовки.
+const Deck = {
+  speed: 24, pitch: 171, cardH: 153, y: 0, last: 0, raf: 0, timer: 0, active: -1, capFlip: 0, bgFlip: 0, paused: false,
+  init(still) {
+    this.still = still;
+    const belt = $('#belt');
+    // Первые обложки — сразу, остальные — после показа окна, чтобы не тормозить запуск.
+    belt.innerHTML = PACKS.map(([id], i) => '<div class="pack"><img alt="" decoding="async" ' + (i < 4 || i === PACKS.length - 1 ? 'src' : 'data-src') + '="covers/' + id + '.webp"><i></i></div>').join('');
+    this.cards = $$('.pack', belt).map((el) => ({el, hl: $('i', el), shown: false}));
+    this.H = $('#stage').clientHeight || 372;
+    this.render();
+    setTimeout(() => $$('img[data-src]', belt).forEach((im) => { im.src = im.dataset.src; im.removeAttribute('data-src'); }), 1200);
+    document.addEventListener('visibilitychange', () => this.sync());
+    this.sync();
+  },
+  // Свёрнутое или скрытое окно — анимация полностью стоит (ни rAF, ни таймеров).
+  setPaused(p) { this.paused = p; this.sync(); },
+  sync() {
+    const run = !this.paused && !document.hidden;
+    cancelAnimationFrame(this.raf); clearInterval(this.timer); this.raf = 0; this.timer = 0; this.last = 0;
+    if (!run) return;
+    if (this.still) this.timer = setInterval(() => this.stillStep(), 6000);
+    else this.raf = requestAnimationFrame((t) => this.frame(t));
+  },
+  frame(t) {
+    this.raf = requestAnimationFrame((n) => this.frame(n));
+    // 30 кадров в секунду: при 24 px/с это 0,8 px за кадр — глазу гладко, а CPU и GPU вдвое меньше.
+    if (this.last && t - this.last < 30) return;
+    // dt ограничен: после паузы лента продолжает с того же места, а не прыгает.
+    const dt = this.last ? Math.min(0.1, (t - this.last) / 1000) : 0;
+    this.last = t;
+    this.y += this.speed * dt;
+    this.render();
+  },
+  // «Уменьшить движение»: карточки не едут, а сменяются кроссфейдом.
+  stillStep() {
+    const belt = $('#belt');
+    belt.classList.add('fade');
+    setTimeout(() => { this.y += this.pitch; this.render(); belt.classList.remove('fade'); }, 460);
+  },
+  render() {
+    const n = this.cards.length, L = n * this.pitch, mid = this.H / 2, reach = mid + this.pitch;
+    let best = -1, bestD = Infinity;
+    for (let i = 0; i < n; i++) {
+      const c = this.cards[i];
+      // Расстояние центра карточки от центра ленты, зацикленное в [-L/2, L/2).
+      let off = (((i * this.pitch - this.y) % L) + L) % L;
+      if (off >= L / 2) off -= L;
+      const d = Math.abs(off);
+      if (d > reach) {
+        if (c.shown) { c.el.style.opacity = 0; c.shown = false; }
+        continue;
+      }
+      c.shown = true;
+      const k = Math.max(0, 1 - d / this.pitch), e = k * k * (3 - 2 * k);
+      const scale = 0.88 + 0.12 * e;
+      c.el.style.transform = 'translate3d(0,' + (mid + off - this.cardH / 2).toFixed(2) + 'px,0) scale(' + scale.toFixed(4) + ')';
+      c.el.style.opacity = (0.22 + 0.5 * Math.max(0, 1 - d / reach) + 0.28 * e).toFixed(3);
+      c.hl.style.opacity = e.toFixed(3);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best !== this.active) { this.active = best; this.show(best); }
+  },
+  // Новая карточка в центре: подпись и размытый фон меняются плавным кроссфейдом.
+  show(i) {
+    const [id, name, line, mods] = PACKS[i];
+    const bodies = $$('#cap .body'), next = bodies[this.capFlip ^ 1];
+    $('b', next).textContent = name; $('span', next).textContent = line; $('small', next).textContent = mods + ' модов';
+    next.classList.remove('hide'); bodies[this.capFlip].classList.add('hide');
+    this.capFlip ^= 1;
+    const imgs = $$('#bg img');
+    this.bgFlip ^= 1;
+    imgs[this.bgFlip].src = 'covers/' + id + '.webp';
+    imgs[this.bgFlip].classList.add('on'); imgs[this.bgFlip ^ 1].classList.remove('on');
+  },
+};
+function cube() {}
+
+/* ───── Связь с Rust ───── */
+const send = (m) => (window.ipc ? window.ipc.postMessage(JSON.stringify(m)) : Mock.handle(m));
+const S = {mode: 'install', init: null, step: null, root: '', check: null, options: {desktop: true, startMenu: true, autostart: false}, outcome: null, retry: null, cancelling: false, pct: 0};
+const FLOW = ['welcome', 'folder', 'options', 'progress', 'done'];
+const DOTS = {install: [['welcome', 'Привет'], ['folder', 'Папка'], ['options', 'Ярлыки'], ['progress', 'Установка'], ['done', 'Готово']],
+  uninstall: [['uninstall', 'Удаление'], ['progress', 'Удаляем'], ['done', 'Готово']]};
+
+function go(step, back = false) {
+  if (S.step === step) return;
+  const from = S.step && $('.step[data-step="' + S.step + '"]'), to = $('.step[data-step="' + step + '"]');
+  if (from) { from.classList.remove('now', 'back'); from.classList.add('gone'); from.classList.toggle('back', back); setTimeout(() => from.classList.remove('gone', 'back'), 400); }
+  to.classList.remove('gone'); to.classList.toggle('back', back); to.classList.add('now');
+  S.step = step;
+  Sound.play(back ? 'back' : 'page');
+  const list = DOTS[S.mode], at = list.findIndex(([k]) => k === step);
+  $('#dots').innerHTML = list.map(([k, t], i) => '<span class="' + (i === at ? 'on' : i < at ? 'ok' : '') + '">' + t + '</span>').join('');
+  setTimeout(() => { const f = $('[data-primary]:not([disabled])', to) || $('button:not([disabled])', to); if (f && !modalOpen()) f.focus({preventScroll: true}); }, 60);
+}
+
+/* Фокус следует за мышью: кутики одинаковые для мыши и клавиатуры */
+document.addEventListener('mouseover', (e) => {
+  const b = e.target.closest('button.fx');
+  if (b && !b.disabled && document.activeElement !== b && !(modalOpen() && !b.closest('.modal'))) { b.focus({preventScroll: true}); Sound.play('move'); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'F5' || (e.ctrlKey && 'rpfu'.includes(e.key.toLowerCase()))) { e.preventDefault(); return; }
+  const scope = modalOpen() ? $('#modal') : $('.step.now');
+  if (!scope) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (modalOpen()) { const b = $('[data-cancel]', scope); b ? b.click() : closeModal(); }
+    else { const b = $('[data-back]', scope) || $('#u-cancel', scope); if (b) b.click(); }
+    return;
+  }
+  if (e.key === 'Enter') {
+    const active = document.activeElement;
+    if (active && active.tagName === 'BUTTON' && scope.contains(active)) return; // нажмётся сам
+    e.preventDefault();
+    const p = $('[data-primary]:not([disabled])', scope); if (p) p.click();
+    return;
+  }
+  if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+    e.preventDefault();
+    const items = $$('button.fx:not([disabled]):not([hidden])', scope).filter((b) => b.offsetParent);
+    if (!items.length) return;
+    const i = items.indexOf(document.activeElement), fwd = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+    const next = items[i < 0 ? 0 : (i + (fwd ? 1 : -1) + items.length) % items.length];
+    next.focus({preventScroll: true}); next.scrollIntoView({block: 'nearest'}); Sound.play('move');
+  }
+});
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+$('#drag').addEventListener('mousedown', (e) => { if (e.button === 0) send({cmd: 'drag'}); });
+$('.brand').addEventListener('mousedown', (e) => { if (e.button === 0) send({cmd: 'drag'}); });
+$('#min').onclick = () => send({cmd: 'minimize'});
+$('#close').onclick = () => { Sound.play('close'); send({cmd: 'close', force: false}); };
+$('#sound').onclick = () => Sound.toggle();
+$('#sound').classList.toggle('off', !Sound.on);
+$$('[data-back]').forEach((b) => b.onclick = () => go(FLOW[FLOW.indexOf(S.step) - 1], true));
+
+/* ───── Модальное окно ───── */
+const modalOpen = () => $('#modal').classList.contains('open');
+function modal({kind = 'err', title, text, actions}) {
+  $('#m-card').className = 'card ' + (kind === 'warn' ? 'warn' : '');
+  $('#m-ico').innerHTML = kind === 'warn' ? ICON.warn : ICON.err;
+  $('#m-title').textContent = title; $('#m-text').textContent = text;
+  const box = $('#m-actions'); box.innerHTML = '';
+  actions.forEach((a) => {
+    const b = document.createElement('button');
+    b.className = 'btn fx' + (a.primary ? ' p' : '') + (a.danger ? ' danger' : '');
+    b.textContent = a.label;
+    if (a.primary) b.dataset.primary = ''; if (a.cancel) b.dataset.cancel = '';
+    b.onclick = () => { closeModal(true); a.run && a.run(); };
+    box.append(b);
+  });
+  $('#modal').classList.add('open');
+  Sound.play(kind === 'warn' ? 'open' : 'error');
+  setTimeout(() => ($('[data-primary]', box) || $('button', box)).focus({preventScroll: true}), 60);
+}
+function closeModal(quiet) {
+  $('#modal').classList.remove('open');
+  if (!quiet) Sound.play('close');
+  setTimeout(() => { const f = $('.step.now [data-primary]:not([disabled])') || $('.step.now button:not([disabled])'); f && f.focus({preventScroll: true}); }, 60);
+}
+function showProblem(p) {
+  const act = p.action, id = act && act[0];
+  const actions = [];
+  const run = {
+    pickDrive: () => go('folder', true),
+    pickFolder: () => { go('folder', true); send({cmd: 'pickFolder'}); },
+    closeApp: () => { progressStep(S.mode === 'install' ? 'Закрываем VORDA' : 'Закрываем VORDA'); send({cmd: 'closeApp', root: S.mode === 'install' ? S.root : S.init.root}); },
+    download: () => send({cmd: 'openDownload'}),
+    retry: () => S.retry && S.retry(),
+  }[id];
+  if (act && run) actions.push({label: act[1], primary: true, run});
+  const back = S.mode === 'install' ? (S.step === 'progress' ? () => go(S.init.existing ? 'welcome' : 'options', true) : null) : () => go('uninstall', true);
+  actions.push({label: act ? 'Назад' : 'Понятно', cancel: true, primary: !act, run: back});
+  modal({title: p.title, text: p.message, actions, kind: id === 'closeApp' ? 'warn' : 'err'});
+}
+
+/* ───── Установка ───── */
+function renderWelcome() {
+  const I = S.init, ex = I.existing;
+  $('#w-lbl').textContent = 'Версия ' + I.version;
+  $('#w-size').innerHTML = 'Лаунчер займёт на диске <b>' + size(I.size) + '</b>. Сборки скачиваются потом, отдельно: 2–8 ГБ каждая.';
+  $('#w-alt').hidden = !ex;
+  if (ex) {
+    const cmp = I.relation;
+    $('#w-title').textContent = cmp === 'newer' ? 'Обновим VORDA' : cmp === 'same' ? 'VORDA уже установлен' : 'Установлена более новая версия';
+    $('#w-lead').textContent = cmp === 'newer' ? 'Сейчас стоит версия ' + ex.version + ', поставим ' + I.version + '. Сборки, миры и настройки останутся на месте.'
+      : cmp === 'same' ? 'Версия ' + I.version + ' уже стоит. Переустановка восстановит файлы программы — сборки и миры не тронем.'
+      : 'Сейчас стоит ' + ex.version + ', а этот установщик — ' + I.version + '. Можно вернуть старую версию, данные не пострадают.';
+    $('#w-next').firstChild.textContent = cmp === 'newer' ? 'Обновить' : cmp === 'same' ? 'Переустановить' : 'Всё равно установить ' + I.version;
+    $('#w-feats').hidden = true;
+    $('#w-note').innerHTML = note('ok', 'Папка: <span class="path">' + esc(ex.root) + '</span>');
+    S.options = {...ex.options};
+  } else if (I.storage && I.storage.exists) {
+    $('#w-note').innerHTML = note('ok', 'Нашли ваши сборки и миры в <span class="path">' + esc(I.storage.root) + '</span> — лаунчер подключит их сам.');
+  } else if (I.legacy) {
+    $('#w-note').innerHTML = note('ok', 'Старый VORDA Launcher' + (I.legacy.version ? ' ' + esc(I.legacy.version) : '') + ' не тронем: новый встанет рядом, старый удалите, когда захотите.');
+  }
+  if (I.invite) renderInvite();
+  $('#title').textContent = ex ? 'Обновление' : 'Установка';
+  // С подсказкой оставляем одну карточку — иначе вторая упирается в кнопку.
+  const feats = $$('#w-feats .feat');
+  if (feats[1]) feats[1].hidden = !!$('#w-note').innerHTML;
+}
+/* ───── Приглашение по ссылке (docs/features/invite-link.md §5): код из имени файла VORDA-Setup-<код>.exe ─────
+   Строка про приглашение — сразу; «Стив зовёт тебя в Celestia» — только украшение: без сети установка идёт как обычно. */
+function renderInvite() {
+  const code = S.init.invite, box = document.createElement('div');
+  box.innerHTML = note('ok', '<span id="w-invite">После установки VORDA откроет приглашение друга</span>');
+  $('#w-note').prepend(box.firstChild);
+  if (!/^[2-9A-HJ-NP-Za-km-np-z]{10}$/.test(code) || typeof fetch !== 'function') return;
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  if (ctl) setTimeout(() => ctl.abort(), 4000);
+  fetch('https://playvorda.ru/api/invite-links/' + code, {signal: ctl && ctl.signal, credentials: 'omit', referrerPolicy: 'no-referrer'})
+    .then((r) => r.ok ? r.json() : null)
+    .then((v) => {
+      if (!v || v.state !== 'live' || !v.from || typeof v.from.nickname !== 'string' || !v.pack || typeof v.pack.name !== 'string') return;
+      S.inviteFrom = v.from.nickname.slice(0, 32);
+      const el = $('#w-invite');
+      if (el) el.innerHTML = '<b>' + esc(S.inviteFrom) + '</b> зовёт тебя в <b>' + esc(v.pack.name.slice(0, 80)) + '</b>. После установки VORDA откроет приглашение.';
+    })
+    .catch(() => {});
+}
+function note(kind, html, action) {
+  return '<div class="note ' + kind + '">' + ICON[kind === 'ok' ? 'ok' : kind === 'warn' ? 'warn' : 'err'] + '<div>' + html + (action || '') + '</div></div>';
+}
+function renderDrives() {
+  const I = S.init, cur = (S.root || '').slice(0, 2).toUpperCase();
+  $('#drives').innerHTML = I.drives.map((d) => {
+    const used = d.total ? 1 - d.free / d.total : 0, letter = d.root.slice(0, 2);
+    const name = d.system ? 'Системный' : (d.label || 'Локальный диск');
+    return '<button class="drive fx" role="radio" aria-checked="' + (letter.toUpperCase() === cur) + '" data-drive="' + esc(d.root) + '">' +
+      '<span class="dl">' + esc(letter) + '<small>' + esc(name) + '</small></span>' +
+      '<span class="bar"><i style="transform:scaleX(' + used.toFixed(3) + ')"></i></span>' +
+      '<span class="df">свободно <b class="num">' + size(d.free) + '</b></span>' + (d.removable ? '<span class="tag">съёмный</span>' : '') + '</button>';
+  }).join('');
+  $$('#drives .drive').forEach((b) => b.onclick = () => {
+    Sound.play('select');
+    S.root = I.rootsForDrives[b.dataset.drive] || (b.dataset.drive + 'VORDA');
+    send({cmd: 'check', root: S.root});
+  });
+}
+function renderCheck() {
+  const c = S.check; if (!c) return;
+  S.root = c.root;
+  $$('#drives .drive').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.drive.slice(0, 2).toUpperCase() === c.drive)));
+  $('#f-path').textContent = c.root; $('#o-path').textContent = c.root;
+  $('#f-space').innerHTML = '<span>Нужно <b class="num">' + size(c.required) + '</b></span>' + (c.free != null ? '<span>Свободно на ' + esc(c.drive) + ' <b class="num">' + size(c.free) + '</b></span>' : '');
+  let html = c.warnings.length ? note('warn', c.warnings.map((w) => '<p>' + esc(w) + '</p>').join('')) : '';
+  if (c.problem) {
+    const p = c.problem, a = p.action;
+    const btn = a && a[0] === 'pickFolder' ? '<div class="act"><button class="btn fx" id="f-fix">' + esc(a[1]) + '</button></div>' : '';
+    html = note('bad', '<b>' + esc(p.title) + '.</b> ' + esc(p.message), btn) + html;
+  }
+  $('#f-notes').innerHTML = html;
+  const fix = $('#f-fix'); if (fix) fix.onclick = () => send({cmd: 'pickFolder'});
+  $('#f-next').disabled = !!c.problem;
+}
+function renderOptions() {
+  $$('[data-opt]').forEach((b) => b.setAttribute('aria-checked', String(!!S.options[b.dataset.opt])));
+}
+$$('[data-opt]').forEach((b) => b.onclick = () => { const k = b.dataset.opt; S.options[k] = !S.options[k]; Sound.play(S.options[k] ? 'on' : 'off'); renderOptions(); });
+$('#w-next').onclick = () => { Sound.init(); if (S.init.existing) startInstall(); else go('folder'); };
+$('#w-alt').onclick = () => { renderOptions(); go('options'); };
+$('#f-pick').onclick = () => { Sound.play('open'); send({cmd: 'pickFolder'}); };
+$('#f-next').onclick = () => { renderOptions(); go('options'); };
+$('#o-change').onclick = () => go('folder', true);
+$('#o-next').onclick = () => startInstall();
+
+const PHASES = {install: [['extract', 'Распаковываем файлы'], ['storage', 'Готовим папку для сборок и миров'], ['shortcuts', 'Создаём ярлыки'], ['register', 'Регистрируем в Windows']],
+  uninstall: [['shortcuts', 'Убираем ярлыки'], ['files', 'Удаляем программу'], ['data', 'Удаляем сборки и миры'], ['register', 'Убираем запись из Windows']]};
+const ORDER = {prepare: 0, extract: 0, swap: 0, storage: 1, shortcuts: 2, register: 3, done: 4, files: 1, data: 2};
+function progressStep(label) {
+  const list = PHASES[S.mode].filter(([k]) => S.mode !== 'uninstall' || k !== 'data' || !S.keep);
+  $('#phases').innerHTML = list.map(([k, t]) => '<div class="phase" data-ph="' + k + '"><span class="dot">' + ICON.check + '</span>' + t + '</div>').join('');
+  S.pct = 0; setPct(0); $('#p-file').textContent = label || 'Готовим папку'; $('#p-bytes').textContent = '';
+  $('#p-cancel').disabled = S.mode === 'uninstall'; $('#p-cancel').hidden = S.mode === 'uninstall';
+  cube(0, 'busy');
+  go('progress');
+}
+function setPct(p) {
+  p = Math.max(0, Math.min(100, p));
+  $('#p-bar').style.transform = 'scaleX(' + (p / 100).toFixed(4) + ')';
+  const shown = +$('#p-pct').textContent || 0, target = Math.floor(p);
+  if (target !== shown) {
+    // Плавный счётчик: цифры догоняют реальный прогресс, а не прыгают.
+    cancelAnimationFrame(setPct.raf);
+    const from = shown, t0 = performance.now();
+    const tick = (t) => { const k = Math.min(1, (t - t0) / 300); $('#p-pct').textContent = Math.round(from + (target - from) * k); if (k < 1) setPct.raf = requestAnimationFrame(tick); };
+    setPct.raf = requestAnimationFrame(tick);
+  }
+  cube(p / 100, p >= 100 ? 'ready' : 'busy');
+}
+function onProgress(r) {
+  const mapExtract = S.mode === 'install' ? 92 : 0;
+  let p;
+  if (r.phase === 'extract') p = r.total ? r.done / r.total * mapExtract : 0;
+  else p = {prepare: 1, swap: 93, storage: 95, shortcuts: S.mode === 'install' ? 97 : 25, files: 55, data: 80, register: 98, done: 100}[r.phase] ?? S.pct;
+  if (p < S.pct) p = S.pct;
+  S.pct = p; setPct(p);
+  $('#p-file').textContent = r.phase === 'extract' && r.file ? r.file : r.label;
+  $('#p-bytes').textContent = r.phase === 'extract' && r.total ? size(r.done) + ' из ' + size(r.total) : '';
+  if (r.phase !== 'extract' && r.phase !== 'prepare') { $('#p-cancel').disabled = true; }
+  const at = ORDER[r.phase] ?? 0;
+  $$('#phases .phase').forEach((el, i) => {
+    const idx = S.mode === 'install' ? i : ORDER[el.dataset.ph];
+    const was = el.classList.contains('ok');
+    el.classList.toggle('ok', idx < at || r.phase === 'done');
+    el.classList.toggle('on', idx === at && r.phase !== 'done');
+    if (!was && el.classList.contains('ok')) Sound.play('tick');
+  });
+}
+function startInstall() {
+  S.cancelling = false;
+  $('#p-title').textContent = S.init.existing ? 'Обновляем VORDA' : 'Устанавливаем VORDA';
+  $('#p-lbl').textContent = 'VORDA ' + S.init.version;
+  progressStep();
+  S.retry = startInstall;
+  send({cmd: 'install', root: S.root, options: S.options});
+}
+$('#p-cancel').onclick = () => { S.cancelling = true; $('#p-cancel').disabled = true; $('#p-file').textContent = 'Отменяем…'; send({cmd: 'cancel'}); };
+
+function renderDone(o) {
+  S.outcome = o;
+  const upd = o.updatedFrom;
+  $('#d-lbl').textContent = 'VORDA ' + S.init.version;
+  $('#d-title').textContent = upd ? 'Всё обновлено!' : 'Всё установлено!';
+  $('#d-lead').textContent = S.init.invite ? 'Нажми «Запустить VORDA» — откроется приглашение ' + (S.inviteFrom || 'друга') + '.' : 'Спасибо за доверие. Приятной игры!';
+  // Пути здесь не показываем; только если что-то не получилось (например, ярлык).
+  $('#d-notes').innerHTML = o.warnings.map((w) => note('warn', esc(w))).join('');
+  $('#d-actions').innerHTML = '<button class="btn p fx" id="d-launch" data-primary>' + ICON.play.replace('<svg', '<svg style="fill:currentColor;stroke:none"') + 'Запустить VORDA</button><button class="btn ghost fx" id="d-close">Закрыть</button>';
+  $('#d-close').onclick = () => send({cmd: 'close', force: true});
+  $('#d-launch').onclick = () => { Sound.play('launch'); $('#d-launch').disabled = true; setTimeout(() => send({cmd: 'launch'}), 450); };
+  setPct(100); cube(1, 'ready');
+  go('done');
+  Sound.play('ready');
+}
+
+/* ───── Удаление ───── */
+function renderUninstall() {
+  const I = S.init;
+  S.keep = true;
+  $('#title').textContent = 'Удаление';
+  $('#u-lbl').textContent = I.version ? 'VORDA ' + I.version : 'VORDA';
+  $('#u-root').textContent = I.root;
+  $('#u-data').textContent = 'Папка ' + I.data + ' · считаем размер…';
+  $('#scene').classList.add('dim');
+  send({cmd: 'dataSize'});
+}
+function renderKeep() {
+  $('#u-keep').setAttribute('aria-checked', String(S.keep));
+  $('#u-notes').innerHTML = S.keep ? note('ok', 'Сборки и миры останутся на диске. Установите VORDA снова — всё подхватится само.')
+    : note('bad', '<b>Миры, сборки, скриншоты и настройки удалятся навсегда.</b> Вернуть их не получится.');
+  $('#u-go').textContent = S.keep ? 'Удалить VORDA' : 'Удалить всё';
+}
+$('#u-keep').onclick = () => { S.keep = !S.keep; Sound.play(S.keep ? 'on' : 'off'); renderKeep(); };
+$('#u-cancel').onclick = () => send({cmd: 'close', force: false});
+$('#u-go').onclick = () => {
+  const run = () => { $('#p-title').textContent = 'Удаляем VORDA'; $('#p-lbl').textContent = 'Удаление'; progressStep('Проверяем, что VORDA закрыт'); S.retry = run; send({cmd: 'uninstall', keepData: S.keep}); };
+  if (S.keep) run();
+  else modal({kind: 'warn', title: 'Удалить и миры тоже?', text: 'Все сборки и сохранения VORDA пропадут без возможности восстановления.', actions: [{label: 'Не удалять', cancel: true, primary: true}, {label: 'Удалить навсегда', danger: true, run}]});
+};
+function renderRemoved(r) {
+  $('#d-lbl').textContent = 'Удаление';
+  $('#d-title').textContent = 'VORDA удалён';
+  $('#d-lead').textContent = 'Спасибо, что играли! Возвращайтесь — установщик всегда на playvorda.ru.';
+  $('#d-notes').innerHTML = r.keptData ? note('ok', 'Миры и сборки остались здесь: <span class="path">' + esc(r.keptData) + '</span>') : '';
+  $('#d-actions').innerHTML = (r.keptData ? '<button class="btn fx" id="d-open">' + ICON.folder + 'Открыть папку</button>' : '') + '<button class="btn p fx" id="d-close" data-primary>Закрыть</button>';
+  if (r.keptData) $('#d-open').onclick = () => send({cmd: 'openFolder', path: r.keptData});
+  $('#d-close').onclick = () => send({cmd: 'close', force: true});
+  setPct(100); cube(0, '');
+  go('done');
+  Sound.play('sleep');
+}
+
+/* ───── Входящие сообщения ───── */
+window.vorda = {
+  receive(m) {
+    switch (m.kind) {
+      case 'init':
+        S.init = m; S.mode = m.mode;
+        if (m.mode === 'install') {
+          S.check = m.check; S.root = m.check.root;
+          renderWelcome(); renderDrives(); renderCheck(); renderOptions();
+          show(() => go('welcome'));
+        } else {
+          renderUninstall(); renderKeep();
+          show(() => go('uninstall'));
+        }
+        break;
+      case 'checked': S.check = m.check; renderCheck(); if (m.picked) Sound.play('select'); break;
+      case 'progress': onProgress(m.report); break;
+      case 'installed': renderDone(m.outcome); break;
+      case 'uninstalled': renderRemoved(m.removed); break;
+      case 'failed':
+        if (m.problem.code === 'cancelled') {
+          if (S.closing) { send({cmd: 'close', force: true}); return; }
+          cube(1, ''); go(S.init.existing ? 'welcome' : 'options', true); return;
+        }
+        cube(1, '');
+        showProblem(m.problem);
+        break;
+      case 'appClosed':
+        if (m.stillRunning) showProblem({title: 'VORDA всё ещё открыт', message: 'Не получилось закрыть лаунчер. Закройте его сами (значок у часов → «Выход») и нажмите «Попробовать ещё раз».', action: ['retry', 'Попробовать ещё раз']});
+        else S.retry && S.retry();
+        break;
+      case 'visible': Deck.setPaused(!m.on); break;
+      case 'dataSize':
+        $('#u-data').textContent = m.path ? m.path + ' · ' + (m.bytes ? m.text : 'пусто') : 'Папки с данными нет';
+        break;
+      case 'confirmClose':
+        if (S.mode === 'uninstall') { modal({kind: 'warn', title: 'Удаление почти закончено', text: 'Подождите пару секунд — прерывать удаление на полпути нельзя.', actions: [{label: 'Хорошо', primary: true, cancel: true}]}); break; }
+        modal({kind: 'warn', title: 'Прервать установку?', text: S.init.existing ? 'Уже распакованные файлы удалим, прежняя версия VORDA останется как была.' : 'Уже распакованные файлы удалим, на компьютере ничего не останется.',
+          actions: [{label: 'Продолжить', primary: true, cancel: true}, {label: 'Прервать', danger: true, run: () => { S.closing = true; send({cmd: 'cancel'}); }}]});
+        break;
+    }
+  },
+};
+
+/* Окно показывается, когда шрифты загружены и первый кадр нарисован — без вспышек. */
+function show(then) {
+  // Шрифт не загрузился — не беда: показываем окно с системным, а не висим невидимыми.
+  const fonts = Promise.race([Promise.all([document.fonts.load('700 34px Unbounded'), document.fonts.load('500 16px Onest')]).catch(() => {}), new Promise((r) => setTimeout(r, 400))]);
+  // Не requestAnimationFrame: в ещё скрытом окне он может не сработать вовсе.
+  fonts.finally(() => setTimeout(() => {
+    if (!S.step) then();
+    send({cmd: 'show'});
+    setTimeout(() => Sound.play('boot'), 150);
+  }, 16));
+}
+
+const lowMotion = matchMedia('(prefers-reduced-motion: reduce)').matches && !new URLSearchParams(location.search).has('motion');
+document.documentElement.classList.toggle('reduce', lowMotion);
+Deck.init(lowMotion);
+
+/* ───── Предпросмотр в обычном браузере (без Rust): ?mode=install|update|uninstall|nospace|kept ───── */
+const Mock = {
+  q: new URLSearchParams(location.search),
+  drives: [{root: 'C:\\', label: '', free: 41.3 * 2 ** 30, total: 237 * 2 ** 30, removable: false, system: true}, {root: 'D:\\', label: 'Игры', free: 512 * 2 ** 30, total: 931 * 2 ** 30, removable: false, system: false}, {root: 'E:\\', label: 'Флешка', free: 3.1 * 2 ** 30, total: 14.6 * 2 ** 30, removable: true, system: false}],
+  chk(root) {
+    const d = this.drives.find((x) => x.root.slice(0, 2) === root.slice(0, 2).toUpperCase()) || this.drives[0], need = 31 * 2 ** 20 + 64 * 2 ** 20;
+    const free = this.q.get('mode') === 'nospace' && d.root === 'C:\\' ? 52 * 2 ** 20 : d.free, w = [];
+    let problem = null;
+    if (free < need) problem = {code: 'no_space', title: 'Не хватает места', message: 'На диске ' + root.slice(0, 2) + ' свободно ' + size(free) + ', а для VORDA нужно ' + size(need) + '. Освободите место или выберите другой диск.', action: ['pickDrive', 'Выбрать другой диск']};
+    else if (free < 10 * 2 ** 30) w.push('На диске ' + root.slice(0, 2) + ' свободно ' + size(free) + '. Лаунчер поместится, но одна сборка занимает 2–8 ГБ — лучше диск, где свободно от 10 ГБ.');
+    if (d.removable) w.push('Диск ' + root.slice(0, 2) + ' съёмный: если его отключить, сборки и миры станут недоступны.');
+    return {root, app: root + '\\app', data: root + '\\data', drive: root.slice(0, 2).toUpperCase(), free, required: need, problem, warnings: w};
+  },
+  reply(m, ms = 30) { setTimeout(() => window.vorda.receive(m), ms); },
+  handle(m) {
+    const mode = this.q.get('mode') || 'install';
+    if (m.cmd === 'ready') {
+      if (mode === 'uninstall') return this.reply({kind: 'init', mode: 'uninstall', root: 'D:\\VORDA', version: '2.0.0', data: 'D:\\VORDA\\data'});
+      const existing = mode === 'update' ? {root: 'D:\\VORDA', version: '2.0.0', options: {desktop: true, startMenu: true, autostart: false}} : null;
+      const root = existing ? existing.root : 'C:\\Users\\Admin\\AppData\\Local\\VORDA';
+      this.reply({kind: 'init', mode: 'install', version: '2.1.0', size: 31 * 2 ** 20, sizeText: '31 МБ', existing, relation: existing ? 'newer' : null,
+        invite: this.q.get('invite'), storage: mode === 'kept' ? {root: 'D:\\VORDA\\data', exists: true} : null, legacy: mode === 'legacy' ? {root: 'C:\\Users\\Admin\\AppData\\Local\\vorda', version: '1.2.41'} : null, drives: this.drives, check: this.chk(mode === 'kept' ? 'D:\\VORDA' : root),
+        rootsForDrives: {'C:\\': 'C:\\Users\\Admin\\AppData\\Local\\VORDA', 'D:\\': 'D:\\VORDA', 'E:\\': 'E:\\VORDA'}});
+    }
+    if (m.cmd === 'check') this.reply({kind: 'checked', check: this.chk(m.root)});
+    if (m.cmd === 'pickFolder') this.reply({kind: 'checked', picked: true, check: this.chk('D:\\Games\\VORDA')}, 300);
+    if (m.cmd === 'dataSize') this.reply({kind: 'dataSize', path: 'D:\\VORDA\\data', bytes: 13.3 * 2 ** 30, text: '13,3 ГБ'}, 600);
+    if (m.cmd === 'install' || m.cmd === 'uninstall') {
+      const total = 31 * 2 ** 20, steps = m.cmd === 'install' ? ['prepare', 'extract', 'swap', 'storage', 'shortcuts', 'register', 'done'] : ['prepare', 'shortcuts', 'files', 'data', 'register', 'done'];
+      const LBL = {prepare: 'Готовим папку', extract: 'Распаковываем файлы', swap: 'Заменяем старую версию', storage: 'Подключаем папку для сборок и миров', shortcuts: 'Создаём ярлыки', files: 'Удаляем программу', data: 'Удаляем сборки и миры', register: 'Регистрируем в Windows', done: 'Готово'};
+      let t = 0;
+      const stop = +(this.q.get('stopAt') || 101);
+      for (const ph of steps) {
+        const n = ph === 'extract' ? 40 : 1;
+        for (let i = 1; i <= n; i++) {
+          t += ph === 'extract' ? 70 : 260;
+          const done = ph === 'extract' ? total * i / n : total;
+          this.reply({kind: 'progress', report: {phase: ph, label: LBL[ph], done, total, file: ph === 'extract' ? ['vorda-launcher.exe', 'resources/icons/icon.png', 'uninstall.exe'][Math.min(2, i / 15 | 0)] : ''}}, t);
+          if (ph === 'extract' && i * 100 / n >= stop) return;
+        }
+      }
+      if (this.q.get('fail')) return this.reply({kind: 'failed', problem: {code: 'app_running', title: 'VORDA сейчас открыт', message: 'Чтобы обновить файлы, лаунчер нужно закрыть.', action: ['closeApp', 'Закрыть VORDA и продолжить']}}, t + 200);
+      if (m.cmd === 'install') this.reply({kind: 'installed', outcome: {exe: 'D:\\VORDA\\app\\vorda-launcher.exe', root: 'D:\\VORDA', storage: {root: 'D:\\VORDA\\data'}, updatedFrom: mode === 'update' ? '2.0.0' : null, warnings: []}}, t + 200);
+      else this.reply({kind: 'uninstalled', removed: {keptData: m.keepData ? 'D:\\VORDA\\data' : null}}, t + 200);
+    }
+    if (m.cmd === 'close') { if (!m.force && S.step === 'progress') this.reply({kind: 'confirmClose'}); }
+  },
+};
+send({cmd: 'ready'});
+</script>
+</body>
+</html>

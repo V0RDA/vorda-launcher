@@ -1,0 +1,55 @@
+// Ссылки vorda:// (docs/ideas/pack-links.md): ядро шлёт vorda:deep-link, ссылку при старте отдаёт deep_link_pending.
+// share — сборка друга (окно «Друг поделился сборкой»), pack — страница каталога, join — сервер, invite — приглашение.
+// Слушаем с самого старта: ссылка-приглашение (10 знаков, playvorda.ru/i/<код>) видна даже на экране входа,
+// остальные ссылки ждут входа и открываются после него (flush).
+import { call, on, INVITE_CODE, type DeepLink } from '../bridge';
+import { inviteLink } from '../invite/invite.svelte';
+import { app } from './app.svelte';
+import { router } from './router.svelte';
+import { toasts } from './toasts.svelte';
+
+class LinksState {
+  /** Код ссылки «Друг поделился сборкой» — открыто окно */
+  share = $state<string | null>(null);
+  #started = false;
+  #later: DeepLink[] = [];
+
+  async start() {
+    if (this.#started) return;
+    this.#started = true;
+    void on('deep-link', (l) => this.open(l));
+    const pending = await call('deep_link_pending').catch(() => null);
+    if (pending) this.open(pending);
+  }
+
+  open(l: DeepLink) {
+    // ссылка-приглашение: карточка «Стив зовёт тебя в …» — и до входа тоже
+    if (l.kind === 'invite' && INVITE_CODE.test(l.code)) return inviteLink.open(l.code);
+    if (!app.account) return void this.#later.push(l);
+    switch (l.kind) {
+      case 'share':
+        this.share = l.code;
+        break;
+      case 'pack':
+        router.go({ name: 'pack', id: l.id });
+        break;
+      case 'join':
+        toasts.show({ title: `Сервер ${l.server}`, text: 'Добавь его: «Добавить сборку» → «Сервер по IP» — лаунчер подберёт версию и моды.', icon: 'server' });
+        break;
+      case 'invite':
+      case 'link':
+        router.go({ name: 'friends' });
+        toasts.show({ title: 'Приглашение от друга', text: 'Друг позвал тебя — его пати и статус видно во вкладке «Друзья».', icon: 'friends' });
+        break;
+    }
+  }
+
+  /** После входа: открыть ссылки, пришедшие до него */
+  flush() {
+    const later = this.#later;
+    this.#later = [];
+    for (const l of later) this.open(l);
+  }
+}
+
+export const links = new LinksState();

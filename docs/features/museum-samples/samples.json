@@ -1,0 +1,145 @@
+{
+ "format": "VMUS v1",
+ "note": "Ожидаемые ответы парсеров; fingerprint — FNV-1a по строкам состояний всех блоков (порядок (y*sz+z)*sx+x, после каждой строки байт 0x0A).",
+ "samples": [
+  {
+   "file": "house.vmus",
+   "ok": true,
+   "sx": 9,
+   "sy": 7,
+   "sz": 9,
+   "palette": 15,
+   "blocks": 269,
+   "title": "Домик у реки",
+   "mc": "1.21.11",
+   "fingerprint": "a8774a45",
+   "size": 852
+  },
+  {
+   "file": "tower-u16.vmus",
+   "ok": true,
+   "sx": 20,
+   "sy": 40,
+   "sz": 20,
+   "palette": 300,
+   "blocks": 7200,
+   "title": "Башня",
+   "mc": "26.1",
+   "fingerprint": "54267933",
+   "size": 8963
+  },
+  {
+   "file": "max-cube.vmus",
+   "ok": true,
+   "sx": 64,
+   "sy": 64,
+   "sz": 64,
+   "palette": 3,
+   "blocks": 209715,
+   "title": "",
+   "mc": "1.20.1",
+   "fingerprint": "d26c97bc",
+   "size": 2769
+  },
+  {
+   "file": "bad-crc.vmus",
+   "ok": false,
+   "reason": "crc"
+  },
+  {
+   "file": "bad-magic.vmus",
+   "ok": false,
+   "reason": "magic"
+  },
+  {
+   "file": "bad-version.vmus",
+   "ok": false,
+   "reason": "version"
+  },
+  {
+   "file": "bad-flags.vmus",
+   "ok": false,
+   "reason": "flags"
+  },
+  {
+   "file": "too-big.vmus",
+   "ok": false,
+   "reason": "side"
+  },
+  {
+   "file": "zero-side.vmus",
+   "ok": false,
+   "reason": "side"
+  },
+  {
+   "file": "bomb.vmus",
+   "ok": false,
+   "reason": "bomb"
+  },
+  {
+   "file": "short-data.vmus",
+   "ok": false,
+   "reason": "short"
+  },
+  {
+   "file": "trailing.vmus",
+   "ok": false,
+   "reason": "trailing"
+  },
+  {
+   "file": "bad-name-path.vmus",
+   "ok": false,
+   "reason": "name"
+  },
+  {
+   "file": "bad-name-quote.vmus",
+   "ok": false,
+   "reason": "name"
+  },
+  {
+   "file": "bad-name-order.vmus",
+   "ok": false,
+   "reason": "name"
+  },
+  {
+   "file": "dup-palette.vmus",
+   "ok": false,
+   "reason": "name"
+  },
+  {
+   "file": "no-air.vmus",
+   "ok": false,
+   "reason": "air"
+  },
+  {
+   "file": "bad-index.vmus",
+   "ok": false,
+   "reason": "index"
+  },
+  {
+   "file": "empty.vmus",
+   "ok": false,
+   "reason": "empty"
+  },
+  {
+   "file": "bad-title.vmus",
+   "ok": false,
+   "reason": "title"
+  },
+  {
+   "file": "bad-mc.vmus",
+   "ok": false,
+   "reason": "mc"
+  },
+  {
+   "file": "truncated.vmus",
+   "ok": false,
+   "reason": "short"
+  },
+  {
+   "file": "broken-zlib.vmus",
+   "ok": false,
+   "reason": "zlib"
+  }
+ ]
+}

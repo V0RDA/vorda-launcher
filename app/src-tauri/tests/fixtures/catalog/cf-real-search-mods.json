@@ -1,0 +1,617 @@
+{
+ "data": [
+  {
+   "id": 238222,
+   "gameId": 432,
+   "name": "Just Enough Items (JEI)",
+   "slug": "jei",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/jei",
+    "wikiUrl": "",
+    "issuesUrl": "https://github.com/mezz/JustEnoughItems/issues?q=is%3Aissue",
+    "sourceUrl": "https://github.com/mezz/JustEnoughItems"
+   },
+   "summary": "View Items and Recipes",
+   "downloadCount": 649355184,
+   "classId": 6,
+   "categories": [
+    {
+     "id": 423,
+     "name": "Map and Information",
+     "slug": "map-information"
+    },
+    {
+     "id": 421,
+     "name": "API and Library",
+     "slug": "library-api"
+    }
+   ],
+   "authors": [
+    {
+     "id": 17072262,
+     "name": "mezz"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/29/69/256/256/635838945588716414.jpeg",
+    "url": "https://media.forgecdn.net/avatars/29/69/635838945588716414.jpeg"
+   },
+   "screenshots": [
+    {
+     "title": "image-attachment_69545b4f-0e02-40ba-b855-d407b8e1dcac.png",
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/2042/808/310/172/ytuxxol-png.png",
+     "url": "https://media.forgecdn.net/attachments/2042/808/ytuxxol-png.png"
+    }
+   ],
+   "mainFileId": 9207610,
+   "latestFilesIndexes": [
+    {
+     "gameVersion": "26.3",
+     "fileId": 9701775,
+     "filename": "jei-26.3-neoforge-31.18.0.118.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 88556,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.3",
+     "fileId": 9701773,
+     "filename": "jei-26.3-fabric-31.18.0.118.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 88556,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.20.1",
+     "fileId": 9701664,
+     "filename": "jei-1.20.1-fabric-15.75.0.236.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 75125,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.20.1",
+     "fileId": 9701659,
+     "filename": "jei-1.20.1-forge-15.75.0.236.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 75125,
+     "modLoader": 1
+    },
+    {
+     "gameVersion": "1.19.2",
+     "fileId": 9701566,
+     "filename": "jei-1.19.2-fabric-11.80.0.1095.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 73407,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.19.2",
+     "fileId": 9701565,
+     "filename": "jei-1.19.2-forge-11.80.0.1095.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 73407,
+     "modLoader": 1
+    },
+    {
+     "gameVersion": "1.21",
+     "fileId": 9701110,
+     "filename": "jei-1.21.1-neoforge-19.71.0.470.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 77784,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9701110,
+     "filename": "jei-1.21.1-neoforge-19.71.0.470.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 77784,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "1.21",
+     "fileId": 9701105,
+     "filename": "jei-1.21.1-fabric-19.71.0.470.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 77784,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9701105,
+     "filename": "jei-1.21.1-fabric-19.71.0.470.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 77784,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.21",
+     "fileId": 9701097,
+     "filename": "jei-1.21.1-forge-19.71.0.470.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 77784,
+     "modLoader": 1
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9701097,
+     "filename": "jei-1.21.1-forge-19.71.0.470.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 77784,
+     "modLoader": 1
+    }
+   ],
+   "dateModified": "2026-11-19T15:47:53.523Z",
+   "allowModDistribution": true
+  },
+  {
+   "id": 240630,
+   "gameId": 432,
+   "name": "Just Enough Resources (JER)",
+   "slug": "just-enough-resources-jer",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/just-enough-resources-jer",
+    "wikiUrl": "",
+    "issuesUrl": "https://github.com/way2muchnoise/JustEnoughResources/issues",
+    "sourceUrl": "https://github.com/way2muchnoise/JustEnoughResources"
+   },
+   "summary": "A JEI addon that adds mob drops, ore gen, ..",
+   "downloadCount": 247118080,
+   "classId": 6,
+   "categories": [
+    {
+     "id": 426,
+     "name": "Addons",
+     "slug": "mc-addons"
+    },
+    {
+     "id": 423,
+     "name": "Map and Information",
+     "slug": "map-information"
+    },
+    {
+     "id": 407,
+     "name": "Biomes",
+     "slug": "world-biomes"
+    },
+    {
+     "id": 411,
+     "name": "Mobs",
+     "slug": "world-mobs"
+    },
+    {
+     "id": 408,
+     "name": "Ores and Resources",
+     "slug": "world-ores-resources"
+    }
+   ],
+   "authors": [
+    {
+     "id": 14753335,
+     "name": "way2muchnoise"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/32/419/256/256/635880199659979425.png",
+    "url": "https://media.forgecdn.net/avatars/32/419/635880199659979425.png"
+   },
+   "screenshots": [],
+   "mainFileId": 9311693,
+   "latestFilesIndexes": [
+    {
+     "gameVersion": "26.3",
+     "fileId": 9452612,
+     "filename": "JustEnoughResources-Fabric-26.3-1.11.0.64.jar",
+     "releaseType": 3,
+     "gameVersionTypeId": 88556,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9452611,
+     "filename": "JustEnoughResources-NeoForge-1.21.1-1.6.0.66.jar",
+     "releaseType": 3,
+     "gameVersionTypeId": 77784,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.3",
+     "fileId": 9452610,
+     "filename": "JustEnoughResources-NeoForge-26.3-1.11.0.64.jar",
+     "releaseType": 3,
+     "gameVersionTypeId": 88556,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9452609,
+     "filename": "JustEnoughResources-Fabric-1.21.1-1.6.0.66.jar",
+     "releaseType": 3,
+     "gameVersionTypeId": 77784,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9452607,
+     "filename": "JustEnoughResources-Forge-1.21.1-1.6.0.66.jar",
+     "releaseType": 3,
+     "gameVersionTypeId": 77784,
+     "modLoader": 1
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 9452602,
+     "filename": "JustEnoughResources-Fabric-26.1.2-1.10.1.65.jar",
+     "releaseType": 3,
+     "gameVersionTypeId": 83806,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 9452601,
+     "filename": "JustEnoughResources-NeoForge-26.1.2-1.10.1.65.jar",
+     "releaseType": 3,
+     "gameVersionTypeId": 83806,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9311693,
+     "filename": "JustEnoughResources-NeoForge-1.21.1-1.6.0.57.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 77784,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9311692,
+     "filename": "JustEnoughResources-Fabric-1.21.1-1.6.0.57.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 77784,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 9311691,
+     "filename": "JustEnoughResources-Forge-1.21.1-1.6.0.57.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 77784,
+     "modLoader": 1
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 9311669,
+     "filename": "JustEnoughResources-Fabric-26.1.2-1.10.1.56.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 9311668,
+     "filename": "JustEnoughResources-NeoForge-26.1.2-1.10.1.56.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 6
+    }
+   ],
+   "dateModified": "2026-11-05T11:01:54.567Z",
+   "allowModDistribution": true
+  },
+  {
+   "id": 417645,
+   "gameId": 432,
+   "name": "Just Enough Professions (JEP)",
+   "slug": "just-enough-professions-jep",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/just-enough-professions-jep",
+    "wikiUrl": "",
+    "issuesUrl": "https://github.com/Mrbysco/JustEnoughProfessions/issues",
+    "sourceUrl": "https://github.com/Mrbysco/JustEnoughProfessions"
+   },
+   "summary": "A JEI addon that adds profession workstations",
+   "downloadCount": 113486716,
+   "classId": 6,
+   "categories": [
+    {
+     "id": 426,
+     "name": "Addons",
+     "slug": "mc-addons"
+    },
+    {
+     "id": 423,
+     "name": "Map and Information",
+     "slug": "map-information"
+    },
+    {
+     "id": 5191,
+     "name": "Utility & QoL",
+     "slug": "utility-qol"
+    }
+   ],
+   "authors": [
+    {
+     "id": 7164955,
+     "name": "Mrbysco"
+    },
+    {
+     "id": 8691716,
+     "name": "ShyNieke"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/311/84/256/256/637401177607519178.png",
+    "url": "https://media.forgecdn.net/avatars/311/84/637401177607519178.png"
+   },
+   "screenshots": [],
+   "mainFileId": 8906959,
+   "latestFilesIndexes": [
+    {
+     "gameVersion": "26.3",
+     "fileId": 8906959,
+     "filename": "JustEnoughProfessions-neoforge-26.3-130.0.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 88556,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.3",
+     "fileId": 8906958,
+     "filename": "JustEnoughProfessions-fabric-26.3-130.0.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 88556,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.2",
+     "fileId": 8282282,
+     "filename": "JustEnoughProfessions-neoforge-26.2-12.0.0.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 86297,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.2",
+     "fileId": 8282281,
+     "filename": "JustEnoughProfessions-fabric-26.2-12.0.0.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 86297,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 7966707,
+     "filename": "JustEnoughProfessions-fabric-26.1.2-11.0.2.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 83806,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 7966706,
+     "filename": "JustEnoughProfessions-neoforge-26.1.2-11.0.2.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 7966682,
+     "filename": "JustEnoughProfessions-fabric-1.21.1-4.0.5.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 77784,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.21.1",
+     "fileId": 7966681,
+     "filename": "JustEnoughProfessions-neoforge-1.21.1-4.0.5.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 77784,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.1.1",
+     "fileId": 7863358,
+     "filename": "JustEnoughProfessions-neoforge-26.1.1-11.0.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.1.1",
+     "fileId": 7863357,
+     "filename": "JustEnoughProfessions-fabric-26.1.1-11.0.1.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 83806,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.21.11",
+     "fileId": 7380599,
+     "filename": "JustEnoughProfessions-fabric-1.21.11-10.0.0.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 77784,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.21.11",
+     "fileId": 7380598,
+     "filename": "JustEnoughProfessions-neoforge-1.21.11-10.0.0.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 77784,
+     "modLoader": 6
+    }
+   ],
+   "dateModified": "2026-09-17T21:20:50.923Z",
+   "allowModDistribution": true
+  },
+  {
+   "id": 899386,
+   "gameId": 432,
+   "name": "Just Enough Breeding (JEBr)",
+   "slug": "justenoughbreeding",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/mc-mods/justenoughbreeding",
+    "wikiUrl": "",
+    "issuesUrl": "https://github.com/Christofmeg/JustEnoughBreeding/issues",
+    "sourceUrl": "https://github.com/Christofmeg/JustEnoughBreeding"
+   },
+   "summary": "JEI/REI/EMI plugin that displays breeding information",
+   "downloadCount": 57243142,
+   "classId": 6,
+   "categories": [
+    {
+     "id": 5191,
+     "name": "Utility & QoL",
+     "slug": "utility-qol"
+    },
+    {
+     "id": 426,
+     "name": "Addons",
+     "slug": "mc-addons"
+    },
+    {
+     "id": 423,
+     "name": "Map and Information",
+     "slug": "map-information"
+    },
+    {
+     "id": 411,
+     "name": "Mobs",
+     "slug": "world-mobs"
+    }
+   ],
+   "authors": [
+    {
+     "id": 101345595,
+     "name": "Christofmeg"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/862/389/256/256/638270817972208061.png",
+    "url": "https://media.forgecdn.net/avatars/862/389/638270817972208061.png"
+   },
+   "screenshots": [
+    {
+     "title": "Breeding",
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/1038/898/310/172/frog.png",
+     "url": "https://media.forgecdn.net/attachments/1038/898/frog.png"
+    },
+    {
+     "title": "Allay Duplication",
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/1354/864/310/172/allay-duplication-png.png",
+     "url": "https://media.forgecdn.net/attachments/1354/864/allay-duplication-png.png"
+    }
+   ],
+   "mainFileId": 9120022,
+   "latestFilesIndexes": [
+    {
+     "gameVersion": "26.3",
+     "fileId": 9120022,
+     "filename": "justenoughbreeding-neoforge-26.3-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 88556,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.3",
+     "fileId": 9120021,
+     "filename": "justenoughbreeding-fabric-26.3-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 88556,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.2",
+     "fileId": 9119732,
+     "filename": "justenoughbreeding-neoforge-26.2-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 86297,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.2",
+     "fileId": 9119731,
+     "filename": "justenoughbreeding-fabric-26.2-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 86297,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.1",
+     "fileId": 9115717,
+     "filename": "justenoughbreeding-neoforge-26.1-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.1.1",
+     "fileId": 9115717,
+     "filename": "justenoughbreeding-neoforge-26.1-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 9115717,
+     "filename": "justenoughbreeding-neoforge-26.1-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 6
+    },
+    {
+     "gameVersion": "26.1",
+     "fileId": 9115716,
+     "filename": "justenoughbreeding-fabric-26.1-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.1.1",
+     "fileId": 9115716,
+     "filename": "justenoughbreeding-fabric-26.1-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 9115716,
+     "filename": "justenoughbreeding-fabric-26.1-3.4.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 83806,
+     "modLoader": 4
+    },
+    {
+     "gameVersion": "1.20.1",
+     "fileId": 9067954,
+     "filename": "justenoughbreeding-forge-1.20.1-3.1.2.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 75125,
+     "modLoader": 1
+    },
+    {
+     "gameVersion": "1.20.1",
+     "fileId": 9067954,
+     "filename": "justenoughbreeding-forge-1.20.1-3.1.2.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 75125,
+     "modLoader": 6
+    }
+   ],
+   "dateModified": "2026-10-10T16:56:13.903Z",
+   "allowModDistribution": true
+  }
+ ],
+ "pagination": {
+  "index": 0,
+  "pageSize": 4,
+  "resultCount": 4,
+  "totalCount": 226
+ }
+}

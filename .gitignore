@@ -1,0 +1,30 @@
+# Сборка и зависимости
+node_modules/
+target/
+dist/
+build/
+.vite/
+coverage/
+installer/target/
+app/src-tauri/gen/schemas/*.local.json
+
+# Локальные файлы и секреты — никогда не в репозиторий
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*_key
+known_hosts*
+
+# Прочее
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
