@@ -1,0 +1,1075 @@
+// Типы моста UI ↔ Rust. Источник правды — docs/BRIDGE.md (сессия «Ядро Rust»).
+// Пока контракт не готов, здесь — ожидания интерфейса; расхождения
+// перечислены в docs/reports/ui.md. Имена команд — snake_case, аргументы — camelCase.
+
+import type { LoaderVersion } from '../logic/loaderVersions';
+import type { MemPlan } from '../logic/memory';
+export type { LoaderVersion, MemPlan };
+// Ворды, VORDA+, Мастерская, профиль, свой аватар — отдельный файл сессии «Мастерская и профиль»
+import type { ShopCommands, ChallengeRunState } from './shop';
+import type { WatchCommands } from './watch';
+import type { MonetizeCommands } from './monetize';
+import type { InviteLinkCommands } from './invite-links';
+import type { GuideCommands } from './guide';
+import type { ChatCommands } from './chat';
+import type { HostingCommands } from './hosting';
+import type { MigrateCommands } from './migrate';
+import type { GenesisCommands } from '../genesis/types';
+export * from './migrate';
+export * from './hosting';
+export * from './shop';
+export * from './watch';
+export * from './monetize';
+export * from './invite-links';
+export * from './chat';
+
+export type Effect = 'embers' | 'snow' | 'leaves' | 'sparks' | 'bubbles' | 'stars' | 'aurora' | 'none';
+export type Loader = 'Forge' | 'NeoForge' | 'Fabric' | 'Quilt' | 'Vanilla';
+export type Genre = 'rpg' | 'survival' | 'technology' | 'performance' | 'pokemon' | 'horror' | 'skyblock' | 'cozy' | 'other';
+export type Fit = 'good' | 'maybe' | 'bad' | 'unknown';
+export type Gfx = 'auto' | 'beauty' | 'balance' | 'low';
+export type Accent = 'copper' | 'patina' | 'amethyst' | 'frost';
+export type WindowSize = '1280x720' | '1366x768' | '1390x930' | '1440x900' | '1920x1080';
+
+export interface SystemInfo {
+  ramMb: number;
+  cpuName: string;
+  cpuThreads: number;
+  gpuName: string | null;
+  /** BRIDGE 1.7: ядро считает ПК слабым (RAM < 7,5 ГБ или меньше 4 потоков) */
+  weak?: boolean;
+  disks: { path: string; label: string; freeMb: number; totalMb: number }[];
+  /** Linux-порт: ОС лаунчера (старое ядро не присылает — значит Windows) */
+  platform?: 'windows' | 'linux';
+  /** Где хранится вход: DPAPI, Secret Service (GNOME Keyring/KWallet) или зашифрованный файл */
+  secretStorage?: 'dpapi' | 'secret-service' | 'encrypted-file' | 'unknown';
+  /** Не null — показать игроку (на Linux без хранилища ключей вход лежит в зашифрованном файле) */
+  secretWarning?: string | null;
+  /** L12: все видеокарты (встроенная и дискретная) */
+  gpus?: { name: string; vendor: string; vramMb: number; discrete: boolean }[];
+  /** L12: видеокарта для игры при автовыборе мощной; hybrid — встроенная + дискретная (нужен переключатель) */
+  gameGpu?: { name: string; discrete: boolean; hybrid: boolean; forced: boolean; note: string } | null;
+}
+
+export interface Preferences {
+  // Игра
+  storagePath: string;
+  memoryMb: number;
+  memoryAuto: boolean;
+  javaPath: string | null;
+  autoTune: boolean;
+  lowPcGame: boolean;
+  closeOnLaunch: boolean;
+  // Интерфейс
+  accent: Accent;
+  gfx: Gfx;
+  /** system — как в Windows; full — анимации всегда; reduced — всегда меньше движения */
+  motion: 'system' | 'full' | 'reduced';
+  keyHints: boolean;
+  /** Масштаб интерфейса, % (аудит: 100 / 115 / 130) — хранится у лаунчера, не в ядре */
+  uiScale?: 100 | 115 | 130;
+  /** Сезонная тема (зима 1.12–15.01): auto — по датам, on — всегда, off — выключена. Хранится у лаунчера. */
+  season?: 'auto' | 'on' | 'off';
+  windowSize: WindowSize;
+  clock24: boolean;
+  // Звук
+  sfx: boolean;
+  sfxVolume: number; // 0–100
+  music: boolean;
+  musicVolume: number; // 0–100
+  // Поведение
+  dnd: boolean;
+  sleepEnabled: boolean;
+  // Приватность
+  shareActivity: boolean;
+  usageStats: boolean;
+  cardEffects: boolean;
+  // Обновления
+  betaChannel: boolean;
+  // Первый запуск
+  onboarded: boolean;
+  likedGenres: Genre[];
+  /** BRIDGE 1.5: окно игры — на весь экран или в окне заданного размера (у сборки можно переопределить) */
+  gameFullscreen: boolean;
+  gameWidth: number;
+  gameHeight: number;
+  /** BRIDGE 1.7: FPS-бустер во всех сборках (у сборки можно включить или выключить отдельно) */
+  boost?: boolean;
+  /** L12: запускать игру на мощной (дискретной) видеокарте — ядро пишет настройку Windows для javaw.exe (по умолчанию да) */
+  discreteGpu?: boolean;
+}
+
+/** FPS-бустер (BRIDGE 1.7, ядро boost.rs): замер Nexus за первые 2 минуты в мире — медиана по запускам */
+export interface BoostSide {
+  avgFps: number;
+  low1: number;
+  runs: number;
+}
+export interface BoostReport {
+  before: BoostSide | null;
+  after: BoostSide | null;
+}
+/** Пульс сборки (docs/features/pulse.md, ядро pulse.rs): какой мод тормозил игру и что с этим сделать */
+export interface PulseModShare {
+  id: string;
+  jar: string;
+  /** доля времени кадра и тика сервера во время лагов, 0…1 */
+  frame: number;
+  tick: number;
+  kind: string;
+}
+export interface PulseCulprit {
+  id: string;
+  name: string;
+  file: string | null;
+  share: number;
+  percent: number;
+  /** frame — время кадра, tick — время тика сервера */
+  where: 'frame' | 'tick';
+  kind: string;
+  kindLabel: string;
+  /** mod — обычный; engine — рендер/оптимизация; library — библиотека; vorda — VORDA Nexus */
+  role: 'mod' | 'engine' | 'library' | 'vorda';
+  /** от него зависят — выключать нельзя */
+  requiredBy: string[];
+  clientOnly: boolean;
+}
+export interface PulseAction {
+  id: 'disable' | 'replace' | 'boost' | 'memory';
+  title: string;
+  detail: string;
+  primary: boolean;
+  file?: string;
+  to?: { modrinth: string; name: string; modId: string; versionId: string; version: string; why: string };
+  memoryMb?: number;
+  /** выключение мода, который может добавлять блоки в миры (лаунчер сохранит снимок мира) */
+  worldRisk?: boolean;
+}
+export interface PulseAdvice {
+  laggy: boolean;
+  enoughData: boolean;
+  lagSeconds: number;
+  fpsLagSeconds: number;
+  tpsLagSeconds: number;
+  avgFps: number;
+  normalFps: number;
+  minFps: number;
+  worstMspt: number;
+  gcShare: number;
+  gpuShare: number;
+  culprit: PulseCulprit | null;
+  actions: PulseAction[];
+  explain: string;
+  aiPrompt: string;
+}
+export interface PulseSession {
+  at: string;
+  minutes: number;
+  avgFps: number;
+  normalFps: number;
+  minFps: number;
+  avgMspt: number;
+  fpsLagSeconds: number;
+  tpsLagSeconds: number;
+  laggy: boolean;
+  top: PulseModShare | null;
+  kinds: Record<string, number>;
+  applied: PulseAction['id'] | null;
+}
+export interface PulseStatus {
+  report: { updatedAt: string; sessionSeconds: number; overheadPct: number; samples: { render: number; server: number }; modVersion: string } | null;
+  advice: PulseAdvice | null;
+  history: PulseSession[];
+  /** карточка после игры ждёт игрока */
+  card: boolean;
+  canUndo: boolean;
+}
+export interface PulseApplied {
+  ok: boolean;
+  message: string;
+  snapshotId: string;
+  verdict?: string;
+}
+/** Событие после игры с лагами */
+export interface PulseEvent {
+  slug: string;
+  lagSeconds: number;
+  top: PulseModShare | null;
+}
+
+export interface BoostStatus {
+  global: boolean;
+  /** у сборки: on | off | inherit (как в общих) */
+  pack: 'on' | 'off' | 'inherit';
+  enabled: boolean;
+  /** off — выключен; ready — включится при запуске; measuring — меряем «до»; active — работает; disabled — выключили сами */
+  state: 'off' | 'ready' | 'measuring' | 'active' | 'disabled';
+  /** почему выключили сами: slower — стало медленнее, crash — игра вылетела */
+  reason: 'slower' | 'crash' | null;
+  mods: string[];
+  skipped: string[];
+  report: BoostReport;
+}
+
+/** Испытания VORDA на серверах VORDA (docs/quests/CHALLENGES.md, сайт: GET challenges) */
+export interface ChallengeItem {
+  id: string;
+  kind: string;
+  title: string;
+  text: string;
+  rank: string;
+  limitMinutes: number;
+  players: number;
+  reward: number;
+  /** сколько ещё дадут на этой неделе (раз в неделю за испытание) */
+  rewardThisWeek: number;
+  /** твой лучший результат и рекорд недели: время в мс или очки */
+  best: { timeMs?: number; score?: number } | null;
+  record: { timeMs?: number; score?: number; nickname?: string } | null;
+}
+export interface ChallengesBoard {
+  enabled: boolean;
+  server: string | null;
+  week: string;
+  items: ChallengeItem[];
+  caps: { weekly: number; left: number } | null;
+}
+
+/* ---------- Аккаунты ---------- */
+export interface VordaAccount {
+  id: string;
+  nick: string;
+  email: string;
+  avatar: AvatarId;
+  level: number;
+  plus: boolean;
+}
+export type AvatarId = 'traveler' | 'knight' | 'mage' | 'fox' | 'creeper' | 'ender';
+
+export type GameAccountKind = 'microsoft' | 'elyby' | 'offline';
+export interface GameAccount {
+  id: string;
+  kind: GameAccountKind;
+  name: string;
+  uuid: string;
+  skinUrl: string | null;
+  /** Скин «Алекс» (тонкие руки). */
+  slim: boolean;
+  capeUrl: string | null;
+  active: boolean;
+  /** Вход устарел — нужно войти заново. */
+  stale: boolean;
+}
+/** Код ошибки входа игрового аккаунта (BRIDGE §12). Кнопки-действия — в lib/logic/gameAuth.ts. */
+export type GameAuthFailureCode =
+  | 'config'
+  | 'not-approved'
+  | 'no-xbox'
+  | 'child'
+  | 'age-check'
+  | 'region'
+  | 'no-license'
+  | 'no-profile'
+  | 'declined'
+  | 'expired'
+  | 'invalid'
+  | 'totp'
+  | 'banned'
+  | 'rate-limit'
+  | 'network'
+  | 'server';
+export interface GameAuthStatus {
+  /** false — client id Microsoft не задан в сборке: «Вход Microsoft скоро». */
+  microsoftReady: boolean;
+  elybyReady: boolean;
+}
+export type MsPoll =
+  | { state: 'pending' }
+  | { state: 'expired' }
+  | { state: 'failed'; error: string; code: GameAuthFailureCode }
+  | { state: 'done'; account: GameAccount };
+export type ElyLoginResult = { ok: true; account: GameAccount } | { ok: false; error: string; code: GameAuthFailureCode };
+
+/** Код ошибки входа. Тексты и кнопки-действия — в lib/logic/auth.ts. */
+export type AuthErrorCode =
+  | 'bad_credentials'
+  | 'email_not_found'
+  | 'email_taken'
+  | 'email_invalid'
+  | 'code_invalid'
+  | 'code_expired'
+  | 'link_already_used'
+  | 'nick_taken'
+  | 'nick_invalid'
+  | 'password_weak'
+  | 'rate_limited'
+  | 'offline'
+  | 'server';
+
+/** message — готовый текст ядра на русском (BRIDGE: ошибки уже человеческие); если есть, показываем его */
+export type AuthResult = { ok: true; account: VordaAccount } | { ok: false; code: AuthErrorCode; retryAfter?: number; message?: string };
+export type StepResult = { ok: true } | { ok: false; code: AuthErrorCode; retryAfter?: number; message?: string };
+export interface DeviceCode {
+  userCode: string;
+  verifyUrl: string;
+  expiresIn: number;
+  interval: number;
+  /** Вход Microsoft без своего client id (L20): ядро открыло окно login.live.com, кода и ссылки нет. */
+  window?: boolean;
+}
+export type DevicePoll = { state: 'pending' } | { state: 'expired' } | { state: 'done'; account: VordaAccount };
+
+/* ---------- Каталог ---------- */
+export interface PackSummary {
+  id: string;
+  name: string;
+  phrase: string; // одна фраза до 90 знаков
+  genres: Genre[];
+  loader: Loader;
+  version: string;
+  versions: string[];
+  modCount: number | null;
+  ru: boolean;
+  cover: string | null;
+  author: string;
+  downloads: number | null;
+  effect: Effect;
+  minRamMb: number | null;
+  installable: boolean;
+  friendsPlaying: FriendRef[];
+  /** Оценка ядра «потянет ли ПК»; если нет — считаем сами (logic/filters fitFor) */
+  fit?: Fit;
+}
+export interface FriendRef {
+  id: string;
+  nick: string;
+  avatar: AvatarId;
+  /** свой аватар друга (https://playvorda.ru/api/avatars/<hash>.png); нет — встроенный */
+  avatarUrl?: string | null;
+}
+export type Sort = 'popular' | 'new' | 'name' | 'fit';
+export interface CatalogFilters {
+  genres: Genre[];
+  version: string | null;
+  loader: Loader | null;
+  fitsMyPc: boolean;
+  withFriends: boolean;
+}
+export interface CatalogQuery {
+  text: string;
+  filters: CatalogFilters;
+  sort: Sort;
+  offset: number;
+  limit: number; // 48
+}
+export interface CatalogPage {
+  items: PackSummary[];
+  total: number;
+  offset: number;
+}
+export interface PackDetail extends PackSummary {
+  description: string;
+  gallery: string[];
+  doList: string[]; // «что делать в сборке» — только если есть в данных
+  mods: string[];
+  modsVerified: boolean;
+  sizeMb: number | null;
+}
+export interface AiPick {
+  pack: PackSummary;
+  reason: string;
+  /** L25: значки «почему» — иконка и 1–2 слова (вместо абзаца) */
+  badges?: { icon: string; label: string }[];
+}
+/** L25: ответы карточками «Подобрать с VORDA AI» — без ввода текста; note — необязательное «Хочешь уточнить?» */
+export interface AiPickAnswers {
+  play: ('magic' | 'tech' | 'adventure' | 'bosses' | 'survival' | 'cozy' | 'horror' | 'space' | 'skyblock' | 'pokemon')[];
+  with: 'solo' | 'duo' | 'group';
+  difficulty: 'calm' | 'medium' | 'hard';
+  size: 'light' | 'big';
+  note?: string;
+}
+
+/* ---------- Библиотека ---------- */
+export interface BlockedFile {
+  name: string;
+  fileName: string;
+  website: string | null;
+  /** mods | resourcepacks | shaderpacks | saves */
+  folder: string;
+}
+export type InstanceState = 'ready' | 'installing' | 'update' | 'error' | 'running';
+export interface Instance {
+  slug: string;
+  packId: string | null;
+  name: string;
+  phrase: string;
+  loader: Loader;
+  version: string;
+  /** Версия загрузчика (null — ванильная или неизвестна) */
+  loaderVersion: string | null;
+  modCount: number | null;
+  cover: string | null;
+  effect: Effect;
+  state: InstanceState;
+  progress: number | null; // 0–1 при установке
+  error: string | null;
+  /** Файлы, которые автор запретил раздавать, а замены на Modrinth нет: скачать вручную (жалоба игрока, 22.11).
+   * Ядро убирает файл из списка, как только он лежит в своей папке. */
+  blocked?: BlockedFile[];
+  playMinutes: number;
+  lastPlayed: number | null; // мс
+  worlds: WorldSave[];
+  memoryMb: number | null; // null — авто
+  favorite: boolean;
+  /** Сводка последней проверки совместимости от ядра (null — ещё не проверялась) */
+  verify?: { level: 'ok' | 'warning' | 'fatal'; fatal: number; warnings: number } | null;
+  /** Предупреждение при создании: «не удалось проверить версию загрузчика (нет сети)» */
+  warning?: string | null;
+}
+export interface WorldSave {
+  id: string;
+  name: string;
+  lastPlayed: number | null;
+  mode: string;
+}
+export type ContentKind = 'mod' | 'shader' | 'resourcepack';
+export interface ContentItem {
+  id: string;
+  /** id мода из jar (для зависимостей и дублей) */
+  modId?: string | null;
+  kind: ContentKind;
+  name: string;
+  file: string;
+  enabled: boolean;
+  requires: string[];
+  conflicts: string[];
+}
+/* ---------- Совместимость сборки (вердикт) ---------- */
+export type Severity = 'fatal' | 'warning' | 'info';
+export type IssueFix =
+  | { kind: 'install_mod'; label: string; modId: string }
+  | { kind: 'disable_mod'; label: string; file: string }
+  | { kind: 'remove_file'; label: string; file: string }
+  | { kind: 'loader_settings'; label: string }
+  | { kind: 'repair'; label: string };
+export interface Issue {
+  id: string;
+  severity: Severity;
+  kind: 'missing' | 'conflict' | 'duplicate' | 'wrong_loader' | 'loader' | 'memory' | 'other';
+  title: string; // «Не хватает мода EMI»
+  detail: string; // что сломается и что сделать
+  mods: string[];
+  fix: IssueFix | null;
+}
+/** ok — «Готова к запуску», warning — «Может не запуститься», fatal — «Не запустится» (только по ядру) */
+export interface Verdict {
+  level: 'ok' | 'warning' | 'fatal';
+  issues: Issue[];
+  checkedAt: number;
+}
+/** Сырой отчёт ядра о содержимом (BRIDGE content_check) */
+export interface ContentIssues {
+  missing: { modId: string; requiredBy: string[] }[];
+  /** severity — с ядра 1.3: мягкий конфликт Fabric (conflicts) — warning, жёсткий (breaks) — fatal */
+  conflicts: { a: string; b: string; reason: string; severity?: 'fatal' | 'warning' }[];
+  duplicates: { modId: string; files: string[] }[];
+  wrongLoader?: { file: string; name: string; loader: string }[];
+}
+export interface ModHit {
+  source: { kind: 'modrinth'; projectId: string } | { kind: 'curseforge'; projectId: number };
+  name: string;
+  summary: string;
+  icon: string | null;
+  downloads: number | null;
+}
+export interface ModInstallResult {
+  ok: boolean;
+  added: string[];
+  skipped: string[];
+  missing: string[];
+  wrongLoader: string[];
+  conflicts: string[];
+  message: string;
+  /** Проблемы совместимости: при fatal ядро откатило всё добавленное */
+  issues?: Issue[];
+}
+
+export type ToggleResult =
+  | { ok: true; changed: string[] }
+  | { ok: false; reason: 'requires'; missing: string[] }
+  | { ok: false; reason: 'required_by'; dependents: string[] }
+  | { ok: false; reason: 'conflict'; with: string[] };
+export interface Snapshot {
+  id: string;
+  label: string;
+  kind: 'auto' | 'manual' | 'safe';
+  createdAt: number;
+  sizeMb: number;
+}
+export interface InstanceSettings {
+  memoryMb: number | null;
+  javaPath: string | null;
+  jvmArgs: string;
+  autoTune: boolean;
+  lowPc: boolean;
+  link: boolean;
+  effect: Effect;
+  /** Волна 3: полный экран у этой сборки; default — как в общих настройках */
+  fullscreen: 'default' | 'on' | 'off';
+  /** 0 — как в общих настройках */
+  gameWidth: number;
+  gameHeight: number;
+}
+export type Folder = 'root' | 'mods' | 'saves' | 'logs' | 'screenshots' | 'config';
+export interface InstallProgress {
+  id: string;
+  name: string;
+  progress: number; // 0–1
+  speedKbs: number | null;
+  stage: string;
+  paused: boolean;
+  done: boolean;
+  error: string | null;
+  /** Тихая строка статуса: «Качаем через зеркало VORDA…». Кнопок «Повторить» нет — ядро повторяет само */
+  note: string | null;
+  /** Проверка совместимости сразу после установки: fatal не отменяет установку, но запуск заблокирован */
+  verdict?: Verdict | null;
+}
+
+/* ---------- Игра ---------- */
+export type GameState =
+  | { state: 'idle' }
+  /** L13: phase — этап ядра (GameEvent.phase), done/total — счётчик внутри этапа; bytes/bytesTotal — если ядро их пришлёт (скорость в МБ/с) */
+  | { state: 'preparing'; slug: string; stage: string; progress: number; launchId?: string; phase?: string; done?: number; total?: number; bytes?: number; bytesTotal?: number }
+  | { state: 'running'; slug: string; startedAt: number; launchId?: string; notice?: string | null }
+  | { state: 'crashed'; slug: string; summary: string; reason?: 'mods' | 'java' | 'opengl' | 'download' | 'other'; verdict?: Verdict; launchId?: string };
+
+/* ---------- Миры ---------- */
+export interface World {
+  id: string;
+  name: string;
+  kind: 'vorda' | 'cloud' | 'local';
+  phrase: string;
+  address: string | null;
+  packId: string | null;
+  cover: string | null;
+  online: number | null; // null — нет API, не показываем
+  maxOnline: number | null;
+  since: string | null; // «с какого года идёт история»
+}
+
+/* ---------- Друзья ---------- */
+export type Presence = 'online' | 'playing' | 'away' | 'offline';
+export interface Friend extends FriendRef {
+  presence: Presence;
+  activity: string | null; // «Играет в Immortal»
+  packId: string | null;
+  joinable: boolean;
+  lastSeen: number | null;
+  /** Кого пускает его открытый мир: 'licensed' — только с лицензией (в сборке нет VORDA Nexus); null — не знаем */
+  linkGuests?: 'any' | 'licensed' | null;
+  /** Чем друг заходит в Minecraft (сайт: mcType/mcName у принятых друзей); null — не знаем */
+  playingAs?: { kind: 'microsoft' | 'elyby' | 'vorda'; name: string } | null;
+}
+export interface FriendRequest extends FriendRef {
+  incoming: boolean;
+  sentAt: number;
+}
+export interface Lobby {
+  id: string;
+  title: string;
+  packId: string;
+  packName: string;
+  host: FriendRef;
+  slots: number;
+  members: number;
+  lang: 'ru' | 'any';
+  voice: boolean;
+  note: string;
+}
+export interface Invite {
+  id: string;
+  from: FriendRef;
+  packId: string;
+  packName: string;
+  world: string | null;
+  expiresAt: number;
+}
+
+/* ---------- Профиль ---------- */
+export interface Achievement {
+  id: string;
+  title: string;
+  text: string;
+  done: boolean;
+  progress: number | null;
+}
+export interface Profile {
+  account: VordaAccount;
+  streakDays: number; // «Костёр»
+  streakBest: number;
+  achievements: Achievement[];
+  wordBalance: number; // ворды, 1 = 1 ₽
+}
+export type QuestTier = 'common' | 'rare' | 'epic' | 'legendary' | 'mythic';
+/** Правила мира задания (docs/quests/README.md): их проверяет сервер по файлам мира */
+export interface QuestRules {
+  hardcore?: boolean;
+  difficulty?: 'normal' | 'hard';
+  deaths?: number;
+  maxMinutes?: number;
+  forbid?: string[];
+  flags?: string[];
+  preset?: 'amplified' | 'large_biomes' | 'superflat';
+  players?: number;
+}
+export interface Quest {
+  id: string;
+  title: string;
+  progress: number;
+  goal: number;
+  reward: number;
+  claimed: boolean;
+  /** Каталог заданий (docs/quests): уровень, подсказка, сборка, правила, совместное, шаг цепочки, испытание недели */
+  tier?: QuestTier;
+  text?: string | null;
+  category?: string | null;
+  pack?: { id: string; name: string } | null;
+  rules?: QuestRules | null;
+  coop?: boolean;
+  chain?: { id?: string; title: string; step: number; of: number } | null;
+  /** Сколько даёт уровень; reward — сколько даст сейчас (меньше — упёрлись в недельный лимит вордов за задания) */
+  tierReward?: number | null;
+  /** Недельный лимит вордов за все задания недели — одиночные миры и социальные (15 в неделю на аккаунт, аудит R2-5).
+   *  Имя поля у сайта прежнее — solo. */
+  solo?: { cap: number; paid: number; left: number } | null;
+  challenge?: boolean;
+  /** расстояние: прогресс в единицах статистики, показывать делённым на show с подписью unit */
+  unit?: string | null;
+  show?: number | null;
+  /** 24.11 (docs/QUESTS-PLAN.md): world — мир задания на ПК (лаунчер поднимает сервер заданий), social — друзья/«Костёр» */
+  kind?: 'world' | 'social' | null;
+  /** номер задания недели у сайта — его ждёт quest_start */
+  slot?: number | null;
+  /** режим мира: light | vanilla | hardcore, подпись и пояснение от сайта */
+  mode?: string | null;
+  modeName?: string | null;
+  modeText?: string | null;
+  /** мир этого задания (если уже создан): статус, причина паузы, можно ли создать заново */
+  world?: QuestWorld | null;
+  /** 26.11: своя закреплённая сборка задания — лаунчер ставит её сам отдельным экземпляром */
+  build?: { name: string; version: string; minecraft: string; loader: string; size: number } | null;
+  /** этапы модового задания: что сделать, подсказка, сколько сделано (по проверенному отчёту мира) */
+  stages?: QuestStage[] | null;
+  /** чем готовиться */
+  prep?: string | null;
+  /** 27.11: подсказка «где искать, что делать» (сайт, lib/quest-curation.mjs) */
+  hint?: string | null;
+  /** стартовый набор, который выдаст сервер мира при первом входе */
+  starter?: { item: string; count: number }[] | null;
+}
+export interface QuestStage {
+  title: string;
+  hint: string;
+  goal: number;
+  value: number;
+  done: boolean;
+  current: boolean;
+}
+export interface QuestWorld {
+  status: string;
+  pauseReason: string | null;
+  canRestart: boolean;
+}
+/** Ход «Играть задание» (ядро quest_start / событие vorda:quest, docs/QUESTS-PLAN.md) */
+export interface QuestRun {
+  slot: number;
+  title: string;
+  mode: string;
+  /** preparing | server | playing | finished | failed */
+  phase: string;
+  step: string;
+  progress?: { progress?: number; goal?: number; done?: boolean; status?: string; pauseReason?: string | null } | null;
+  error?: string;
+  needEula?: boolean;
+}
+export interface CosmeticItem {
+  id: string;
+  slot: 'skin' | 'cape' | 'wings' | 'head' | 'aura' | 'pet' | 'emote';
+  name: string;
+  price: number;
+  owned: boolean;
+  preview: string | null;
+}
+
+/* ---------- VORDA AI ---------- */
+export interface AiAction {
+  id: string;
+  kind: 'set_memory' | 'repair' | 'disable_mod' | 'open_folder' | 'install' | 'open_page';
+  title: string; // «Поставить 8 ГБ»
+  detail: string; // что именно изменится
+  undoable: boolean;
+  payload: Record<string, unknown>;
+}
+export interface AiReply {
+  /** Ответ текстом (показ, если ui нет или ui.v≠1) */
+  text: string;
+  /** Действия ядра с подтверждением и откатом (память, починка, выключить мод, папка логов) */
+  actions: AiAction[];
+  /** Ответ блоками, схема v1 (ai/BLOCKS.md) — как пришёл; проверка и показ — logic/aiBlocks.ts */
+  ui?: unknown;
+}
+export interface ApplyResult {
+  ok: boolean;
+  message: string;
+  undoToken: string | null;
+}
+export interface CrashReport {
+  slug: string;
+  packName: string;
+  /** Причина одной строкой: «Не хватило памяти» */
+  title: string;
+  at: number;
+  summary: string;
+  cause: string;
+  fixes: AiAction[];
+}
+
+/* ---------- Уведомления ---------- */
+export interface AppNotification {
+  id: string;
+  kind: 'system' | 'friend' | 'install' | 'update' | 'quest';
+  title: string;
+  text: string;
+  at: number;
+  read: boolean;
+  action?: { label: string; route: string };
+}
+
+/* ---------- Карта команд ---------- */
+/* ---------- Волна 3: оптимизация, «Исправить с VORDA AI», пати ---------- */
+export type OptimizeLevel = 'light' | 'balanced' | 'max';
+/** BRIDGE 1.5 OptimizeReport: что поставлено, что пропущено (несовместимо), что выключено, какие настройки игры и JVM */
+export interface OptimizeReport {
+  level: OptimizeLevel;
+  added: string[];
+  skipped: string[];
+  disabled: string[];
+  options: Record<string, string>;
+  configs: string[];
+  jvm: string | null;
+  verdict: Verdict | null;
+  message: string;
+}
+/** Последняя оптимизация сборки (помнит интерфейс: ядро хранит только снимок для отката) */
+export interface OptimizeState {
+  applied: OptimizeLevel | null;
+  at: number | null;
+  report: OptimizeReport | null;
+}
+/** Прогресс долгой операции над сборкой (BRIDGE vorda:job kind optimize/fix) */
+export interface PackJob {
+  slug: string;
+  kind: 'optimize' | 'fix';
+  step: string | null;
+  done: number;
+  total: number;
+  finished: boolean;
+}
+
+export type FixPhase = 'analyze' | 'plan' | 'apply' | 'verify' | 'done' | 'failed';
+export interface FixStep {
+  id: string;
+  title: string;
+  why: string;
+}
+export interface FixPlan {
+  planId: string;
+  /** fixable — всё чиним; partial — часть; nothing — нечего чинить; unknown — причина не найдена */
+  outcome: 'fixable' | 'partial' | 'nothing' | 'unknown';
+  title: string;
+  explain: string;
+  steps: FixStep[];
+  /** Шаги вне лаунчера: «обнови драйвер видеокарты» */
+  manual: string[];
+  /** L11: шаги VORDA AI, которые ядро не выполнит (сухой прогон): что, почему и что сделать вместо */
+  skipped?: { title: string; why: string; next: string }[];
+}
+export interface FixProgress {
+  planId: string;
+  stepId: string;
+  state: 'running' | 'done' | 'failed' | 'skipped';
+  message?: string;
+}
+export interface FixResult {
+  ok: boolean;
+  undoId: string | null;
+  verdict: Verdict | null;
+  message: string;
+  /** Шаги, которые ядро не смогло выполнить (ok:false), и запасной вариант сайта для них (обычно «выключить мод») */
+  failed?: { stepId: string; message: string; fallback: { title: string; why: string } | null }[];
+}
+
+export type PartyTarget =
+  | { kind: 'pack'; slug: string; name: string }
+  | { kind: 'world'; slug: string; name: string; worldId: string; worldName: string }
+  | { kind: 'new_world'; slug: string; name: string; worldName: string };
+export interface PartyMember extends FriendRef {
+  state: 'host' | 'invited' | 'joined' | 'ready' | 'declined';
+}
+export interface Party {
+  id: string;
+  target: PartyTarget;
+  members: PartyMember[];
+  state: 'gathering' | 'starting' | 'started';
+}
+
+/** «Открыть мир друзьям» (BRIDGE §13 link_open_world). retry — один клик сейчас не сработал:
+ * игрок открывает мир сам (Esc → «Открыть для сети»), ядро опубликует его друзьям. askLink — Link выключен у сборки */
+/** Кто может зайти в твой Link-мир (BRIDGE 1.6): друзья без лицензии — только если в сборке есть VORDA Nexus */
+export interface LinkGuests {
+  guests: 'any' | 'licensed';
+  /** Nexus в сборке нет, но подходит — показать «Добавить VORDA Nexus» */
+  nexusOffer: boolean;
+  slug: string | null;
+  /** Кроссплей: адрес для друзей с Bedrock («playvorda.ru:19132»), когда мир открыт и для них (ванилла версии Geyser) */
+  bedrock?: string | null;
+}
+export type OpenWorldReply = { ok: true; address: string } | { ok: false; error: string; retry: boolean; askLink: boolean };
+/** Опознание сборки (ядро link/identity.rs): cf-<id>/mr-<id> — CurseForge/Modrinth, local-… — своя, иначе каталог VORDA */
+export interface PackIdentity {
+  catalogId: string;
+  releaseId: string;
+  name: string;
+  minecraft: string;
+  loader: string;
+}
+/** VORDA Nexus в сборке (BRIDGE 1.14, 22.11): выбор игрока и нужно ли спросить перед запуском */
+export type NexusMode = 'ask' | 'on' | 'off';
+export interface NexusChoice {
+  mode: NexusMode;
+  /** для версии Minecraft и загрузчика сборки Nexus есть */
+  fits: boolean;
+  installed: boolean;
+  /** показать окно «Ставить VORDA Nexus?» до запуска */
+  ask: boolean;
+}
+
+/* ---------- Ссылки на сборки (docs/ideas/pack-links.md) ---------- */
+/** Ссылка, с которой открыли лаунчер (vorda://…). Игрок её не видит: делится https-ссылкой playvorda.ru */
+export type DeepLink = { kind: 'pack'; id: string } | { kind: 'invite'; code: string } | { kind: 'join'; server: string } | { kind: 'link'; code: string } | { kind: 'share'; code: string };
+export interface ShareResult {
+  url: string;
+  /** Моды, добавленные файлом: в ссылку не попали — друг поставит их сам */
+  manual: string[];
+}
+export interface SharedPack {
+  code: string;
+  name: string;
+  minecraft: string;
+  loader: Loader;
+  catalogId: string | null;
+  items: { name: string; kind: ContentKind; source: 'modrinth' | 'curseforge'; projectId: string }[];
+}
+
+export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands {
+  system_info: [void, SystemInfo];
+  read_preferences: [void, Preferences];
+  save_preferences: [{ prefs: Preferences }, Preferences];
+
+  auth_session: [void, VordaAccount | null];
+  auth_last_nick: [void, string | null];
+  auth_login: [{ email: string; password: string }, AuthResult];
+  /** Отправляет почту, ник, пароль и согласие — сайт присылает код */
+  auth_register_start: [{ email: string; nick: string; password: string; consent: boolean }, StepResult];
+  auth_register_resend: [{ email: string }, StepResult];
+  auth_register_confirm: [{ email: string; code: string }, AuthResult];
+  auth_device_start: [void, DeviceCode];
+  auth_device_poll: [void, DevicePoll];
+  auth_sign_out: [void, void];
+  auth_reset_link: [void, string];
+
+  game_accounts: [void, GameAccount[]];
+  game_account_add_offline: [{ name: string }, GameAccount];
+  game_account_microsoft_start: [void, DeviceCode];
+  game_account_microsoft_poll: [void, MsPoll];
+  game_account_microsoft_cancel: [void, void];
+  game_account_status: [void, GameAuthStatus];
+  game_account_elyby_login: [{ login: string; password: string; totp?: string }, ElyLoginResult];
+  game_account_select: [{ id: string }, GameAccount[]];
+  game_account_remove: [{ id: string }, GameAccount[]];
+
+  catalog_query: [{ query: CatalogQuery }, CatalogPage];
+  catalog_pack: [{ id: string }, PackDetail | null];
+  catalog_recommend: [{ limit: number }, PackSummary[]];
+  catalog_ai_pick: [{ prompt: string; answers?: AiPickAnswers }, AiPick[]];
+  catalog_versions: [void, string[]];
+
+  library_list: [void, Instance[]];
+  instance_content: [{ slug: string }, ContentItem[]];
+  instance_toggle_content: [{ slug: string; id: string; on: boolean }, ToggleResult];
+  instance_verify: [{ slug: string }, Verdict];
+  instance_fix: [{ slug: string; fix: IssueFix }, { ok: boolean; message: string }];
+  instance_add_files: [{ slug: string; kind: ContentKind; paths: string[] }, { ok: boolean; added: string[]; message: string }];
+  mod_search: [{ slug: string; query: string }, ModHit[]];
+  instance_install_mod: [{ slug: string; source: ModHit['source'] }, ModInstallResult];
+  instance_snapshots: [{ slug: string }, Snapshot[]];
+  instance_snapshot_create: [{ slug: string; label: string }, Snapshot];
+  instance_snapshot_restore: [{ slug: string; id: string }, void];
+  instance_settings: [{ slug: string }, InstanceSettings];
+  instance_settings_save: [{ slug: string; settings: InstanceSettings }, InstanceSettings];
+  instance_repair: [{ slug: string }, void];
+  instance_update: [{ slug: string }, void];
+  instance_russify: [{ slug: string }, void];
+  instance_share: [{ slug: string }, ShareResult];
+  deep_link_pending: [void, DeepLink | null];
+  world_open_friends: [void, OpenWorldReply];
+  link_guests: [void, LinkGuests | null];
+  /** Статус для друзей (POST presence): занятие из списка сайта и кого пускает открытый мир */
+  presence_set: [{ activity: string | null; linkGuests?: 'any' | 'licensed' | null; world?: { server: string; slug: string } | null }, void];
+  nexus_enable: [{ slug: string }, { ok: boolean; installed: boolean; restart: boolean; message: string }];
+  /** без mode — прочитать выбор; с mode — записать (окно перед запуском, «Настройки сборки») */
+  nexus_choice: [{ slug: string; mode?: NexusMode }, NexusChoice];
+  /** Что за сборка (как у «Войти к другу»): id каталога и выпуска, версия, загрузчик; null — не опознать */
+  pack_identity: [{ slug: string }, PackIdentity | null];
+  boost_status: [{ slug: string }, BoostStatus];
+  /** без slug — общий переключатель (ответ {global}); со slug — сборка: true / false / null «как в общих» */
+  boost_set: [{ slug?: string | null; on?: boolean | null }, BoostStatus | { global: boolean }];
+  boost_report: [{ slug: string }, BoostReport];
+  /** Внутренние флаги ядра: pulse — Пульс сборки (по умолчанию выключен, %APPDATA%/ru.playvorda.launcher/labs.json) */
+  labs_get: [void, { pulse: boolean }];
+  pulse_status: [{ slug: string }, PulseStatus];
+  /** action — id из advice.actions; ядро само решает, что менять */
+  pulse_apply: [{ slug: string; action: PulseAction['id'] }, PulseApplied];
+  pulse_undo: [{ slug: string }, string];
+  pulse_dismiss: [{ slug: string }, void];
+  shared_pack_get: [{ code: string }, SharedPack];
+  shared_pack_install: [{ code: string }, { slug: string }];
+  instance_open_folder: [{ slug: string; folder: Folder }, void];
+  instance_delete: [{ slug: string }, void];
+  instance_create_vanilla: [{ version: string; loader: Loader; loaderVersion: string | null }, Instance];
+  minecraft_versions: [void, string[]];
+  /** Новейшая стабильная версия каждого загрузчика под версию Minecraft (null — загрузчика нет) */
+  /** Версии загрузчика для версии Minecraft: рекомендуемая, последняя, бета (BRIDGE loader_version_list) */
+  loader_version_list: [{ minecraft: string; loader: Exclude<Loader, 'Vanilla'> }, LoaderVersion[]];
+  /** Сменить версию загрузчика своей сборки; при fatal-вердикте ядра не применяется */
+  /** unlink — «отвязать от каталога»: нужно, чтобы сменить загрузчик у сборки из каталога (BRIDGE 1.4) */
+  instance_set_loader: [{ slug: string; loaderVersion: string; unlink?: boolean }, { ok: boolean; message: string; verdict: Verdict | null }];
+  /** План памяти для настроек без конкретной сборки и для карточки каталога */
+  memory_preview: [{ modCount: number; catalogId?: string }, MemPlan];
+  /** План памяти ядра: сколько реально уйдёт в -Xmx */
+  instance_memory_plan: [{ slug: string }, MemPlan];
+  /** configured=false — канал обновлений ещё не опубликован: показываем «Проверка обновлений появится позже» */
+  app_check_update: [void, AppUpdate];
+  /** Обновление скачано — запустить установщик (дождётся выхода и откроет новую версию) и выйти */
+  app_update_restart: [void, void];
+  storage_move: [{ drive: string }, { ok: boolean; root: string; message: string }];
+  instance_add_server: [{ address: string; version: string; loader: Loader; loaderVersion: string | null }, Instance];
+  instance_import: [{ path: string }, Instance];
+
+  install_pack: [{ id: string }, void];
+  install_cancel: [{ id: string }, void];
+  install_pause: [{ id: string; paused: boolean }, void];
+  installs: [void, InstallProgress[]];
+
+  /** force — «Запустить всё равно» при вердикте «Не запустится» */
+  launch: [{ slug: string; world: string | null; force?: boolean; newWorld?: boolean }, void];
+  game_state: [void, GameState];
+  game_stop: [void, void];
+
+  worlds_list: [void, World[]];
+
+  friends_list: [void, Friend[]];
+  friend_requests: [void, FriendRequest[]];
+  friend_request_answer: [{ id: string; accept: boolean }, void];
+  friend_add: [{ nick: string }, StepResult];
+  friend_invite: [{ friendId: string; slug: string }, void];
+  friend_join: [{ friendId: string }, { slug: string | null }];
+  friend_report: [{ friendId: string; reason: string }, void];
+  invite_answer: [{ id: string; accept: boolean }, void];
+  party_lobbies: [void, Lobby[]];
+  party_join: [{ id: string }, void];
+
+  profile_get: [void, Profile];
+  profile_set_avatar: [{ avatar: AvatarId }, Profile];
+  quests_week: [void, Quest[]];
+  cosmetics: [void, CosmeticItem[]];
+  cosmetics_equip: [{ id: string }, void];
+
+  ai_ask: [{ message: string; slug: string | null; history?: { role: 'user' | 'assistant'; text: string }[]; mode?: 'chat' | 'crash' }, AiReply];
+  /** «Полная сборка» по жанрам (OWNER 23.11): находки VORDA AI сверх основы лаунчера (сайт: режим build, <pick full>) */
+  ai_full_pack: [{ request: string }, { mods: { name: string; slug: string; why: string }[] }];
+  ai_apply: [{ action: AiAction }, ApplyResult];
+  ai_undo: [{ token: string }, ApplyResult];
+  ai_fix_plan: [{ slug: string; fromCrash: boolean }, FixPlan];
+  ai_fix_apply: [{ slug: string; planId: string }, FixResult];
+  ai_fix_undo: [{ slug: string; undoId: string }, { ok: boolean; message: string }];
+  /** Применить запасные варианты сайта для не прошедших шагов */
+  ai_fix_fallback: [{ slug: string; planId: string; stepIds: string[] }, FixResult];
+
+  pack_optimize_state: [{ slug: string }, OptimizeState];
+  pack_optimize: [{ slug: string; level: OptimizeLevel; disableHeavy: boolean }, OptimizeReport];
+  pack_optimize_undo: [{ slug: string }, { ok: boolean; message: string }];
+
+  party_current: [void, Party | null];
+  party_create: [{ target: PartyTarget }, Party];
+  party_invite: [{ partyId: string; friendIds: string[] }, Party];
+  party_start: [{ partyId: string }, void];
+  party_leave: [{ partyId: string }, void];
+
+  window_fullscreen: [{ on: boolean }, boolean];
+  crash_last: [{ slug?: string } | void, CrashReport | null];
+  support_ticket: [{ subject: string; text: string; attachLogs: boolean; slug: string | null }, { id: string }];
+
+  notifications_list: [void, AppNotification[]];
+  notifications_read: [{ ids: string[] }, void];
+
+  window_action: [{ action: 'minimize' | 'maximize' | 'close' }, void];
+  set_window_size: [{ size: Preferences['windowSize'] }, void];
+  set_sleep: [{ sleeping: boolean }, void];
+  open_url: [{ url: string }, void];
+}
+
+export interface Events {
+  'install-progress': InstallProgress;
+  'game-state': GameState;
+  'invite': Invite;
+  'notification': AppNotification;
+  'library-changed': Instance[];
+  'account-changed': VordaAccount | null;
+  /** Игровые аккаунты поменялись в фоне: вход Microsoft завершён, вход устарел, обновился скин. */
+  'game-accounts': GameAccount[];
+  'fix-progress': FixProgress;
+  'pack-job': PackJob;
+  'party': Party | null;
+  'deep-link': DeepLink;
+  /** Баланс вордов поменялся на сайте (оплата, награда, покупка с другого ПК): ядро vorda:wallet.
+   *  balance — новый баланс, null — перечитать wallet_get */
+  'wallet': { balance: number | null };
+  /** Испытание: подготовка, игра, итог (ядро vorda:challenge, BRIDGE 1.9) */
+  'challenge': ChallengeRunState;
+  /** Задание недели в своём мире: подготовка, сервер, игра, итог (ядро vorda:quest) */
+  'quest': QuestRun;
+  /** Пульс сборки: игра закрылась, были заметные лаги */
+  'pulse': PulseEvent;
+  /** Новая версия лаунчера скачана и проверена (ядро vorda:update, updater.rs) */
+  'update': AppUpdate;
+}
+
+/** Автообновление лаунчера (updater.rs, решение владельца 27.11) */
+export interface AppUpdate {
+  current: string;
+  latest: string | null;
+  /** страница скачивания — запасной путь */
+  url: string | null;
+  configured: boolean;
+  /** idle | checking | downloading | ready | unsigned | error | installing; старое ядро не присылает */
+  state?: string;
+  ready?: boolean;
+  error?: string | null;
+}
+
+export type CmdName = keyof Commands;
+export type CmdArgs<K extends CmdName> = Commands[K][0];
+export type CmdResult<K extends CmdName> = Commands[K][1];

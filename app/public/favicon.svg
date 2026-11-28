@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 64 64" fill="none">
+  <title>VORDA — контурный куб</title>
+  <g stroke="#5BC6FA" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 7 55 20.25v26.5L32 60 9 46.75v-26.5L32 7Z"/>
+    <path d="m9 20.25 23 13.5 23-13.5M32 33.75V60"/>
+  </g>
+</svg>

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Ауры VORDA 2.0 — смотрины</title>
+    <style>html,body{margin:0;background:#101018;color:#ddd;font:14px system-ui}</style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { mount } from 'svelte';
+      import AurasDev from './AurasDev.svelte';
+      mount(AurasDev, { target: document.getElementById('app') });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+# Двоичные образцы и ресурсы — без преобразования концов строк
+*.vmus binary
+*.jar binary
+*.webp binary
+*.png binary
+*.ico binary
+*.woff2 binary

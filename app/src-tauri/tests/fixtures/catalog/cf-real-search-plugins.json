@@ -1,0 +1,453 @@
+{
+ "data": [
+  {
+   "id": 31054,
+   "gameId": 432,
+   "name": "WorldGuard",
+   "slug": "worldguard",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/bukkit-plugins/worldguard",
+    "wikiUrl": "https://worldguard.enginehub.org/en/latest/",
+    "issuesUrl": "https://github.com/EngineHub/WorldGuard/issues",
+    "sourceUrl": "https://github.com/EngineHub/WorldGuard"
+   },
+   "summary": "WorldGuard",
+   "downloadCount": 9989226,
+   "classId": 5,
+   "categories": [
+    {
+     "id": 124,
+     "name": "World Editing and Management",
+     "slug": "world-editing-and-management"
+    },
+    {
+     "id": 116,
+     "name": "Anti-Griefing Tools",
+     "slug": "anti-griefing-tools"
+    },
+    {
+     "id": 115,
+     "name": "Admin Tools",
+     "slug": "admin-tools"
+    },
+    {
+     "id": 125,
+     "name": "Fixes",
+     "slug": "fixes"
+    },
+    {
+     "id": 127,
+     "name": "General",
+     "slug": "general"
+    }
+   ],
+   "authors": [
+    {
+     "id": 6858201,
+     "name": "sk89q"
+    },
+    {
+     "id": 3597986,
+     "name": "wizjany_"
+    },
+    {
+     "id": 6847816,
+     "name": "zmlaoeu"
+    },
+    {
+     "id": 6838603,
+     "name": "me4502"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/308/41/256/256/637390520722371961.png",
+    "url": "https://media.forgecdn.net/avatars/308/41/637390520722371961.png"
+   },
+   "screenshots": [
+    {
+     "title": "Logo",
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/117/769/310/172/curse_wg.png",
+     "url": "https://media.forgecdn.net/attachments/117/769/curse_wg.png"
+    },
+    {
+     "title": "Logo",
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/117/768/310/172/wg_logo.png",
+     "url": "https://media.forgecdn.net/attachments/117/768/wg_logo.png"
+    }
+   ],
+   "mainFileId": 9420358,
+   "latestFilesIndexes": [
+    {
+     "gameVersion": "26.3",
+     "fileId": 9420358,
+     "filename": "worldguard-bukkit-7.0.21.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "26.2",
+     "fileId": 8911284,
+     "filename": "worldguard-bukkit-7.0.19.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "26.1.1",
+     "fileId": 8546959,
+     "filename": "worldguard-bukkit-7.0.18.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "26.1",
+     "fileId": 8546959,
+     "filename": "worldguard-bukkit-7.0.18.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 8546959,
+     "filename": "worldguard-bukkit-7.0.18.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.11",
+     "fileId": 8167578,
+     "filename": "worldguard-bukkit-7.0.17.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.11",
+     "fileId": 7424132,
+     "filename": "worldguard-bukkit-7.0.16-beta-01.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.10",
+     "fileId": 7424121,
+     "filename": "worldguard-bukkit-7.0.15.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.10",
+     "fileId": 7173286,
+     "filename": "worldguard-bukkit-7.0.15-beta-01.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.8",
+     "fileId": 6643567,
+     "filename": "worldguard-bukkit-7.0.14-dist.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.5",
+     "fileId": 6643567,
+     "filename": "worldguard-bukkit-7.0.14-dist.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.7",
+     "fileId": 6643567,
+     "filename": "worldguard-bukkit-7.0.14-dist.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    }
+   ],
+   "dateModified": "2026-11-03T10:39:19.347Z",
+   "allowModDistribution": true
+  },
+  {
+   "id": 498303,
+   "gameId": 432,
+   "name": "Simple Voice Chat",
+   "slug": "simple-voice-chat",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/bukkit-plugins/simple-voice-chat",
+    "wikiUrl": "https://modrepo.de/minecraft/voicechat/wiki",
+    "issuesUrl": null,
+    "sourceUrl": "https://github.com/henkelmax/simple-voice-chat"
+   },
+   "summary": "A working voice chat in Minecraft!",
+   "downloadCount": 794371,
+   "classId": 5,
+   "categories": [
+    {
+     "id": 132,
+     "name": "Role Playing",
+     "slug": "role-playing"
+    },
+    {
+     "id": 117,
+     "name": "Chat Related",
+     "slug": "chat-related"
+    },
+    {
+     "id": 126,
+     "name": "Fun",
+     "slug": "fun"
+    }
+   ],
+   "authors": [
+    {
+     "id": 20569971,
+     "name": "henkelmax"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/399/704/256/256/637603818215681661.png",
+    "url": "https://media.forgecdn.net/avatars/399/704/637603818215681661.png"
+   },
+   "screenshots": [],
+   "mainFileId": 9288650,
+   "latestFilesIndexes": [
+    {
+     "gameVersion": "1.17",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.19.1",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.18.2",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.16",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.19",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.19.2",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.19.3",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.20",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.18",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.20.1",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.19.4",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.12",
+     "fileId": 9350648,
+     "filename": "voicechat-bukkit-2.6.27.jar",
+     "releaseType": 2,
+     "gameVersionTypeId": 1
+    }
+   ],
+   "dateModified": "2026-10-28T08:51:28.533Z",
+   "allowModDistribution": true
+  },
+  {
+   "id": 42795,
+   "gameId": 432,
+   "name": "Shopkeepers",
+   "slug": "shopkeepers",
+   "links": {
+    "websiteUrl": "https://www.curseforge.com/minecraft/bukkit-plugins/shopkeepers",
+    "wikiUrl": "https://github.com/Shopkeepers/Shopkeepers-Wiki/wiki",
+    "issuesUrl": "https://github.com/Shopkeepers/Shopkeepers/issues",
+    "sourceUrl": "https://github.com/Shopkeepers/Shopkeepers"
+   },
+   "summary": "Set up custom villager shopkeepers",
+   "downloadCount": 3036374,
+   "classId": 5,
+   "categories": [
+    {
+     "id": 132,
+     "name": "Role Playing",
+     "slug": "role-playing"
+    },
+    {
+     "id": 123,
+     "name": "Economy",
+     "slug": "economy"
+    }
+   ],
+   "authors": [
+    {
+     "id": 8957569,
+     "name": "blablubb"
+    },
+    {
+     "id": 6842128,
+     "name": "nisovin"
+    },
+    {
+     "id": 8274522,
+     "name": "_ForgeUser8274522"
+    }
+   ],
+   "logo": {
+    "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/74/775/256/256/636164201469076726.png",
+    "url": "https://media.forgecdn.net/avatars/74/775/636164201469076726.png"
+   },
+   "screenshots": [
+    {
+     "title": "Logo with text, small",
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/142/78/310/172/Shopkeepers_Logo_With_Text_-_small.png",
+     "url": "https://media.forgecdn.net/attachments/142/78/Shopkeepers_Logo_With_Text_-_small.png"
+    },
+    {
+     "title": "Logo without text, tiny",
+     "thumbnailUrl": "https://media.forgecdn.net/attachments/thumbnails/142/77/310/172/Shopkeepers_Logo_-_tiny.png",
+     "url": "https://media.forgecdn.net/attachments/142/77/Shopkeepers_Logo_-_tiny.png"
+    }
+   ],
+   "mainFileId": 8983363,
+   "latestFilesIndexes": [
+    {
+     "gameVersion": "1.21.5",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.6",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.7",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.8",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.10",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.11",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "26.1.2",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "26.2",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "26.3",
+     "fileId": 8983363,
+     "filename": "Shopkeepers-2.28.1.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.20.6",
+     "fileId": 7114481,
+     "filename": "Shopkeepers-2.24.0.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21",
+     "fileId": 7114481,
+     "filename": "Shopkeepers-2.24.0.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    },
+    {
+     "gameVersion": "1.21.3",
+     "fileId": 7114481,
+     "filename": "Shopkeepers-2.24.0.jar",
+     "releaseType": 1,
+     "gameVersionTypeId": 1
+    }
+   ],
+   "dateModified": "2026-09-26T18:11:16.69Z",
+   "allowModDistribution": true
+  }
+ ],
+ "pagination": {
+  "index": 0,
+  "pageSize": 3,
+  "resultCount": 3,
+  "totalCount": 1843
+ }
+}

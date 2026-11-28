@@ -1,0 +1,166 @@
+{
+ "client_side": "required",
+ "server_side": "unsupported",
+ "game_versions": [
+  "1.16.3",
+  "1.16.4",
+  "1.16.5",
+  "1.17",
+  "1.17.1",
+  "1.18",
+  "1.18.1",
+  "1.18.2",
+  "1.19",
+  "1.19.1",
+  "1.19.2",
+  "1.19.3",
+  "1.19.4",
+  "1.20",
+  "1.20.1",
+  "1.20.2",
+  "1.20.3",
+  "1.20.4",
+  "1.20.5",
+  "1.20.6",
+  "1.21",
+  "1.21.1",
+  "1.21.10",
+  "1.21.11",
+  "1.21.2",
+  "1.21.3",
+  "1.21.4",
+  "1.21.5",
+  "1.21.6",
+  "1.21.7",
+  "1.21.8",
+  "1.21.9",
+  "26.1",
+  "26.1.1",
+  "26.1.2",
+  "26.2",
+  "26.2-rc-1",
+  "26.2-rc-2",
+  "26.3",
+  "26.3-rc-1",
+  "26.3-rc-2"
+ ],
+ "environment": [
+  "client_only"
+ ],
+ "id": "AANobbMI",
+ "slug": "sodium",
+ "project_type": "mod",
+ "team": "4reLOAKe",
+ "organization": "LjcZDkRW",
+ "title": "Sodium",
+ "description": "A high-performance rendering engine replacement for Minecraft, which greatly improves frame rates and reduces micro-stutter.",
+ "body": "**This mod is the result of thousands of hours of development, and is made possible thanks to players like you.** If you would like to show a token of your appreciation for my work, and help support the development of Sodium in the process, then consider [buying me a coffee](https://caffeinemc.net/donate).\n\n[![Buy me a coffee](https://cdn.modrinth.com/data/cached_images/b888841adf2a7d4d76c5274d634c205ee88e9e20.png)](https://caffeinemc.net/donate)\n[![Join us on Discord](https://cdn.modrinth.com/data/cached_images/de7f2f606702569cd98fc1f6a0b29dbf817dd870.png)](https://caffeinemc.net/discord)\n\n--",
+ "body_url": null,
+ "published": "2021-01-03T00:53:34.185936Z",
+ "updated": "2026-11-12T01:12:30.162066Z",
+ "approved": "2021-01-03T00:53:34.185936Z",
+ "queued": null,
+ "status": "approved",
+ "requested_status": null,
+ "moderator_message": null,
+ "license": {
+  "id": "LicenseRef-Polyform-Shield-1.0.0",
+  "name": "",
+  "url": "https://github.com/CaffeineMC/sodium/blob/dev/LICENSE.md"
+ },
+ "downloads": 254300292,
+ "followers": 42932,
+ "categories": [
+  "optimization"
+ ],
+ "additional_categories": [],
+ "loaders": [
+  "fabric",
+  "neoforge",
+  "quilt"
+ ],
+ "versions": [
+  "yaoBL9D9",
+  "YAGZ1cCS",
+  "1b0GhKHj",
+  "80jYkEVr",
+  "xuWxRZPd",
+  "3JJvf9Kn",
+  "6YGRDUVT",
+  "Fz37KqRh",
+  "5JyduDNN",
+  "74Y5Z8fo"
+ ],
+ "icon_url": "https://cdn.modrinth.com/data/AANobbMI/295862f4724dc3f78df3447ad6072b2dcd3ef0c9_96.webp",
+ "raw_icon_url": "https://cdn.modrinth.com/data/AANobbMI/icon.png",
+ "issues_url": "https://github.com/CaffeineMC/sodium/issues",
+ "source_url": "https://github.com/CaffeineMC/sodium",
+ "wiki_url": "https://github.com/CaffeineMC/sodium/wiki",
+ "discord_url": "https://caffeinemc.net/discord",
+ "donation_urls": [
+  {
+   "id": "ko-fi",
+   "platform": "Ko-fi",
+   "url": "https://caffeinemc.net/donate"
+  }
+ ],
+ "gallery": [
+  {
+   "url": "https://cdn.modrinth.com/data/AANobbMI/images/d84313e6f57dc9e7896961dbd2dfc2689d482758_350.webp",
+   "raw_url": "https://cdn.modrinth.com/data/AANobbMI/images/d84313e6f57dc9e7896961dbd2dfc2689d482758.webp",
+   "featured": false,
+   "title": "Underwater Lighting Improvements",
+   "description": "Sodium fixes many graphical issues with smooth lighting while underwater.",
+   "created": "2023-06-25T21:35:39.891789Z",
+   "ordering": 0
+  },
+  {
+   "url": "https://cdn.modrinth.com/data/AANobbMI/images/6b0e58705156ba67a6d97a74b9f9ac05da69f502_350.webp",
+   "raw_url": "https://cdn.modrinth.com/data/AANobbMI/images/6b0e58705156ba67a6d97a74b9f9ac05da69f502.webp",
+   "featured": false,
+   "title": "Biome Blending Improvements",
+   "description": "Sodium improves biome blending to use gradients across each block, making the effect look much smoother.",
+   "created": "2023-06-25T21:32:36.805733Z",
+   "ordering": 1
+  },
+  {
+   "url": "https://cdn.modrinth.com/data/AANobbMI/images/b681a9e87daa53a0e85336a894db70427007149b_350.webp",
+   "raw_url": "https://cdn.modrinth.com/data/AANobbMI/images/b681a9e87daa53a0e85336a894db70427007149b.webp",
+   "featured": false,
+   "title": "Fluid Rendering Improvements",
+   "description": "Sodium implements smooth lighting for all fluids, fixing a long-standing issue in Minecraft.",
+   "created": "2023-06-25T21:34:46.764479Z",
+   "ordering": 10
+  },
+  {
+   "url": "https://cdn.modrinth.com/data/AANobbMI/images/56c4599efcb529a19aed0e118caad4178d7fd540.webp",
+   "raw_url": "https://cdn.modrinth.com/data/AANobbMI/images/56c4599efcb529a19aed0e118caad4178d7fd540.webp",
+   "featured": false,
+   "title": "Block Shading Improvements",
+   "description": "Sodium greatly improves the shading of blocks, fixing a number of bugs while making block shadows look more smooth and consistent.",
+   "created": "2023-06-25T21:36:48.985787Z",
+   "ordering": 30
+  },
+  {
+   "url": "https://cdn.modrinth.com/data/AANobbMI/images/5ca2e8f6c72f3d543dd3dc95b706964c5678d80e_350.webp",
+   "raw_url": "https://cdn.modrinth.com/data/AANobbMI/images/5ca2e8f6c72f3d543dd3dc95b706964c5678d80e.png",
+   "featured": false,
+   "title": "Sodium 0.5.2",
+   "description": "Sodium greatly optimizes the game's renderer to be faster and more efficient, which can often result in FPS improvements of 300% or more.",
+   "created": "2023-08-19T17:00:08.788447Z",
+   "ordering": 999
+  },
+  {
+   "url": "https://cdn.modrinth.com/data/AANobbMI/images/c39debea7fc623306e9c45148084585399fc59ee.webp",
+   "raw_url": "https://cdn.modrinth.com/data/AANobbMI/images/c39debea7fc623306e9c45148084585399fc59ee.webp",
+   "featured": false,
+   "title": "Sodium 0.4.1",
+   "description": "Sodium greatly optimizes the game's renderer to be faster and more efficient, which can often result in FPS improvements of 300% or more.",
+   "created": "2023-06-25T21:30:34.663388Z",
+   "ordering": 1000
+  }
+ ],
+ "color": 8703084,
+ "thread_id": "AANobbMI",
+ "monetization_status": "monetized"
+}

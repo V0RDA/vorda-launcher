@@ -1,0 +1,95 @@
+[package]
+name = "vorda-launcher"
+version = "2.0.0"
+description = "VORDA Launcher — ядро на Rust"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "vorda_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vorda-launcher"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+# `tauri build` сам включает tauri/custom-protocol; `cargo build` без него собирает dev-режим (devUrl).
+default = []
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json", "stream", "gzip", "blocking", "form"] }
+tokio = { version = "1", features = ["sync", "time", "fs", "macros", "rt-multi-thread", "process", "io-util"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+sha1 = "0.10"
+sha2 = "0.10"
+md5 = "0.8"
+zip = { version = "6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+flate2 = "1"
+url = "2"
+tempfile = "3"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-deep-link = "2"
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "zeroize"] }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_System_Registry",
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_OpenGL",
+  "Win32_System_LibraryLoader",
+  "Win32_System_WindowsProgramming",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(unix)'.dependencies]
+# Linux (и прочие unix): statvfs, kill, dlopen; запасное шифрование секретов без системного хранилища.
+libc = "0.2"
+chacha20poly1305 = "0.10"
+getrandom = "0.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Secret Service (GNOME Keyring, KWallet) через D-Bus, чистый Rust (zbus).
+secret-service = { version = "5", features = ["rt-tokio-crypto-rust"] }
+# Разрешения WebView (webperm.rs): тот же webkit2gtk, что у wry, — новых сборок не прибавляется.
+webkit2gtk = { version = "2.0", features = ["v2_38"] }
+
+[dev-dependencies]
+tempfile = "3"
+# Тесты формата запасного хранилища секретов (platform::secrets) на Windows.
+chacha20poly1305 = "0.10"
+getrandom = "0.3"
+
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true

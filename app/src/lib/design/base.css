@@ -1,0 +1,388 @@
+/* База: сброс, типографика, общие классы Patina. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font: 500 15px/1.5 var(--f-text);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+#app {
+  position: fixed;
+  inset: 0;
+  /* Настройки → Интерфейс → «Размер интерфейса»: 100 / 115 / 130 % */
+  zoom: var(--ui-zoom, 1);
+}
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  text-align: inherit;
+}
+button:disabled {
+  cursor: default;
+}
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  user-select: text;
+}
+:focus {
+  outline: none;
+}
+a {
+  color: var(--ac);
+  text-decoration: none;
+}
+/* width/height в разметке — от скачков вёрстки; итоговый размер задаёт CSS */
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+::selection {
+  background: var(--ac);
+  color: var(--ac-ink);
+}
+
+.disp {
+  font-family: var(--f-disp);
+  letter-spacing: -0.02em;
+}
+.mono {
+  font-family: var(--f-mono);
+  font-variant-numeric: tabular-nums;
+}
+.game {
+  font-family: var(--f-game);
+}
+.lbl {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.muted {
+  color: var(--ink-3);
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+/* ===== Фокус (22.11, L1): без рамок-уголков =====
+   Наведение — только своя мягкая подсветка фона у самого элемента (.btn, .chip, .ibtn…).
+   Клавиатура (:focus-visible) — ровное кольцо акцента по форме элемента: outline повторяет
+   скругление, ничего не перерисовывает и не анимируется — дёшево и на слабых ПК. */
+.fx {
+  position: relative;
+}
+.fx:focus-visible {
+  outline: 2px solid var(--ac);
+  outline-offset: 3px;
+}
+.fx.tight:focus-visible {
+  outline-offset: 1px;
+}
+
+/* ===== Цветные иконки (22.11, L2b) =====
+   .ic.vc — палитра из lib/icons/palette.ts (переменные ставит Icon.svelte): контур --io,
+   заливки — градиент светотени, детали — второй цвет, белые блики. Это обычный SVG без фильтров —
+   одинаково и на «Для слабых ПК». */
+.ic.vc { color: var(--io); }
+.ic.vc .t { fill: var(--igm); opacity: 1; }
+.ic.vc .a { fill: var(--iga); opacity: 1; }
+.ic.vc .k { stroke: var(--ia); }
+.ic.vc .d { fill: var(--ia); }
+.ic.vc .m { fill: var(--im); }
+.ic.vc .h { opacity: 0.75; }
+/* Там, где фон — сам акцент или красный, цвет пестрит: иконка снова моно (берёт цвет текста) */
+:is(.btn.primary, .btn.danger, .chip.on, .tag.ac, .ic-mono) .ic.vc { color: inherit; }
+:is(.btn.primary, .btn.danger, .chip.on, .tag.ac, .ic-mono) .ic.vc :is(.t, .a) { fill: currentColor; opacity: 0.3; }
+:is(.btn.primary, .btn.danger, .chip.on, .tag.ac, .ic-mono) .ic.vc .k { stroke: currentColor; }
+:is(.btn.primary, .btn.danger, .chip.on, .tag.ac, .ic-mono) .ic.vc :is(.d, .m) { fill: currentColor; }
+:is(.btn.primary, .btn.danger, .chip.on, .tag.ac, .ic-mono) .ic.vc .h { opacity: 0; }
+/* Недоступное — приглушено */
+:is(:disabled, [aria-disabled='true']) .ic.vc { opacity: 0.5; filter: saturate(0.35); }
+
+/* ===== Кнопки ===== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: var(--r1);
+  font-size: 15px;
+  font-weight: 750;
+  background: var(--fill-2);
+  color: #fff;
+  white-space: nowrap;
+  transition:
+    transform var(--t-micro) var(--ease),
+    background-color var(--t-el);
+}
+.btn:hover {
+  background: var(--fill-3);
+}
+.btn:active {
+  transform: translateY(1px) scale(0.985);
+}
+.btn.primary {
+  background: var(--ac);
+  color: var(--ac-ink);
+}
+.btn.primary:hover {
+  background: color-mix(in srgb, var(--ac) 88%, #fff);
+}
+.btn.big {
+  height: 54px;
+  padding: 0 28px;
+  font-size: 16px;
+  font-weight: 800;
+}
+.btn.sm {
+  height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+  gap: 8px;
+}
+.btn.ghost {
+  background: transparent;
+}
+/* Вторичная кнопка — стекло с тонкой рамкой: на экране одна медная (главная), остальные — такие */
+.btn.glass {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(6px);
+}
+.btn.glass:hover {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+.btn.ghost:hover {
+  background: var(--fill);
+}
+.btn.danger {
+  background: var(--bad-soft);
+  color: #ffb3b3;
+}
+.btn:disabled {
+  opacity: 0.45;
+}
+.ibtn {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r1);
+  color: var(--ink-2);
+  transition:
+    background-color var(--t-el),
+    color var(--t-el);
+}
+.ibtn:hover {
+  background: var(--fill);
+  color: #fff;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: var(--r1);
+  font-size: 14px;
+  font-weight: 700;
+  background: var(--fill);
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: background-color var(--t-el), color var(--t-el);
+}
+.chip:hover {
+  background: var(--fill-2);
+}
+.chip.on {
+  background: var(--ac);
+  color: var(--ac-ink);
+}
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.42);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.tag.ok { color: var(--ok); background: rgba(10, 40, 34, 0.75); }
+.tag.warn { color: var(--warn); background: rgba(48, 38, 8, 0.75); }
+.tag.bad { color: #ff9b9b; background: rgba(52, 14, 14, 0.78); }
+.tag.ac { color: var(--ac-ink); background: var(--ac); }
+
+.kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--fill-2);
+  border: 1px solid var(--line-2);
+  font: 700 10px var(--f-mono);
+  color: #fff;
+}
+
+.input {
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: var(--r1);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  transition: border-color var(--t-el), background-color var(--t-el);
+}
+.input:focus {
+  border-color: var(--ac-line);
+  background: rgba(255, 255, 255, 0.08);
+}
+.input.bad {
+  border-color: rgba(255, 107, 107, 0.6);
+}
+.input::placeholder {
+  color: var(--ink-4);
+}
+
+.panel {
+  background: var(--glass-solid);
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+}
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(1.2);
+  backdrop-filter: blur(22px) saturate(1.2);
+  border: 1px solid var(--line);
+}
+
+.bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.bar > i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left;
+  background: var(--ac);
+  transition: transform var(--t-panel) var(--ease);
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-4);
+  flex: none;
+}
+.dot.ok { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); }
+
+/* ===== Анимации ===== */
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes up { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { opacity: 0; transform: translateY(8px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes shine { from { transform: translateX(-120%); } to { transform: translateX(260%); } }
+
+/* ===== Уровни графики, движение, сон ===== */
+:root[data-gfx='low'] *,
+:root[data-gfx='low'] *::before {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:root[data-gfx='low'] .glass {
+  background: var(--glass-solid);
+}
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] *::before,
+:root[data-motion='reduce'] *::after {
+  animation-duration: 0.001ms !important;
+  /* без задержек: иначе ступенчатые появления (тарифы, карточки) ждут свою очередь невидимыми */
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion='full']) *,
+  :root:not([data-motion='full']) *::before,
+  :root:not([data-motion='full']) *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+/* Сон: все CSS-анимации на паузе (rAF и звук останавливает sleep.svelte.ts) */
+:root.sleeping *,
+:root.sleeping *::before,
+:root.sleeping *::after {
+  animation-play-state: paused !important;
+}
+
+/* Переход «карточка → страница сборки»: обложка плавно растёт, остальное — короткий crossfade */
+::view-transition-group(pack-hero) {
+  animation-duration: 340ms;
+  animation-timing-function: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+}
+::view-transition-image-pair(pack-hero) {
+  isolation: auto;
+}

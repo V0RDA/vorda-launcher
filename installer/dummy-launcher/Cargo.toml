@@ -1,0 +1,13 @@
+[package]
+name = "vorda-dummy-launcher"
+description = "Заглушка лаунчера для проверки установщика"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "vorda-launcher"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }

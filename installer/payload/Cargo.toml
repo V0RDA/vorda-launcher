@@ -1,0 +1,19 @@
+[package]
+name = "vorda-payload"
+description = "Формат полезной нагрузки установщика VORDA (VPK1: манифест + zstd)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+write = ["dep:zstd"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ruzstd = "0.8"
+zstd = { version = "0.13", optional = true, features = ["zstdmt"] }
+
+[dev-dependencies]
+tempfile = "3"

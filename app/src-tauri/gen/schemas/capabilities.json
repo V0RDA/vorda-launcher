@@ -1,0 +1,1 @@
+{"main":{"identifier":"main","description":"Главное окно: только core и собственные команды ядра, без плагинов shell/fs/http.","local":true,"windows":["main"],"permissions":["core:default","core:event:default","core:window:allow-start-dragging"]}}

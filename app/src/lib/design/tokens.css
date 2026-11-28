@@ -1,0 +1,103 @@
+/* VORDA · Patina — токены дизайна (ТЗ §3). Меняются только здесь. */
+
+@font-face {
+  font-family: 'Onest';
+  src: url('/fonts/onest-variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Unbounded';
+  src: url('/fonts/unbounded-variable.woff2') format('woff2');
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Monocraft';
+  src: url('/fonts/monocraft.woff2') format('woff2');
+  font-display: swap;
+}
+
+:root {
+  /* Цвета */
+  --bg: #06070a;
+  --bg-2: #0b0c11;
+  --bg-3: #12131a;
+  --ink: #f4f2ee;
+  --ink-2: rgba(244, 242, 238, 0.78);
+  --ink-3: rgba(244, 242, 238, 0.66);
+  --ink-4: rgba(244, 242, 238, 0.48);
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.16);
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-2: rgba(255, 255, 255, 0.1);
+  --fill-3: rgba(255, 255, 255, 0.16);
+  --glass: rgba(11, 12, 17, 0.72);
+  --glass-solid: rgba(14, 15, 21, 0.94);
+
+  /* Акцент (переключается в настройках: медь, патина, аметист, иней) */
+  --ac: #f2a36c;
+  --ac-ink: #0b0b0e;
+  --ac-soft: color-mix(in srgb, var(--ac) 16%, transparent);
+  --ac-line: color-mix(in srgb, var(--ac) 45%, transparent);
+
+  /* Бренд VORDA (куб) */
+  --brand: #5bc6fa;
+  --brand-2: #8fb394;
+  --brand-3: #5dbfa6;
+
+  /* Статусы */
+  --ok: #6be0c4;
+  --warn: #ffd36b;
+  --bad: #ff6b6b;
+  --ok-soft: rgba(107, 224, 196, 0.14);
+  --warn-soft: rgba(255, 211, 107, 0.14);
+  --bad-soft: rgba(255, 107, 107, 0.14);
+
+  /* Отступы кратны 4 */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+  --s10: 40px;
+  --s12: 48px;
+  --s14: 56px;
+
+  /* Радиусы */
+  --r1: 8px;
+  --r2: 12px;
+  --r3: 16px;
+
+  /* Шрифты */
+  --f-disp: 'Unbounded', 'Onest', system-ui, sans-serif;
+  --f-text: 'Onest', 'Manrope', system-ui, sans-serif;
+  --f-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --f-game: 'Monocraft', var(--f-mono);
+
+  /* Движение */
+  --t-micro: 120ms;
+  --t-el: 220ms;
+  --t-panel: 380ms;
+  --t-page: 600ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Слои */
+  --z-scene: 0;
+  --z-page: 2;
+  --z-top: 10;
+  --z-fx: 30;
+  --z-sheet: 40;
+  --z-toast: 60;
+  --z-modal: 70;
+
+  --top-h: 64px;
+}
+
+/* Акценты */
+:root[data-accent='patina'] { --ac: #6be0c4; }
+:root[data-accent='amethyst'] { --ac: #b79cff; }
+:root[data-accent='frost'] { --ac: #9cd3ff; }
