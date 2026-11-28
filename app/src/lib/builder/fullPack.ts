@@ -408,12 +408,16 @@ export function fillerWhy(h: ContentHit, genre: Genre): string {
 
 /** Кандидаты добора: популярные совместимые моды категорий жанров + поиск по теме, по кругу между жанрами. */
 export async function fillerPool(api: Api, t: ContentTarget, genres: GenreId[], pages = 1): Promise<{ hit: ContentHit; genre: Genre }[]> {
+  if (pages <= 0) return [];
   const jobs: Promise<{ hits: ContentHit[]; genre: Genre }>[] = [];
+  // 28.11: одна и та же категория у разных жанров (adventure, mobs, food, decoration, technology) — один запрос, а не два
+  const asked = new Set<string>();
+  const once = (id: string) => !asked.has(id) && !!asked.add(id);
   for (const g of genres.map(genreOf)) {
     for (const category of g.categories.slice(0, 2))
       for (let page = 0; page < pages; page++)
-        jobs.push(api.search({ kind: 'mod', category, target: t, onlyCompatible: true, sort: 'downloads', page }).then((p) => ({ hits: p.items, genre: g }), () => ({ hits: [], genre: g })));
-    for (const text of g.words.slice(0, pages > 1 ? 2 : 1)) jobs.push(api.search({ kind: 'mod', text, target: t, onlyCompatible: true, sort: 'relevance' }).then((p) => ({ hits: p.items, genre: g }), () => ({ hits: [], genre: g })));
+        if (once(`c:${category}:${page}`)) jobs.push(api.search({ kind: 'mod', category, target: t, onlyCompatible: true, sort: 'downloads', page }).then((p) => ({ hits: p.items, genre: g }), () => ({ hits: [], genre: g })));
+    for (const text of g.words.slice(0, pages > 1 ? 2 : 1)) if (once(`w:${text}`)) jobs.push(api.search({ kind: 'mod', text, target: t, onlyCompatible: true, sort: 'relevance' }).then((p) => ({ hits: p.items, genre: g }), () => ({ hits: [], genre: g })));
   }
   const res = await Promise.all(jobs);
   // По кругу: первый результат каждого запроса, потом второй…
@@ -421,6 +425,16 @@ export async function fillerPool(api: Api, t: ContentTarget, genres: GenreId[], 
   const max = Math.max(0, ...res.map((r) => r.hits.length));
   for (let i = 0; i < max; i++) for (const r of res) if (r.hits[i]) out.push({ hit: r.hits[i], genre: r.genre });
   return out;
+}
+
+/**
+ * Сколько страниц поиска нужно добору: с запасом ×3 на отсев (несовместимые, библиотеки, дубли), ~20 модов на страницу,
+ * по два запроса категорий на жанр. Раньше сборка на 100+ модов всегда делала 3 страницы на каждый жанр — до 72 поисков,
+ * упиралась в лимит Modrinth (240 запросов в минуту) и ждала его вместе с планом.
+ */
+export function fillerPages(need: number, genres: number): number {
+  if (need <= 0) return 0;
+  return Math.min(3, Math.max(1, Math.ceil((need * 3) / (Math.max(1, genres) * 2 * 20))));
 }
 
 /** Подходит ли мод из добора: совместим, не библиотека, не оптимизация (она уже есть), не второй из семейства. */
@@ -477,7 +491,10 @@ export async function buildFullPack(api: Api, t: ContentTarget, choice: FullPack
   // Находки ИИ и добор — параллельно: ждать ИИ не дольше aiTimeoutMs
   stage('VORDA AI ищет интересное под эти жанры');
   const have = [...cart.map((c) => c.title), ...picks.map((p) => p.title)].map((x) => x.slice(0, 40)).slice(0, 80);
-  const pages = choice.size >= 100 ? 3 : choice.size >= 50 ? 2 : 1;
+  // 28.11: пока ИИ думает — план основы и жанров (их версии ядро кэширует на 30 минут): финальная проверка потом
+  // спросит у Modrinth только новые моды, а не все сто заново
+  void api.plan({ target: t, items: [...cart.map(({ key, kind, title }) => ({ key, kind, title })), ...picks.map(({ key, kind, title }) => ({ key, kind, title }))].slice(0, 150), slug: null }).catch(() => null);
+  const pages = fillerPages(size - picks.length - draft.aiSlots, choice.genres.length);
   const [found, pool] = await Promise.all([
     hooks.ai ? withTimeout(hooks.ai(have), hooks.aiTimeoutMs ?? 45_000, [] as AiFind[]) : Promise.resolve([] as AiFind[]),
     fillerPool(api, t, choice.genres, pages),
@@ -540,6 +557,8 @@ export async function buildFullPack(api: Api, t: ContentTarget, choice: FullPack
         x.key = it.key;
       }
       if (it?.title && x.group !== 'extra' && x.group !== 'ai' && it.title.length <= x.title.length + 20) x.title = it.title;
+      // 28.11: у модов из списка VORDA иконки до плана нет — берём из ответа ядра (иначе в окне был пазл)
+      if (!x.icon && it?.icon) x.icon = it.icon;
     }
     if (!bad.length && !orphan.length) break;
     if (round === 2) {

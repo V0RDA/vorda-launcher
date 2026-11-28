@@ -19,7 +19,7 @@ body {
 #app {
   position: fixed;
   inset: 0;
-  /* Настройки → Интерфейс → «Размер интерфейса»: 100 / 115 / 130 % */
+  /* «Размер интерфейса» 90–150 %: в лаунчере — зум webview (shell/uiZoom.ts, здесь 1); CSS-zoom — только в браузерном превью */
   zoom: var(--ui-zoom, 1);
 }
 button {
@@ -357,10 +357,12 @@ p {
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
 }
+/* Системное «уменьшение движения» (у владельца включено) гасит CSS-анимации, кроме того, что внутри [data-calm]:
+   там компонент сам сделал спокойную версию (28.11: портал запуска на главной — персонаж плавно опускается). */
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion='full']) *,
-  :root:not([data-motion='full']) *::before,
-  :root:not([data-motion='full']) *::after {
+  :root:not([data-motion='full']) *:not([data-calm], [data-calm] *),
+  :root:not([data-motion='full']) *:not([data-calm], [data-calm] *)::before,
+  :root:not([data-motion='full']) *:not([data-calm], [data-calm] *)::after {
     animation-duration: 0.001ms !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;

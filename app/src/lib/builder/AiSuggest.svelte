@@ -4,6 +4,7 @@
   // (поиск совместимого + план ядра вместе с корзиной, см. aiSuggest.ts). Текст не нужен; «попросить своими
   // словами» свёрнуто в конце. Вставляется в Studio.svelte: <AiSuggest {target} cart={d.cart} onadd={…} />.
   import Icon from '../icons/Icon.svelte';
+  import ModIcon from '../components/ModIcon.svelte';
   import { contentApi, type ContentTarget } from '../bridge/content';
   import type { CartItem } from '../content/logic';
   import { suggest, suggestByText, type Suggestion } from './aiSuggest';
@@ -80,7 +81,7 @@
 
 {#snippet card(s: Suggestion, i: number)}
   <button class="sg fx" style:animation-delay="{i * 60}ms" onclick={() => add(s)} aria-label="Добавить {s.title}">
-    <span class="ic">{#if s.icon}<img src={s.icon} alt="" width="40" height="40" loading="lazy" decoding="async" />{:else}<Icon name="puzzle" size={22} />{/if}</span>
+    <span class="ic"><ModIcon src={s.icon} title={s.title} size={40} radius={10} /></span>
     <b>{s.title}</b>
     <span class="why">{#each s.why.slice(0, 2) as w (w.label)}<span class="w"><Icon name={w.icon} size={12} />{w.label}</span>{/each}</span>
     <span class="plus"><Icon name="plus" size={14} /></span>
@@ -179,12 +180,6 @@
     overflow: hidden;
     background: var(--fill-2);
     color: var(--ac);
-  }
-  .ic img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    image-rendering: pixelated;
   }
   .sg b {
     font-size: 13px;

@@ -5,7 +5,8 @@ import { countTitle } from '../logic/ruCount';
 import { provisionalBadges } from '../profile/badgeRules';
 import type * as S from './shop';
 type ProfileFullOut = S.ProfileFull;
-import type { AvatarId, ChallengesBoard, Quest, QuestRun, QuestStage, QuestWorld } from './types';
+import type { AvatarId, Quest, QuestRun, QuestStage, QuestWorld } from './types';
+import { challengeBoard } from './challengeBoard';
 
 type Api = <R>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', route: string, body?: object) => Promise<{ status: number; data: R }>;
 type Call = <R>(cmd: string, args?: Record<string, unknown>) => Promise<R>;
@@ -213,8 +214,8 @@ export function shopTauri(call: Call, api: Api): Handlers {
     // Испытания VORDA на серверах VORDA: пока у сайта нет ключа сервера испытаний — enabled:false
     async challenges_list() {
       const r = await api<Record<string, unknown>>('GET', 'challenges');
-      const d = (r.status < 300 ? r.data : {}) as Partial<ChallengesBoard>;
-      return { enabled: !!d.enabled, server: d.server ?? null, week: String(d.week ?? ''), items: Array.isArray(d.items) ? d.items : [], caps: d.caps ?? null };
+      // формат сайта (rewardThisWeek — запись о выплате, best — число) → формат интерфейса (challengeBoard.ts)
+      return challengeBoard(r.status < 300 ? r.data : {});
     },
     async challenge_ticket({ challengeId }) {
       const r = await api<{ ticket: string; attemptId: string; expiresAt: string; server: string; error?: string }>('POST', 'challenges/ticket', { challengeId });

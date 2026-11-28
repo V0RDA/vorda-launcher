@@ -11,9 +11,14 @@ const price = (key: string) => {
   return x?.price ?? 20;
 };
 const SLOT: Record<string, string> = { graffiti: 'Граффити', cape: 'Плащ', aura: 'Аура', wings: 'Крылья', pet: 'Питомец' };
+// граффити нет в catalog.json Мастерской (у них свой каталог public/graffiti) — имена как на сайте (cosmetics.mjs),
+// иначе превью показывало «graffiti:graffiti-bro» на 5-м уровне
+const GRAFFITI: Record<string, string> = { 'graffiti:graffiti-bro': 'Бро', 'graffiti:graffiti-hype': 'Хайп', 'graffiti:graffiti-cat-vibe': 'Кот на вайбе', 'graffiti:graffiti-capybara': 'Капибара', 'graffiti:graffiti-king': 'Король района' };
 const item = (key: string): M.PassReward => {
   const r = row(key);
-  return { kind: 'workshop_item', amount: 1, item: key, slot: r?.[0] ?? key.split(':')[0], id: r?.[1] ?? key.split(':')[1], rarity: r?.[3] ?? 'rare', name: r?.[2] ?? key, title: `${SLOT[r?.[0] ?? ''] ?? 'Вещь'} «${r?.[2] ?? key}»` };
+  const slot = r?.[0] ?? key.split(':')[0];
+  const name = r?.[2] ?? GRAFFITI[key] ?? key;
+  return { kind: 'workshop_item', amount: 1, item: key, slot, id: r?.[1] ?? key.split(':')[1], rarity: r?.[3] ?? 'rare', name, title: `${SLOT[slot] ?? 'Вещь'} «${name}»` };
 };
 const FREE: Record<number, string> = { 5: 'graffiti:graffiti-bro', 10: 'cape:pass-frost-cape', 15: 'pet:penguin-snow', 20: 'wings:pass-snow-crystals', 25: 'graffiti:graffiti-cat-vibe', 30: 'cape:pass-winter-aurora' };
 const PLUS: Record<number, string> = { 5: 'graffiti:graffiti-hype', 10: 'cape:pass-plus-constellation', 15: 'pet:wolf-ice', 20: 'cape:pass-plus-starfrost', 25: 'pet:wisp-frost', 30: 'wings:pass-plus-polar-wings' };

@@ -5,6 +5,7 @@
   // «Чистый Minecraft» — здесь же: «Без модов» на шаге загрузчика. Черновик живёт, пока открыт лаунчер.
   import { untrack, type Snippet } from 'svelte';
   import Icon from '../icons/Icon.svelte';
+  import ModIcon from '../components/ModIcon.svelte';
   import type { IconName } from '../icons/icons';
   import { CATALOG_TABS } from '../content/KindTabs.svelte';
   import GenCover from '../components/GenCover.svelte';
@@ -669,7 +670,7 @@
                     {#each inf!.list!.items as a, j (a.key)}
                       {@const on = keys.includes(a.key)}
                       <li class="ad" style:--i={j}>
-                        <span class="aico">{#if a.icon}<img src={a.icon} alt="" width="28" height="28" loading="lazy" />{:else}<Icon name="puzzle" size={14} />{/if}</span>
+                        <span class="aico"><ModIcon src={a.icon} title={a.title} size={28} /></span>
                         <span class="at"><b title={a.title}>{a.title}</b><small>{#if a.curated}<em>VORDA</em>{/if}{shortVersion(a.version)}{a.downloads ? ` · ${formatCount(a.downloads)}` : ''}</small></span>
                         <button class="aadd fx tight" class:on onclick={() => toggleAddon(c, a)} aria-label={on ? `Убрать ${a.title}` : `Добавить ${a.title}`}><Icon name={on ? 'check' : 'plus'} size={14} tone="mono" /></button>
                       </li>
@@ -1520,11 +1521,6 @@
     overflow: hidden;
     background: var(--bg-3);
     color: var(--ink-3);
-  }
-  .aico img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
   }
   .at {
     flex: 1;

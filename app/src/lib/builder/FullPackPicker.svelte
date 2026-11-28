@@ -1,9 +1,15 @@
+<script lang="ts" module>
+  // 28.11: находки VORDA AI на время сеанса — «Изменить выбор» → тот же выбор жанров снова не ждёт ИИ ещё раз
+  const aiMemo = new Map<string, Promise<{ name: string; slug: string; why: string }[]>>();
+</script>
+
 <script lang="ts">
   import { plural } from '../logic/text';
   // «Собрать целиком» (OWNER 23.11): VORDA AI собирает полную сборку под версию и загрузчик конструктора.
   // Плитки жанров с иллюстрацией жанра кодом (art/GenreArt, владелец 27.11: без обложек), до 9, сколько модов (20/50/100/150 или своё число 10–150) → итог списком с «почему этот мод» и кнопкой «Собрать».
   // Логика — fullPack.ts; находки ИИ — команда моста ai_full_pack (сайт: режим build, <pick full>).
   import Icon from '../icons/Icon.svelte';
+  import ModIcon from '../components/ModIcon.svelte';
   import GenreArt from '../art/GenreArt.svelte';
   import { call } from '../bridge';
   import { contentApi, type ContentTarget } from '../bridge/content';
@@ -64,7 +70,16 @@
     try {
       const api = await contentApi();
       const r = await buildFullPack(api, t, choice, now, {
-        ai: async (have) => (await call('ai_full_pack', { request: fullPackRequest(t, choice, have) })).mods,
+        ai: (have) => {
+          const memo = JSON.stringify([t.minecraft, t.loader, [...choice.genres].sort(), choice.size]);
+          let p = aiMemo.get(memo);
+          if (!p) {
+            p = call('ai_full_pack', { request: fullPackRequest(t, choice, have) }).then((r) => r.mods);
+            aiMemo.set(memo, p);
+            p.catch(() => aiMemo.delete(memo)); // неудачу не запоминаем
+          }
+          return p;
+        },
         onStage: (s) => my === token && (stage = s),
       });
       if (my !== token) return;
@@ -178,7 +193,7 @@
           <ul>
             {#each gr.list as p (p.key)}
               <li>
-                <span class="pi">{#if p.icon}<img src={p.icon} alt="" width="28" height="28" loading="lazy" decoding="async" />{:else}<Icon name={p.group === 'fps' ? 'bolt' : 'puzzle'} size={14} />{/if}</span>
+                <ModIcon src={p.icon} title={p.title} size={28} />
                 <span class="pt"><b>{p.title}</b><small>{p.why}</small></span>
                 <button class="ibtn tight fx" onclick={() => drop(p)} aria-label="Убрать {p.title}"><Icon name="x" size={13} /></button>
               </li>
@@ -437,23 +452,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-  }
-  .pi {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    overflow: hidden;
-    background: var(--fill-2);
-    color: var(--tone);
-  }
-  .pi img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    image-rendering: pixelated;
   }
   .pt {
     flex: 1;

@@ -135,7 +135,9 @@
       <p class="muted">{report.message}</p>
     </div>
     <ul class="rep">
-      {#each reportLines(report) as r, k (k)}<li class={r.kind}><Icon name={ICON[r.kind]} size={14} />{r.text}</li>{/each}
+      <!-- 28.11: класс строки — k-<вид>, а не сам вид: вид «opt» совпадал с классом окна .opt (position: fixed, центр экрана),
+           и строки настроек улетали в середину окна поверх остальных -->
+      {#each reportLines(report) as r, k (k)}<li class="k-{r.kind}" style:--i={Math.min(k, 14)}><Icon name={ICON[r.kind]} size={14} /><span>{r.text}</span></li>{/each}
     </ul>
     <div class="acts">
       <button class="btn big primary fx" onclick={() => ((ui.optimize = null), app.launch(slug))}><Icon name="play" />Играть</button>
@@ -263,16 +265,36 @@
     color: var(--ok);
     margin-top: 3px;
   }
-  .rep li.add :global(svg) {
-    color: var(--ok);
-  }
-  .rep li.off :global(svg),
-  .rep li.skip :global(svg) {
-    color: var(--warn);
-  }
   .rep li :global(svg) {
+    flex: none;
     margin-top: 3px;
     color: var(--ac);
+  }
+  .rep li.k-add :global(svg) {
+    color: var(--ok);
+  }
+  .rep li.k-off :global(svg),
+  .rep li.k-skip :global(svg) {
+    color: var(--warn);
+  }
+  .rep li.k-skip {
+    color: var(--ink-3);
+  }
+  .rep li span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+  }
+  /* строки отчёта появляются по очереди, мягко: сдвиг на 4 px и прозрачность, шаг 40 мс */
+  .rep li {
+    animation: rowIn 0.32s var(--ease, ease) both;
+    animation-delay: calc(var(--i, 0) * 40ms + 120ms);
+  }
+  @keyframes rowIn {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
   }
   .note {
     display: flex;

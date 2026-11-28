@@ -88,7 +88,9 @@ export function hostingTauri(call: Call, api: Api): Handlers {
       if (r.status >= 300) throw new Error(err(r.data, 'Список серверов не загрузился.'));
       const items = (Array.isArray(r.data.items) ? r.data.items : []) as Raw[];
       const bal = (r.data.balance ?? {}) as Raw;
-      return { enabled: true, items: items.map(serverOf), balance: v(bal.total), plus: !!(r.data.plus as Raw | undefined)?.active };
+      const t = r.data.trial as Raw | undefined;
+      const trial = t && typeof t.ok === 'boolean' ? { ok: t.ok, why: typeof t.why === 'string' ? t.why : null, hours: Math.max(1, Number(t.hours ?? 2)) } : null;
+      return { enabled: true, items: items.map(serverOf), balance: v(bal.total), plus: !!(r.data.plus as Raw | undefined)?.active, trial };
     },
     async hosting_create({ name, plan, minecraft, kind, core, items, pack, eula, requestId, hours, autoRenew, renewHours }) {
       // сайт проверяет spec строго (spec.mjs): ядро — только у модовых, сборка — только у modpack

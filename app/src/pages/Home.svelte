@@ -34,6 +34,7 @@
   import { familyOf } from '$lib/workshop/dances';
   import WinterBanner from '$lib/components/WinterBanner.svelte';
   import { season } from '$lib/state/season.svelte';
+  import { launchPortal } from '$lib/fx/launchPortal';
 
   // Персонаж одет в образ из Мастерской; клик — его эмоция; минуту без дела — садится на землю
   let look = $state<{ skin: string; cape: string | null }>({ skin: '/skins/arcanist.png', cape: '/skins/cape-sakura.png' });
@@ -79,8 +80,11 @@
   // Кнопки-открыватели меню: повторный клик по ним закрывает, на них возвращается фокус после Esc
   let worldBtn = $state<HTMLButtonElement | null>(null);
   let moreBtn = $state<HTMLButtonElement | null>(null);
-  /** Портал запуска: full — прыжок персонажа, short — короткая версия (меньше движения / слабый ПК) */
-  let portal = $state<null | 'full' | 'short'>(null);
+  /**
+   * Портал запуска: full — прыжок персонажа; calm — спокойнее (системное «уменьшение движения» или слабый ПК):
+   * персонаж плавно опускается в портал; short — короткая вспышка, только если игрок сам выбрал «Меньше движения».
+   */
+  let portal = $state<null | 'full' | 'calm' | 'short'>(null);
 
   $effect(() => {
     world = cur?.worlds.slice().sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0))[0]?.id ?? null;
@@ -123,11 +127,13 @@
     const slug = cur.slug;
     const w = world === NEW ? null : world;
     const fresh = world === NEW;
-    // Портал открывается под персонажем, он прыгает вперёд и проваливается; когда скрылся — экран запуска
-    const full = perf.motion && perf.rich;
-    portal = full ? 'full' : 'short';
-    if (full) ui.cue('dive');
-    setTimeout(() => app.launch(slug, w, force, fresh), full ? 2050 : 380);
+    // Портал открывается под персонажем, он прыгает вперёд и проваливается; когда скрылся — экран запуска.
+    // 28.11: при «уменьшении движения» в Windows портал раньше сводился к вспышке на 0,4 с, а персонаж просто исчезал —
+    // владелец: «спокойнее, а не выключено». Теперь — спокойная версия; совсем коротко — только по выбору в лаунчере.
+    const mode = launchPortal(perf.motion, perf.rich, prefs.v.motion);
+    portal = mode;
+    if (mode !== 'short') ui.cue('dive', mode === 'calm' ? 'calm' : undefined);
+    setTimeout(() => app.launch(slug, w, force, fresh), mode === 'short' ? 380 : 2050);
   }
   const fix = () => cur && (ui.fix = { slug: cur.slug });
   const join = (f: Friend) => app.joinFriend(f);
@@ -333,8 +339,8 @@
   </section>
 
   <section class="stage" aria-label="Персонаж">
-    <div class="who" class:gone={portal === 'short'} style:transform={perf.rich && perf.motion ? `translate3d(${(-pointer.mx * 26).toFixed(1)}px,${(-pointer.my * 10).toFixed(1)}px,0)` : 'none'}>
-      {#if portal}<span class="pz" style:bottom="{-Math.round(px * 32 * 0.62 * 0.28)}px"><Portal width={Math.round(px * 32)} reduced={portal === 'short'} ondone={() => (portal = null)} /></span>{/if}
+    <div class="who" class:gone={portal === 'short'} data-calm={portal === 'calm' ? '' : undefined} style:transform={perf.rich && perf.motion ? `translate3d(${(-pointer.mx * 26).toFixed(1)}px,${(-pointer.my * 10).toFixed(1)}px,0)` : 'none'}>
+      {#if portal}<span class="pz" style:bottom="{-Math.round(px * 32 * 0.62 * 0.28)}px"><Portal width={Math.round(px * 32)} reduced={portal === 'short'} calm={portal === 'calm'} ondone={() => (portal = null)} /></span>{/if}
       <Character skin={look.skin} cape={look.cape} {px} yaw={-28} still={!perf.rich} track={perf.rich && perf.motion && !sitting} cue={ui.charCue} {windup} {sitting} title="Нажми — покажет эмоцию" label="Твой персонаж: нажми, чтобы он показал эмоцию" onclick={charEmote} />
     </div>
     <!-- панель у ног персонажа: две иконки, подпись выезжает при наведении/фокусе -->
@@ -449,14 +455,15 @@
     padding: 0 0 52px 48px;
     gap: 14px;
   }
+  /* 28.11 (размер интерфейса 125–150 %): герой не сжимается меньше своего содержимого — раньше на невысоком окне
+     полоса «Сейчас» вставала в столбик, герой сжимался до 40 px, и название с «Продолжить» уезжали под шапку */
   .hero {
-    flex: 1;
+    flex: 1 0 auto;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
     gap: 12px;
     padding-bottom: 6px;
-    min-height: 0;
   }
   .eyebrow {
     display: flex;
@@ -674,8 +681,10 @@
   .st.info {
     color: var(--ac);
   }
+  /* 28.11: подпись читается на любой обложке. Своя обложка бывает светлым скриншотом с текстом — на прежнем
+     затемнении (с середины и до 75 %) название сливалось с буквами картинки. Теперь низ плитки почти глухой. */
   .tile .shade {
-    background: linear-gradient(180deg, transparent 35%, rgba(0, 0, 0, 0.75));
+    background: linear-gradient(180deg, rgba(6, 7, 10, 0) 16%, rgba(6, 7, 10, 0.74) 48%, rgba(6, 7, 10, 0.95) 76%);
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   }
   .tile:hover {
@@ -706,6 +715,12 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .tn,
+  .ts {
+    text-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.7),
+      0 0 14px rgba(0, 0, 0, 0.5);
   }
   .sel .tn {
     font-size: 17px;
@@ -1036,6 +1051,18 @@
     }
     .title {
       font-size: 40px;
+    }
+  }
+  /* невысокое окно (или крупный интерфейс): колонка прокручивается, ничего не прячется под шапку */
+  @media (max-height: 760px) {
+    .left {
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: none;
+      padding-top: 8px;
+    }
+    .title {
+      font-size: 34px;
     }
   }
 </style>

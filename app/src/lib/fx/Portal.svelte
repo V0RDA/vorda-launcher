@@ -1,10 +1,12 @@
 <script lang="ts">
   // Портал запуска (волна 3): разлом открывается под персонажем — свечение, затягивающиеся частицы,
   // кольца искажения. Живёт только на время анимации (≈2,6 с), рисует один canvas; DPR ≤ 1,5.
-  // reduced — короткая версия без частиц: вспышка кольца 0,4 с.
+  // reduced — короткая версия без частиц: вспышка кольца 0,4 с (только если игрок сам выбрал «Меньше движения» в лаунчере).
+  // calm (28.11) — «спокойнее»: системное «уменьшение движения» или слабый ПК. Портал раскрывается мягче, без столба
+  // света и вспышки, частиц втрое меньше и они медленнее — но персонаж в него проваливается (владелец: «спокойнее, а не выключено»).
   import { onMount } from 'svelte';
 
-  let { width = 420, reduced = false, ondone }: { width?: number; reduced?: boolean; ondone?: () => void } = $props();
+  let { width = 420, reduced = false, calm = false, ondone }: { width?: number; reduced?: boolean; calm?: boolean; ondone?: () => void } = $props();
 
   const H_RATIO = 0.62;
   let canvas: HTMLCanvasElement;
@@ -32,7 +34,7 @@
 
     // Частицы стекаются по спирали к центру разлома
     type P = { a: number; r: number; s: number; z: number; hue: number };
-    const ps: P[] = reduced ? [] : Array.from({ length: 140 }, () => ({ a: Math.random() * Math.PI * 2, r: 0.6 + Math.random() * 0.9, s: 0.6 + Math.random() * 1.2, z: Math.random() * 1.6, hue: Math.random() }));
+    const ps: P[] = reduced ? [] : Array.from({ length: calm ? 44 : 140 }, () => ({ a: Math.random() * Math.PI * 2, r: 0.6 + Math.random() * 0.9, s: 0.6 + Math.random() * 1.2, z: Math.random() * 1.6, hue: Math.random() }));
 
     const ease = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
     let raf = 0;
@@ -46,16 +48,17 @@
         return;
       }
       // раскрытие 0–0,22; держится; схлопывание 0,86–1
-      const open = reduced ? Math.sin(t * Math.PI) : t < 0.86 ? ease(t / 0.22) : 1 - ease((t - 0.86) / 0.14);
+      const open = reduced ? Math.sin(t * Math.PI) : calm ? (t < 0.84 ? ease(t / 0.32) : 1 - ease((t - 0.84) / 0.16)) : t < 0.86 ? ease(t / 0.22) : 1 - ease((t - 0.86) / 0.14);
       const rx = RX * open;
       const ry = RY * open;
-      const pulse = 1 + Math.sin(now / 90) * 0.03;
+      const pulse = calm ? 1 : 1 + Math.sin(now / 90) * 0.03;
+      const slow = calm ? 0.5 : 1;
 
       ctx!.save();
       ctx!.globalCompositeOperation = 'lighter';
 
       // столб света вверх
-      if (!reduced) {
+      if (!reduced && !calm) {
         const g = ctx!.createLinearGradient(0, cy, 0, cy - H * 0.9);
         g.addColorStop(0, withAlpha(ac, 0.5 * open));
         g.addColorStop(1, withAlpha(ac, 0));
@@ -93,7 +96,7 @@
         ctx!.save();
         ctx!.globalCompositeOperation = 'lighter';
         for (let k = 0; k < 3; k++) {
-          const ph = ((now / 700 + k / 3) % 1) as number;
+          const ph = ((now / (calm ? 1400 : 700) + k / 3) % 1) as number;
           const kr = 1 - ph;
           ctx!.strokeStyle = withAlpha(ac, 0.5 * ph * open);
           ctx!.lineWidth = 1.5;
@@ -113,9 +116,9 @@
 
         // частицы
         for (const p of ps) {
-          p.a += 0.035 * p.s;
-          p.r -= 0.006 * p.s;
-          p.z -= 0.012 * p.s;
+          p.a += 0.035 * p.s * slow;
+          p.r -= 0.006 * p.s * slow;
+          p.z -= 0.012 * p.s * slow;
           if (p.r < 0.05) {
             p.r = 0.9 + Math.random() * 0.6;
             p.z = 0.4 + Math.random() * 1.2;
@@ -131,7 +134,7 @@
       }
 
       // вспышка в момент, когда персонаж скрылся
-      const flash = reduced ? 0 : Math.max(0, 1 - Math.abs(t - 0.8) / 0.06);
+      const flash = reduced || calm ? 0 : Math.max(0, 1 - Math.abs(t - 0.8) / 0.06);
       if (flash > 0) {
         ctx!.save();
         ctx!.globalCompositeOperation = 'lighter';

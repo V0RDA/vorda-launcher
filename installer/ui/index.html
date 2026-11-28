@@ -876,10 +876,10 @@ const Mock = {
     if (m.cmd === 'ready') {
       if (mode === 'uninstall') return this.reply({kind: 'init', mode: 'uninstall', root: 'D:\\VORDA', version: '2.0.0', data: 'D:\\VORDA\\data'});
       const existing = mode === 'update' ? {root: 'D:\\VORDA', version: '2.0.0', options: {desktop: true, startMenu: true, autostart: false}} : null;
-      const root = existing ? existing.root : 'C:\\Users\\Admin\\AppData\\Local\\VORDA';
+      const root = existing ? existing.root : 'C:\\Users\\Player\\AppData\\Local\\VORDA';
       this.reply({kind: 'init', mode: 'install', version: '2.1.0', size: 31 * 2 ** 20, sizeText: '31 МБ', existing, relation: existing ? 'newer' : null,
-        invite: this.q.get('invite'), storage: mode === 'kept' ? {root: 'D:\\VORDA\\data', exists: true} : null, legacy: mode === 'legacy' ? {root: 'C:\\Users\\Admin\\AppData\\Local\\vorda', version: '1.2.41'} : null, drives: this.drives, check: this.chk(mode === 'kept' ? 'D:\\VORDA' : root),
-        rootsForDrives: {'C:\\': 'C:\\Users\\Admin\\AppData\\Local\\VORDA', 'D:\\': 'D:\\VORDA', 'E:\\': 'E:\\VORDA'}});
+        invite: this.q.get('invite'), storage: mode === 'kept' ? {root: 'D:\\VORDA\\data', exists: true} : null, legacy: mode === 'legacy' ? {root: 'C:\\Users\\Player\\AppData\\Local\\vorda', version: '1.2.41'} : null, drives: this.drives, check: this.chk(mode === 'kept' ? 'D:\\VORDA' : root),
+        rootsForDrives: {'C:\\': 'C:\\Users\\Player\\AppData\\Local\\VORDA', 'D:\\': 'D:\\VORDA', 'E:\\': 'E:\\VORDA'}});
     }
     if (m.cmd === 'check') this.reply({kind: 'checked', check: this.chk(m.root)});
     if (m.cmd === 'pickFolder') this.reply({kind: 'checked', picked: true, check: this.chk('D:\\Games\\VORDA')}, 300);

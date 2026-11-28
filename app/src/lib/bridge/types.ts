@@ -66,8 +66,8 @@ export interface Preferences {
   /** system — как в Windows; full — анимации всегда; reduced — всегда меньше движения */
   motion: 'system' | 'full' | 'reduced';
   keyHints: boolean;
-  /** Масштаб интерфейса, % (аудит: 100 / 115 / 130) — хранится у лаунчера, не в ядре */
-  uiScale?: 100 | 115 | 130;
+  /** Масштаб интерфейса, % (28.11: 90–150, шаг 5 — logic/uiScale.ts) — хранится у лаунчера, не в ядре */
+  uiScale?: number;
   /** Сезонная тема (зима 1.12–15.01): auto — по датам, on — всегда, off — выключена. Хранится у лаунчера. */
   season?: 'auto' | 'on' | 'off';
   windowSize: WindowSize;
@@ -277,7 +277,9 @@ export type GameAuthFailureCode =
   | 'banned'
   | 'rate-limit'
   | 'network'
-  | 'server';
+  | 'server'
+  /** Окно входа Microsoft не дошло до конца (таймаут) — предложить вход кодом устройства. */
+  | 'window';
 export interface GameAuthStatus {
   /** false — client id Microsoft не задан в сборке: «Вход Microsoft скоро». */
   microsoftReady: boolean;
@@ -571,6 +573,12 @@ export interface Friend extends FriendRef {
   linkGuests?: 'any' | 'licensed' | null;
   /** Чем друг заходит в Minecraft (сайт: mcType/mcName у принятых друзей); null — не знаем */
   playingAs?: { kind: 'microsoft' | 'elyby' | 'vorda'; name: string } | null;
+}
+/** Подсказка поиска друга: friendship — уже друзья или висит заявка (requestedByMe — моя). */
+export interface FriendHit extends FriendRef {
+  byMinecraft: boolean;
+  friendship: 'accepted' | 'pending' | null;
+  requestedByMe: boolean;
 }
 export interface FriendRequest extends FriendRef {
   incoming: boolean;
@@ -892,7 +900,8 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
 
   game_accounts: [void, GameAccount[]];
   game_account_add_offline: [{ name: string }, GameAccount];
-  game_account_microsoft_start: [void, DeviceCode];
+  /** mode 'code' — вход кодом устройства (microsoft.com/link), даже если ядро по умолчанию открывает окно. */
+  game_account_microsoft_start: [{ mode?: 'window' | 'code' } | void, DeviceCode];
   game_account_microsoft_poll: [void, MsPoll];
   game_account_microsoft_cancel: [void, void];
   game_account_status: [void, GameAuthStatus];
@@ -982,8 +991,12 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
 
   friends_list: [void, Friend[]];
   friend_requests: [void, FriendRequest[]];
-  friend_request_answer: [{ id: string; accept: boolean }, void];
-  friend_add: [{ nick: string }, StepResult];
+  // 29.11: ответ сайта проверяется — 409/401 больше не выглядят как «теперь в друзьях»
+  friend_request_answer: [{ id: string; accept: boolean }, { ok: true } | { ok: false; message: string }];
+  // accepted — встречная заявка: сайт сразу сделал дружбу
+  friend_add: [{ nick: string }, ({ ok: true; accepted?: boolean }) | Exclude<StepResult, { ok: true }>];
+  // Подсказки при вводе ника: начало логина VORDA или точный ник Minecraft (site: GET friends/search)
+  friend_search: [{ q: string }, FriendHit[]];
   friend_invite: [{ friendId: string; slug: string }, void];
   friend_join: [{ friendId: string }, { slug: string | null }];
   friend_report: [{ friendId: string; reason: string }, void];

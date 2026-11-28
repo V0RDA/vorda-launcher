@@ -1,6 +1,7 @@
 // Настройки: загружаются из Rust, меняются мгновенно, сохраняются с задержкой 300 мс.
 import { call, type Preferences } from '../bridge';
 import { DEFAULT_PREFS_UI } from './defaults';
+import { applyUiZoom } from '../shell/uiZoom';
 
 class Prefs {
   v = $state<Preferences>({ ...DEFAULT_PREFS_UI });
@@ -43,8 +44,8 @@ class Prefs {
     const r = document.documentElement;
     r.dataset.accent = this.v.accent;
     r.dataset.motion = this.v.motion === 'reduced' ? 'reduce' : this.v.motion === 'full' ? 'full' : '';
-    // масштаб интерфейса: всё окно крупнее, раскладка перестраивается сама
-    r.style.setProperty('--ui-zoom', String((this.v.uiScale ?? 100) / 100));
+    // масштаб интерфейса 90–150 %: зум webview (shell/uiZoom.ts), раскладка перестраивается сама
+    void applyUiZoom(this.v.uiScale);
   }
 }
 

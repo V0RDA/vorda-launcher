@@ -106,7 +106,8 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
     let write = matches!(method, "POST" | "PUT" | "DELETE");
     let any = read || write;
     match parts.as_slice() {
-        ["session" | "playtime" | "servers" | "passport" | "catalog" | "wallet" | "referrals"] => any,
+        // 28.11: "wallet" убран — /api/wallet на сайте админский; баланс игрока — hosting/balance
+        ["session" | "playtime" | "servers" | "passport" | "catalog" | "referrals"] => any,
         ["friends"] | ["invites"] | ["presence"] | ["messages"] | ["calls"] | ["calls", "ice"] => any,
         ["friends" | "messages" | "profile" | "shares", id] => any && seg_ok(id, 150),
         ["lobbies"] => any,

@@ -4,6 +4,7 @@
   // катсцены, звуки — всё рисуется и синтезируется кодом, тем же, что в моде) → создание → «Играть / Пригласить /
   // Опубликовать». Вкладки: «Мои проекты», «Сделано игроками» (каталог с модерацией). Хоррор перекрашивает раздел.
   import { onMount, untrack } from 'svelte';
+  import { plural } from '$lib/logic/text';
   import Icon from '$lib/icons/Icon.svelte';
   import Tabs from '$lib/components/Tabs.svelte';
   import Logo from '$lib/components/Logo.svelte';
@@ -16,7 +17,7 @@
   import Cutscene from '$lib/genesis/Cutscene.svelte';
   import SoundChip from '$lib/genesis/SoundChip.svelte';
   import Publish from '$lib/genesis/Publish.svelte';
-  import { flow } from '$lib/genesis/flow.svelte';
+  import { flow, GEN_STEPS } from '$lib/genesis/flow.svelte';
   import { objects, heroOf, summary, GROUP_RU, GENRE_RU, type Group, type Obj } from '$lib/genesis/describe';
   import { buildCreature } from '$lib/genesis/model.mjs';
   import { ambient, playSound, stopSounds } from '$lib/genesis/sfx';
@@ -211,10 +212,14 @@
     flow.quota
       ? flow.quota.left > 0
         ? `${flow.quota.left} из ${flow.quota.free} бесплатн${flow.quota.free === 1 ? 'ого' : 'ых'} на неделе`
-        : `Дальше — ${flow.quota.price} ворд за проект`
+        : `Дальше — ${flow.quota.price} ${plural(flow.quota.price, ['ворд', 'ворда', 'вордов'])} за проект`
       : '',
   );
   const buildItems = $derived(objs.filter((o) => o.tex && !o.creature).slice(0, 8).map((o) => ({ tex: o.tex ?? {}, kind: o.kind ?? 'orb', tier: o.tier ?? 3 })));
+  const genIndex = $derived.by(() => {
+    const st = flow.job?.stage === 'gear' || flow.job?.stage === 'life' ? 'build' : flow.job?.stage === 'repair' ? 'check' : flow.job?.stage;
+    return GEN_STEPS.findIndex((x) => x.id === st);
+  });
   const buildPct = $derived(flow.build.length ? Math.round((flow.build.reduce((n, s) => n + s.done / s.total, 0) / flow.build.length) * 100) : 0);
 </script>
 
@@ -226,7 +231,7 @@
     <Tabs label="Разделы Genesis" bind:value={tab} onchange={setTab} tabs={[{ id: 'make', label: 'Новый проект', icon: 'wand' }, { id: 'mine', label: 'Мои проекты', icon: 'folder' }, { id: 'catalog', label: 'Сделано игроками', icon: 'globe' }]} />
     <div class="grow"></div>
     {#if quotaText}
-      <span class="quota" title="Бесплатно: 1 проект в неделю, с VORDA+ — 3. Правки, игра и установка чужих проектов — бесплатно."><Icon name="sparkles" size={14} />{quotaText}{#if flow.quota && !flow.quota.plus}<em>VORDA+ — 3</em>{/if}</span>
+      <span class="quota" title="Бесплатно: {flow.quota?.base ?? 7} {plural(flow.quota?.base ?? 7, ['проект', 'проекта', 'проектов'])} в неделю, с VORDA+ — {flow.quota?.plusFree ?? 14}. Правки, игра и установка чужих проектов — бесплатно."><Icon name="sparkles" size={14} />{quotaText}{#if flow.quota && !flow.quota.plus}<em>VORDA+ — {flow.quota.plusFree ?? 14}</em>{/if}</span>
     {/if}
   </header>
 
@@ -271,8 +276,19 @@
             </div>
           {/each}
         </div>
-        {#if flow.thinking}
-          <div class="think" role="status"><span class="spark"></span><span class="spark"></span><span class="spark"></span>VORDA AI {flow.answers.length ? 'собирает' : 'думает'}…</div>
+        {#if flow.thinking && flow.job && flow.job.stage !== 'think'}
+          <!-- фоновая работа архитектора на сайте: этап и процент — честные, из задачи -->
+          <div class="genp" role="status" aria-live="polite">
+            <div class="genring" style:--p={flow.job.progress}><b class="mono">{flow.job.progress}%</b></div>
+            <div class="gent">
+              <b>{flow.job.text}</b>
+              <span class="genbar"><i style:width="{flow.job.progress}%"></i></span>
+              <span class="gensteps">{#each GEN_STEPS as s, k (s.id)}<em class:done={genIndex > k} class:cur={genIndex === k}>{s.label}</em>{/each}</span>
+              <span class="genhint">Большой проект собирается около минуты. Работа идёт на сайте и не потеряется.</span>
+            </div>
+          </div>
+        {:else if flow.thinking}
+          <div class="think" role="status"><span class="spark"></span><span class="spark"></span><span class="spark"></span>{flow.job?.text ?? (flow.answers.length ? 'VORDA AI собирает…' : 'VORDA AI думает…')}</div>
         {:else if flow.question}
           {#key flow.question.id}
             <div class="q">
@@ -298,8 +314,9 @@
             <p>{flow.refused.text}</p>
             {#if flow.refused.reason === 'offline'}<span class="hint">Идею можно придумать уже сейчас — она дождётся обновления.</span>{:else}
             <div class="row">
+              {#if ['ai_slow', 'ai_down', 'ai_form', 'net', 'pending'].includes(flow.refused.reason ?? '')}<button class="btn ac" onclick={() => flow.retry()}><Icon name="refresh" size={16} />Попробовать снова</button>{/if}
               <button class="btn" onclick={again}><Icon name="back" size={16} />Другая идея</button>
-              {#if flow.refused.reason === 'limit' && flow.quota}<button class="btn ac" onclick={() => flow.pay()}><Icon name="vord" size={16} />Создать за {flow.quota.price} ворд</button>{/if}
+              {#if flow.refused.reason === 'limit' && flow.quota}<button class="btn ac" onclick={() => flow.pay()}><Icon name="vord" size={16} />Создать за {flow.quota.price} {plural(flow.quota.price, ['ворд', 'ворда', 'вордов'])}</button>{/if}
             </div>{/if}
           </div>
         {/if}
@@ -408,7 +425,7 @@
         <form class="editbar" onsubmit={sendEdit}>
           <Icon name="ai" size={18} />
           <input class="input" bind:value={editText} maxlength="300" placeholder={horror ? 'Например: сделай страшнее, глаза красные, пусть шепчет чаще' : 'Поправь словами: сильнее, другой цвет, добавь босса…'} disabled={flow.thinking} />
-          <button class="btn ac" disabled={!editText.trim() || flow.thinking}>{flow.thinking ? 'Правлю…' : 'Изменить'}</button>
+          <button class="btn ac" disabled={!editText.trim() || flow.thinking}>{flow.thinking ? (flow.job ? flow.job.text.replace(/…$/, '') + ' · ' + flow.job.progress + '%' : 'Правлю…') : 'Изменить'}</button>
           {#if flow.stage === 'done'}<button class="btn" type="button" onclick={again}><Icon name="plus" size={16} />Новый проект</button>{/if}
         </form>
       </section>
@@ -855,6 +872,19 @@
     color: var(--warn);
   }
   .refuse p { margin: 0; color: var(--ink); }
+  .genp { display: flex; gap: 18px; align-items: center; padding: 18px 20px; border-radius: 20px; background: linear-gradient(180deg, rgba(14, 15, 21, 0.8), rgba(10, 11, 16, 0.6)); border: 1px solid var(--line); animation: up 0.4s var(--ease-in) both; }
+  .genring { --p: 0; flex: none; display: grid; place-items: center; width: 88px; height: 88px; border-radius: 50%; background: conic-gradient(var(--gen-a) calc(var(--p) * 1%), rgba(255, 255, 255, 0.07) 0); box-shadow: 0 0 40px -12px var(--gen-a); }
+  .genring b { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: #0b0c11; font-size: 18px; }
+  .gent { display: grid; gap: 8px; flex: 1; min-width: 0; }
+  .gent > b { font-size: 16px; }
+  .genbar { position: relative; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+  .genbar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: linear-gradient(90deg, var(--gen-a), var(--gen-b)); transition: width 0.8s var(--ease); }
+  .genbar i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent); animation: sweep 1.8s linear infinite; }
+  .gensteps { display: flex; flex-wrap: wrap; gap: 6px; }
+  .gensteps em { font-style: normal; font-size: 11.5px; padding: 3px 9px; border-radius: 999px; color: var(--ink-4); background: rgba(255, 255, 255, 0.04); }
+  .gensteps em.done { color: var(--ok); background: var(--ok-soft); }
+  .gensteps em.cur { color: #fff; background: var(--ac-soft); box-shadow: inset 0 0 0 1px var(--ac-line); }
+  .genhint { font-size: 12px; color: var(--ink-4); }
   .refuse.soon { background: rgba(156, 211, 255, 0.08); border-color: rgba(156, 211, 255, 0.28); color: #9cd3ff; }
   .refuse .hint { font-size: 12.5px; color: var(--ink-3); }
   .soonnote { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; justify-self: center; margin: 0; padding: 8px 14px; border-radius: 999px; font-size: 13px; color: #9cd3ff; background: rgba(156, 211, 255, 0.08); border: 1px solid rgba(156, 211, 255, 0.24); }

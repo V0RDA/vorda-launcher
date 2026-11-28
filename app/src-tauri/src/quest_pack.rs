@@ -278,14 +278,16 @@ pub fn disk_fingerprint(dir: &Path) -> Option<String> {
 /// в задании работают только файлы манифеста.
 pub fn write_instance(dir: &Path, b: &Build) -> Res<()> {
     fs::create_dir_all(dir.join(".vorda")).map_err(|_| "Не удалось создать сборку задания.")?;
-    crate::library::update_manifest(dir, |m| {
-        m.insert("name".into(), json!(format!("Задания · {}", b.name)));
-        m.insert("source".into(), json!(SOURCE));
-        m.insert("minecraft".into(), json!(b.minecraft));
-        m.insert("loader".into(), json!(loader_spec(b)));
-        m.insert("questBuild".into(), json!({"id": b.id, "version": b.version, "fingerprint": b.fingerprint}));
-        m.entry("createdAt").or_insert_with(|| json!(util::iso_now()));
-    })?;
+    // 28.11: при первом запуске описания ещё нет — создаём его (update_manifest требовал готовое и падал
+    // «Описание сборки не найдено»). Повреждённое описание служебного экземпляра тоже пишем заново.
+    let mut m = crate::library::read_manifest(dir).unwrap_or_default();
+    m.insert("name".into(), json!(format!("Задания · {}", b.name)));
+    m.insert("source".into(), json!(SOURCE));
+    m.insert("minecraft".into(), json!(b.minecraft));
+    m.insert("loader".into(), json!(loader_spec(b)));
+    m.insert("questBuild".into(), json!({"id": b.id, "version": b.version, "fingerprint": b.fingerprint}));
+    m.entry("createdAt").or_insert_with(|| json!(util::iso_now()));
+    crate::library::write_manifest(dir, &m)?;
     crate::library::save_settings(dir, &json!({"boost": "off"}))?;
     crate::link::nexus::set_choice(dir, "off")?;
     Ok(())
@@ -462,6 +464,23 @@ mod tests {
         fs::write(dir.join("mods/server.jar"), b"x").unwrap();
         assert!(remove_extras(&dir, &side_files(&b, false)).contains(&"mods/server.jar".to_string()));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn fresh_instance_gets_its_manifest() {
+        // баг 28.11: первый запуск задания падал «Описание сборки не найдено» — описания ещё не было
+        let dir = temp("fresh").join("quest-vorda-test");
+        let b = parse_build(&with_fp(raw())).unwrap();
+        write_instance(&dir, &b).unwrap();
+        let m = crate::library::read_manifest(&dir).unwrap();
+        assert_eq!(m["source"], json!(SOURCE));
+        assert_eq!(m["loader"], json!("forge-47.4.0"));
+        assert_eq!(m["questBuild"]["id"], json!("vorda-test"));
+        // повторный запуск сохраняет дату создания и не падает
+        let created = m["createdAt"].clone();
+        write_instance(&dir, &b).unwrap();
+        assert_eq!(crate::library::read_manifest(&dir).unwrap()["createdAt"], created);
+        let _ = fs::remove_dir_all(dir.parent().unwrap());
     }
 
     #[test]

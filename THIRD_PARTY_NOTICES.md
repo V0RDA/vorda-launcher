@@ -42,7 +42,9 @@ authlib-injector (вход через Ely.by) в репозитории нет: 
 | 0BSD OR MIT OR Apache-2.0 | 1 |
 | BSD-3-Clause AND MIT | 1 |
 | BSD-3-Clause/MIT | 1 |
+| MIT OR Apache-2.0 OR BSD-1-Clause (по crates.io) | 1 |
 | Apache-2.0 / MIT | 1 |
+| MIT OR Apache-2.0 (по crates.io) | 1 |
 | Apache-2.0 OR BSL-1.0 | 1 |
 | CC0-1.0 | 1 |
 | BSD-3-Clause AND BSD-2-Clause | 1 |

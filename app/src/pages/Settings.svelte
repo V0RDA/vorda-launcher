@@ -24,6 +24,7 @@
   import { sfx, audio } from '$lib/sound/audio';
   import { win } from '$lib/state/window.svelte';
   import { tour } from '$lib/tour/state.svelte';
+  import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS, UI_SCALE_STEP, clampUiScale } from '$lib/logic/uiScale';
 
   let W = $state.raw<typeof WatchMod | null>(null);
   void loadWatch?.().then((m) => (W = m));
@@ -49,6 +50,7 @@
   }
 
   const v = $derived(prefs.v);
+  const scale = $derived(clampUiScale(v.uiScale ?? 100));
   const set = <K extends keyof Preferences>(k: K, val: Preferences[K]) => prefs.set(k, val);
   const ram = $derived(app.system?.ramMb ?? 8192);
 
@@ -251,13 +253,17 @@
               </div>
             </div>
             <Switch checked={win.full} label="Лаунчер на весь экран" hint="Кнопка в шапке справа или F11" onchange={() => win.toggle()} />
+            <!-- 28.11: 90–150 % — владелец плохо видит мелкие буквы. Быстрые варианты + точно по 5 %; Ctrl +/−/0 из любого места -->
             <div class="opt">
               <b class="ot">Размер интерфейса</b>
               <div class="seg" role="radiogroup" aria-label="Размер интерфейса">
-                {#each [100, 115, 130] as z (z)}
-                  <button class="chip fx tight" role="radio" aria-checked={(v.uiScale ?? 100) === z} class:on={(v.uiScale ?? 100) === z} onclick={() => (set('uiScale', z as 100 | 115 | 130), sfx('select'))}>{z} %</button>
+                {#each UI_SCALE_PRESETS as z (z)}
+                  <button class="chip fx tight" role="radio" aria-checked={scale === z} class:on={scale === z} onclick={() => (set('uiScale', z), sfx('select'))}>{z} %</button>
                 {/each}
               </div>
+              <!-- точнее — по 5 %; применяется, когда отпустил ползунок: зум на каждом шаге перестраивал бы окно под курсором -->
+              <Slider label="Точнее" value={scale} min={UI_SCALE_MIN} max={UI_SCALE_MAX} step={UI_SCALE_STEP} format={(x) => `${x} %`} onchange={(x) => set('uiScale', clampUiScale(x))} />
+              <small class="muted">Ctrl и «+» — крупнее, Ctrl и «−» — мельче, Ctrl и 0 — обычный размер. Работает в любом месте лаунчера.</small>
             </div>
             <div class="opt">
               <b class="ot">Обучение</b>

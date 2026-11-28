@@ -63,12 +63,22 @@ export interface HostServer {
   /** новая машина восстанавливает мир из копии */
   restoring: boolean;
 }
+/** Бесплатный пробный сервер (28.11): можно ли взять и почему нет */
+export interface HostTrial {
+  ok: boolean;
+  /** account | device | computer | license | address | email (нужна подтверждённая почта) | null */
+  why: string | null;
+  /** сколько бесплатных часов */
+  hours: number;
+}
 export interface HostList {
   /** false — сервер 24/7 для этого аккаунта ещё закрыт (сайт ответил 404) */
   enabled: boolean;
   items: HostServer[];
   balance: number;
   plus: boolean;
+  /** пробник: null — сайт старый и не сказал */
+  trial?: HostTrial | null;
 }
 export interface ConsoleLine {
   seq: number;

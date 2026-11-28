@@ -19,7 +19,8 @@
   const g = $derived(app.game);
   const slug = $derived('slug' in g ? g.slug : '');
   const inst = $derived(app.library.find((i) => i.slug === slug) ?? null);
-  const name = $derived(inst?.name ?? slug);
+  // служебная сборка испытаний скрыта из Библиотеки (bridge/tauri.ts) — без этого на экране было бы «vorda-challenges»
+  const name = $derived(inst?.name ?? (slug === 'vorda-challenges' ? 'Испытания VORDA' : slug));
   let coverBroken = $state(false);
   const cover = $derived(inst?.cover && !coverBroken ? inst.cover : null);
   const meta = $derived(inst ? [inst.loader === 'Vanilla' ? `Minecraft ${inst.version}` : `${inst.loader} ${inst.version}`, inst.modCount ? `${inst.modCount} ${plural(inst.modCount, ['мод', 'мода', 'модов'])}` : null].filter(Boolean).join(' · ') : '');

@@ -290,7 +290,9 @@ export const hostingMock: Handlers = {
     if (mode === 'off') return { enabled: false, items: [], balance: 0, plus: false };
     for (const s of S) advance(s);
     const b = await balance();
-    return { enabled: true, items: await Promise.all(S.map(view)), balance: b.total, plus: b.plus };
+    // Пробник — один раз: взял (сервер с тарифом «Пробный» есть или был) — плашки нет
+    const took = S.some((x) => x.view.plan.id === 'trial');
+    return { enabled: true, items: await Promise.all(S.map(view)), balance: b.total, plus: b.plus, trial: { ok: !took, why: took ? 'account' : null, hours: 2 } };
   },
   async hosting_create({ name, plan, minecraft, kind, core: modCore, items, pack, eula, hours, autoRenew, renewHours }) {
     await wait(900);

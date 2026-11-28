@@ -25,10 +25,10 @@ function load(): Store {
 const save = (s: Store) => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* приватный режим */ } };
 const PLUS = false;
 function quota(): G.Quota {
-  const s = load(), free = PLUS ? 3 : 1;
+  const s = load(), free = PLUS ? 14 : 7;
   const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); d.setHours(0, 0, 0, 0);
   // в демо лимит не мешает показу: «потратить» можно, но счёт сбрасывается кнопкой в каталоге разработчика
-  return { used: s.used, free, plus: PLUS, left: Math.max(0, free - s.used), price: 25, vords: 140, resetsAt: d.toISOString() };
+  return { used: s.used, free, plus: PLUS, base: 7, plusFree: 14, left: Math.max(0, free - s.used), price: 25, vords: 140, resetsAt: d.toISOString() };
 }
 
 // ---------- сценарии ----------
@@ -36,7 +36,8 @@ const RX: [Scenario, RegExp][] = [
   ['horror', /хорр|страш|ужас|жут|крик|тьм|призрак|кошмар|скример|преслед|ходит за|shadow|horror/i],
   ['boss', /босс|дракон|титан|повелител|змей|boss|dragon/i],
   ['village', /npc|нпс|деревн|торгов|алхим|жител|диалог|зель|квест/i],
-  ['pet', /питом|зверь|компаньон|приручи|лис|волк|пёс|пес|кот|pet/i],
+  // «кот» — не внутри «который»: «Меч, который бьёт молнией» уходил в сценарий питомца
+  ['pet', /питом|зверь|компаньон|приручи|лис|волк|пёс|пес|(?<![а-яё])кот(?!ор)|pet/i],
   ['metal', /металл|руд|слит|брон|комплект|набор|инструмент|ore|armor/i],
   ['weapon', /меч|молни|клинок|топор|оружи|катан|кинжал|лук|sword/i],
 ];
@@ -439,7 +440,7 @@ const raw: Handlers = {
       return { kind: 'question', say: SAY_Q[s][answers.length] ?? 'Ещё вопрос.', question: { ...next, other: true }, step: answers.length + 1, steps: qs.length, genre: s === 'horror' ? 'horror' : undefined };
     }
     const q = quota();
-    if (q.left <= 0 && !pay) return { kind: 'refuse', say: `Бесплатный проект этой недели уже потрачен. Новый — в понедельник или сейчас за ${q.price} ворд.`, reason: 'limit', quota: q };
+    if (q.left <= 0 && !pay) return { kind: 'refuse', say: `Бесплатные проекты этой недели закончились. Новый — в понедельник или сейчас за ${q.price} ${q.price % 10 === 1 && q.price % 100 !== 11 ? 'ворд' : [2, 3, 4].includes(q.price % 10) && ![12, 13, 14].includes(q.price % 100) ? 'ворда' : 'вордов'}.`, reason: 'limit', quota: q };
     if (q.left <= 0 && q.vords < q.price) return { kind: 'refuse', say: `Не хватает вордов: нужно ${q.price}.`, reason: 'limit', quota: q };
     const st = load(); st.used += 1; save(st);
     const p = demoProject(idea, answers);
@@ -492,5 +493,31 @@ const raw: Handlers = {
   },
   async genesis_invite({ id }) { await wait(400); const code = id.slice(0, 4).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase(); return { code, url: 'https://playvorda.ru/i/' + code }; },
 };
+
+// Фоновые задачи как на сайте (async → {kind:'job'}, опрос {job}): этапы идут по времени, итог — обычный ответ мока.
+const JOBS = new Map<string, { started: number; done: G.ChatReply | null; failed: Error | null; build: boolean }>();
+const STAGES: [number, string, number][] = [[0, 'think', 6], [900, 'plan', 15], [2200, 'gear', 35], [3600, 'life', 60], [5000, 'check', 82], [6000, 'models', 96]];
+const STAGE_TEXT: Record<string, string> = { think: 'Обдумываю идею…', plan: 'Придумываю мир, героев и предметы…', gear: 'Кую предметы, броню и блоки…', life: 'Оживляю существ, NPC и катсцены…', check: 'Проверяю баланс и чиню мелочи…', models: 'Строю модели и анимации…', edit: 'Вношу правку…' };
+const plainChat = raw.genesis_chat;
+const chatJob: Handlers['genesis_chat'] = async (args) => {
+  if (args.job) {
+    await wait(120);
+    const j = JOBS.get(args.job);
+    if (!j) throw new Error('Задача не найдена — начни заново.');
+    if (j.failed) throw j.failed;
+    const t = Date.now() - j.started;
+    if (j.done && (!j.build || t > 6600)) return j.done;
+    const st = j.build ? [...STAGES].reverse().find(([at]) => t >= at)! : ([0, args.edit ? 'edit' : 'think', 40] as [number, string, number]);
+    return { kind: 'job', job: args.job, stage: st[1], progress: st[2], text: STAGE_TEXT[st[1]] };
+  }
+  if (!args.async) return plainChat(args);
+  const id = 'job-' + Math.random().toString(36).slice(2, 10);
+  const j = { started: Date.now(), done: null as G.ChatReply | null, failed: null as Error | null, build: false };
+  JOBS.set(id, j);
+  plainChat(args).then((r) => { j.done = r; j.build = r.kind === 'project' && !args.edit; }, (e) => (j.failed = e));
+  await wait(150);
+  return { kind: 'job', job: id, stage: args.edit ? 'edit' : 'think', progress: 4, text: STAGE_TEXT[args.edit ? 'edit' : 'think'] };
+};
+raw.genesis_chat = chatJob;
 
 export const genesisMock = Object.fromEntries(Object.entries(raw).map(([k, f]) => [k, async (a: never) => { if (offlineMode()) { await wait(400); throw new Error(GENESIS_OFFLINE); } return (f as (x: never) => unknown)(a); }])) as Handlers;
