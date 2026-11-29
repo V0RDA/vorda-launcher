@@ -4,11 +4,11 @@ name: launcher
 
 on:
   push:
-    paths: ["app/**", "installer/**", "packs/**", "build-all.ps1", "LICENSE", "BRANDING.md", "README.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md", ".github/workflows/launcher.yml"]
+    paths: ["app/**", "installer/**", "packs/**", "build-all.ps1", ".github/workflows/launcher.yml"]
     # Метка v* (например v2.0.1) — после зелёных проверок установщик Windows и пакеты Linux публикуются в Releases.
     tags: ["v*"]
   pull_request:
-    paths: ["app/**", "installer/**", "packs/**", "build-all.ps1", "LICENSE", "BRANDING.md", "README.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md", ".github/workflows/launcher.yml"]
+    paths: ["app/**", "installer/**", "packs/**", "build-all.ps1", ".github/workflows/launcher.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -118,7 +118,6 @@ jobs:
           name: VORDA ${{ github.ref_name }}
           body: |
             Windows-установщик и пакеты Linux (AppImage, .deb).
-            Исходный код распространяется по GNU GPL-3.0-only; сведения о сторонних лицензиях включены в репозиторий.
           files: |
             out/linux/**/*.AppImage
             out/linux/**/*.deb
