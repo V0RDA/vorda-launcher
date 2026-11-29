@@ -4,6 +4,7 @@ description = "Упаковывает лаунчер в VORDA-Setup.exe"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 vorda-payload = { path = "../payload", features = ["write"] }
