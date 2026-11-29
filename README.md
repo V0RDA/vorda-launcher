@@ -3,9 +3,10 @@
 Лаунчер Minecraft от [VORDA](https://playvorda.ru): сборки модов в один клик, каталог Modrinth и CurseForge,
 конструктор своих сборок, проверка совместимости модов, разбор вылетов, игра с друзьями и серверы VORDA.
 
-> **Исходный код открыт для проверки, не open source.** Смотреть, собирать у себя и проверять безопасность можно;
-> копировать, изменять, распространять и делать свои лаунчеры на его основе — нельзя без письменного разрешения
-> VORDA. Условия — в [LICENSE](LICENSE).
+> **Лицензия:** исходный код VORDA Launcher распространяется только по GNU GPL версии 3
+> ([GPL-3.0-only](LICENSE)). Вы можете копировать, изменять и распространять его на условиях этой лицензии.
+> Использование товарных знаков VORDA описано отдельно в [BRANDING.md](BRANDING.md) и не ограничивает права,
+> предоставленные GPL.
 
 Это исходный код клиента — то, что устанавливается на компьютер игрока:
 
@@ -82,8 +83,12 @@ cd installer && cargo test --workspace   # установщик (Windows)
 
 ## Лицензия
 
-© 2026 VORDA, все права защищены. Код открыт только для просмотра и проверки безопасности — см. [LICENSE](LICENSE).
-Сторонние компоненты распространяются на условиях своих лицензий ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+© 2026 VORDA. Исходный код этого проекта распространяется по GNU GPL версии 3 только
+([GPL-3.0-only](LICENSE)). Сторонние компоненты сохраняют собственные лицензии и уведомления
+([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+Товарные знаки VORDA и правила использования бренда описаны отдельно в [BRANDING.md](BRANDING.md); эти положения
+не ограничивают права, предоставленные GPL.
 
 Движок VORDA для Android — отдельный репозиторий [V0RDA/Amethyst-Android](https://github.com/V0RDA/Amethyst-Android)
 (форк Amethyst-Android) под GNU LGPL-3.0; на него эта лицензия не распространяется.
@@ -97,10 +102,11 @@ Minecraft — товарный знак Mojang Synergies AB. VORDA не связ
 **VORDA Launcher** is a Minecraft launcher by [VORDA](https://playvorda.ru): one-click modpacks, Modrinth and
 CurseForge catalog, a pack builder, mod compatibility checks, crash analysis, playing with friends and VORDA servers.
 
-**Source available for review, not open source.** You may read the code, build it locally and audit its security;
-copying, modifying, redistributing it or building your own launchers on it requires written permission from VORDA.
-See [LICENSE](LICENSE). Third-party components keep their own licenses; the Android engine fork
-(V0RDA/Amethyst-Android) is a separate repository under LGPL-3.0.
+**License:** VORDA Launcher source code is distributed under GNU GPL version 3 only
+([GPL-3.0-only](LICENSE)). You may copy, modify and redistribute it under that license. VORDA trademarks are
+described separately in [BRANDING.md](BRANDING.md); that guidance does not restrict rights granted by the GPL.
+Third-party components keep their own licenses and notices ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md));
+the Android engine fork (V0RDA/Amethyst-Android) is a separate repository under LGPL-3.0.
 
 This repository contains the client only: the launcher (`app/` — Svelte 5 UI + Rust/Tauri 2 core) and the Windows
 installer (`installer/`). The website, game servers and payments are separate closed-source projects; the launcher talks

@@ -1,16 +1,14 @@
-# Лаунчер VORDA (app/): проверки на Windows и Linux, пакеты Linux (AppImage + .deb).
-# Windows-установщик собирается отдельно (installer/, build-all.ps1) — здесь только тесты и clippy.
+# Лаунчер VORDA: проверки на Windows и Linux, Windows-установщик и пакеты Linux (AppImage + .deb).
 # macOS пока не собирается: заготовка задачи — в конце файла, закомментирована.
 name: launcher
 
 on:
   push:
-    paths: ["app/**", ".github/workflows/launcher.yml"]
-    # Метка v* (например v2.0.1) — после зелёных проверок пакеты Linux публикуются в GitHub Releases:
-    # оттуда их забирает сервер для playvorda.ru/download (артефакты Actions без входа не скачать).
+    paths: ["app/**", "installer/**", "packs/**", "build-all.ps1", "LICENSE", "BRANDING.md", "README.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md", ".github/workflows/launcher.yml"]
+    # Метка v* (например v2.0.1) — после зелёных проверок установщик Windows и пакеты Linux публикуются в Releases.
     tags: ["v*"]
   pull_request:
-    paths: ["app/**", ".github/workflows/launcher.yml"]
+    paths: ["app/**", "installer/**", "packs/**", "build-all.ps1", "LICENSE", "BRANDING.md", "README.md", "CONTRIBUTING.md", "THIRD_PARTY_NOTICES.md", ".github/workflows/launcher.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -31,6 +29,11 @@ jobs:
         working-directory: app/src-tauri
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -42,6 +45,15 @@ jobs:
         run: npm ci && npm run build
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: cargo build --release --features tauri/custom-protocol
+      - name: Windows-установщик
+        working-directory: .
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File .\build-all.ps1 -SkipApp -Test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vorda-windows
+          path: dist/VORDA-Setup.exe
+          if-no-files-found: error
 
   linux:
     runs-on: ubuntu-22.04 # старый glibc — AppImage запустится на большем числе дистрибутивов
@@ -84,7 +96,7 @@ jobs:
             app/src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
 
-  release-linux:
+  release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [windows, linux]
     runs-on: ubuntu-latest
@@ -94,18 +106,23 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: vorda-linux
-          path: out
+          path: out/linux
+      - uses: actions/download-artifact@v4
+        with:
+          name: vorda-windows
+          path: out/windows
       - name: Контрольные суммы
-        run: cd out && find . -type f \( -name '*.AppImage' -o -name '*.deb' \) -exec sha256sum {} + | sed 's#\./[^ ]*/##' > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: cd out && find . -type f \( -name '*.AppImage' -o -name '*.deb' -o -name 'VORDA-Setup.exe' \) -exec sha256sum {} + | sed 's#\./[^ ]*/##' > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          name: VORDA ${{ github.ref_name }} — Linux (бета)
+          name: VORDA ${{ github.ref_name }}
           body: |
-            Пакеты Linux (бета): AppImage подходит для большинства дистрибутивов, .deb — для Ubuntu/Debian.
-            Windows-установщик и Android — на https://playvorda.ru/download
+            Windows-установщик и пакеты Linux (AppImage, .deb).
+            Исходный код распространяется по GNU GPL-3.0-only; сведения о сторонних лицензиях включены в репозиторий.
           files: |
-            out/**/*.AppImage
-            out/**/*.deb
+            out/linux/**/*.AppImage
+            out/linux/**/*.deb
+            out/windows/VORDA-Setup.exe
             out/SHA256SUMS.txt
           fail_on_unmatched_files: true
 
