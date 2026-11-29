@@ -4,6 +4,7 @@ description = "Формат полезной нагрузки установщи
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [features]
 write = ["dep:zstd"]
