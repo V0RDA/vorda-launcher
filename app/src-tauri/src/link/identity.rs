@@ -152,6 +152,21 @@ fn collect(root: &Path, relative: &str, depth: usize, files: &mut Vec<(String, P
 }
 
 /// Отпечаток сборки `slug`: `Ok(None)` — сборку нельзя сверять (описание не подходит под формат сайта).
+/// «Паспорт» без отпечатка файлов: каталог, релиз, версия и загрузчик — из описания сборки, без чтения модов.
+/// Для окна «Новый сервер 24/7» (29.11: окно висело минутами, считая отпечатки всех сборок библиотеки).
+pub fn reference(root: &Path, slug: &str) -> Res<Option<Value>> {
+    let instance = instance_folder(root, slug)?;
+    let manifest: Value = util::read_json(&instance.join("vorda-instance.json"), MANIFEST_LIMIT)
+        .map_err(|_| "Повреждено описание сборки.")?
+        .ok_or("Описание сборки не найдено.")?;
+    Ok(ref_of(slug, &manifest))
+}
+
+/// Отпечатки по сборке: (сводка файлов «путь, размер, время», паспорт). Совпала сводка — файлы не менялись, и
+/// паспорт берётся из памяти (29.11: раньше SHA-256 всех модов считался заново на каждый вызов — в том числе
+/// при каждом сообщении «в игре» друзьям, то есть посреди игры).
+static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (String, Value)>>> = std::sync::OnceLock::new();
+
 pub fn read(root: &Path, slug: &str, cancel: &Cancel) -> Res<Option<Value>> {
     let instance = instance_folder(root, slug)?;
     let manifest_path = instance.join("vorda-instance.json");
@@ -168,6 +183,19 @@ pub fn read(root: &Path, slug: &str, cancel: &Cancel) -> Res<Option<Value>> {
     collect(&instance, "kubejs", 0, &mut files, cancel)?;
     // Как Array.prototype.sort в Electron: по кодовым единицам UTF-16.
     files.sort_by(|(left, _), (right, _)| left.encode_utf16().cmp(right.encode_utf16()));
+    let mut summary = serde_json::to_string(&identity).unwrap_or_default();
+    for (relative, path) in &files {
+        let m = fs::symlink_metadata(path).ok();
+        let at = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+        summary.push_str(&format!("{relative}\0{}\0{at}\n", m.map(|m| m.len()).unwrap_or(0)));
+    }
+    let key = instance.to_string_lossy().to_string();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((sum, value)) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        if sum == summary {
+            return Ok(Some(value));
+        }
+    }
     let mut whole = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
     for (relative, path) in files {
@@ -198,6 +226,12 @@ pub fn read(root: &Path, slug: &str, cancel: &Cancel) -> Res<Option<Value>> {
         whole.update(format!("{relative}\0{:x}\n", data.finalize()));
     }
     identity["fingerprint"] = format!("{:x}", whole.finalize()).into();
+    if let Ok(mut c) = cache.lock() {
+        if c.len() > 64 {
+            c.clear();
+        }
+        c.insert(key, (summary, identity.clone()));
+    }
     Ok(Some(identity))
 }
 
@@ -254,7 +288,8 @@ mod tests {
         let same = read(root.path(), "pack", &Cancel::new()).unwrap().unwrap();
         assert_eq!(first, same);
         assert!(matches(&first, &same));
-        fs::write(dir.join("kubejs").join("server_scripts").join("x.js"), b"y").unwrap();
+        // другой размер: кэш отпечатка сверяет размер и время, а запись в ту же миллисекунду время не меняет
+        fs::write(dir.join("kubejs").join("server_scripts").join("x.js"), b"yy").unwrap();
         let other = read(root.path(), "pack", &Cancel::new()).unwrap().unwrap();
         assert!(!matches(&first, &other));
         assert!(!matches(&json!({}), &json!({})));

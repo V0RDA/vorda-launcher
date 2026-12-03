@@ -1,10 +1,11 @@
 //! VORDA Link: «Войти к другу» (join), «Открыть мир друзьям» (host + lifecycle),
-//! мод VORDA Nexus и LAN-агент (nexus), отпечаток сборки (identity).
+//! мод VORDA Nexus и LAN-агент (nexus), обязательный мод VORDA Link (linkmod), отпечаток сборки (identity).
 
 pub mod host;
 pub mod identity;
 pub mod join;
 pub mod lifecycle;
+pub mod linkmod;
 pub mod nexus;
 
 pub use host::{agent_argument, RelayTicket};

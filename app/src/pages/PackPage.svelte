@@ -189,7 +189,7 @@
         {#if p.friendsPlaying.length}
           <section class="block">
             <h2 class="lbl">Друзья в этой сборке</h2>
-            <div class="fr">{#each p.friendsPlaying as f (f.id)}<span class="fi"><Avatar id={f.avatar} size={28} ring="ok" />{f.nick}</span>{/each}</div>
+            <div class="fr">{#each p.friendsPlaying as f (f.id)}<span class="fi"><Avatar id={f.avatar} user={f.id} size={28} ring="ok" />{f.nick}</span>{/each}</div>
           </section>
         {/if}
       </div>
@@ -263,7 +263,7 @@
     <div class="fl">
       {#each friends as f (f.id)}
         <div class="frow">
-          <Avatar id={f.avatar} size={32} ring={f.presence === 'online' || f.presence === 'playing' ? 'ok' : null} />
+          <Avatar id={f.avatar} user={f.id} size={32} ring={f.presence === 'online' || f.presence === 'playing' ? 'ok' : null} />
           <span class="fn"><b>{f.nick}</b><span>{f.activity ?? (f.presence === 'offline' ? 'Не в сети' : 'В сети')}</span></span>
           <button class="btn sm fx tight" disabled={f.presence === 'offline'} onclick={() => invite(f)}>Позвать</button>
         </div>

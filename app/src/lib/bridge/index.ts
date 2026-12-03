@@ -19,11 +19,17 @@ function load(): Promise<BridgeImpl> {
 
 /** Ошибка вызова ядра с понятным текстом для человека. */
 export class BridgeError extends Error {
+  /** Код отказа команды (`no_pack` у friend_join и т. п.) и её данные — интерфейс по ним решает, что делать дальше */
+  code?: string;
+  pack?: unknown;
   constructor(
     public command: string,
     public raw: string,
+    extra?: { code?: string; pack?: unknown },
   ) {
     super(humanize(raw));
+    if (extra?.code) this.code = extra.code;
+    if (extra?.pack !== undefined) this.pack = extra.pack;
   }
 }
 
@@ -44,7 +50,10 @@ export async function call<K extends CmdName>(name: K, ...args: ArgList<K>): Pro
   try {
     return (await b.call(name, args[0] ?? {})) as CmdResult<K>;
   } catch (e) {
-    throw new BridgeError(name, e instanceof Error ? e.message : String(e));
+    // 30.11 (владелец: «пишет, что сборки нет — так найди её»): здесь терялись код и данные отказа — `no_pack` с рецептом
+    // хозяина не доходил до интерфейса, и гость с 2.0.7 ни разу не собирал сборку друга сам, а видел «нет сборки».
+    const x = e && typeof e === 'object' ? (e as { code?: unknown; pack?: unknown }) : null;
+    throw new BridgeError(name, e instanceof Error ? e.message : String(e), { code: typeof x?.code === 'string' ? x.code : undefined, pack: x?.pack });
   }
 }
 

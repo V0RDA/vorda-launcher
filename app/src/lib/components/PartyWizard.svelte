@@ -134,7 +134,7 @@
           {#each sortedFriends as f (f.id)}
             {@const on = picked.includes(f.id)}
             <button class="fi fx" class:on role="checkbox" aria-checked={on} onclick={() => toggle(f)}>
-              <Avatar id={f.avatar} size={36} ring={f.presence === 'offline' ? null : f.presence === 'away' ? 'warn' : 'ok'} />
+              <Avatar id={f.avatar} user={f.id} size={36} ring={f.presence === 'offline' ? null : f.presence === 'away' ? 'warn' : 'ok'} />
               <span class="ft"><b>{f.nick}</b><span>{f.presence === 'offline' ? 'Не в сети — увидит приглашение при входе' : (f.activity ?? 'В сети')}</span></span>
               <span class="ck">{#if on}<Icon name="check" size={14} />{/if}</span>
             </button>

@@ -12,6 +12,8 @@ export interface ContentTarget {
   loader: TargetLoader | string;
   loaderVersion?: string | null;
   connector?: boolean;
+  /** 03.12: в сборке включён OptiFine — шейдеры работают через него */
+  optifine?: boolean;
 }
 export interface ContentQuery {
   kind: CatalogKind;
@@ -79,7 +81,7 @@ export interface ContentProject extends ContentHit {
   best: string | null;
   dependencies: { key: string; title: string; kind: string }[];
 }
-export interface ItemRef { key: string; kind: CatalogKind; title?: string | null }
+export interface ItemRef { key: string; kind: CatalogKind; title?: string | null; sha1?: string }
 export type PlanStatus = 'ok' | 'dependency' | 'bridge' | 'warning' | 'present' | 'no';
 export interface PlanItem {
   key: string;

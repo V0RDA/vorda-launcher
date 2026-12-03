@@ -86,7 +86,7 @@
     <div class="scrim" role="presentation" onclick={() => watch.toggleMini()}></div>
     <div class="win glass" role="dialog" aria-modal="false" aria-label="Игра {v.friend.nick}">
       <header>
-        <Avatar id={v.friend.avatar} size={34} ring={v.phase === 'live' ? 'ok' : null} />
+        <Avatar id={v.friend.avatar} user={v.friend.id} size={34} ring={v.phase === 'live' ? 'ok' : null} />
         <div class="who">
           <b>{v.friend.nick}</b>
           <span>

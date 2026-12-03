@@ -117,6 +117,10 @@ pub trait Backend: Send + Sync {
     fn identity(&self) -> Option<Value>;
     /// Идущая сборка: slug и её `vorda-instance.json`.
     fn pack(&self) -> Option<(String, Value)>;
+    /// Рецепт идущей сборки (lib.rs → invite_recipe): своя сборка без каталога собирается у друга по нему.
+    fn recipe(&self) -> Option<Value> {
+        None
+    }
     /// «Открыть мир друзьям» (VORDA Link) для идущей сборки — то же, что кнопка лаунчера: ответ ядра
     /// (`{"ok":true,"address":…}` или `{"error":…}`); `Err` — ядро не ответило.
     fn open_to_friends(&self) -> Result<Value, String>;
@@ -329,6 +333,11 @@ fn invite(b: &dyn Backend, body: &Value) -> Result<Value, Failure> {
     let mut request = json!({"userId": user, "address": address});
     if let Some(identity) = b.identity() {
         request["packIdentity"] = identity;
+        // 29.11: приглашение из игры тоже несёт рецепт — иначе друг без этой сборки видел «Этой сборки нет в каталоге».
+        // Сайт принимает рецепт только вместе с отпечатком сборки.
+        if let Some(recipe) = b.recipe() {
+            request["recipe"] = recipe;
+        }
     }
     need(b.site("POST", "invites", Some(request)))?;
     Ok(json!({"ok": true}))
@@ -585,7 +594,7 @@ fn random_secret() -> Res<String> {
 }
 
 #[cfg(windows)]
-fn fill_random(buf: &mut [u8]) -> Res<()> {
+pub(crate) fn fill_random(buf: &mut [u8]) -> Res<()> {
     use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
     // SAFETY: буфер живой и изменяемый, длина — его размер; без дескриптора алгоритма — системный генератор.
     let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
@@ -597,7 +606,7 @@ fn fill_random(buf: &mut [u8]) -> Res<()> {
 }
 
 #[cfg(unix)]
-fn fill_random(buf: &mut [u8]) -> Res<()> {
+pub(crate) fn fill_random(buf: &mut [u8]) -> Res<()> {
     getrandom::fill(buf).map_err(|_| "Не удалось создать ключ моста.".to_string())
 }
 
@@ -761,6 +770,14 @@ impl Backend for Live {
         crate::library::read_manifest(&self.dir).ok().map(|m| (self.slug.clone(), Value::Object(m)))
     }
 
+    fn recipe(&self) -> Option<Value> {
+        // Поиск модов в Modrinth может занять время: в игре ждём не дольше 12 с, потом зовём без рецепта.
+        let dir = self.dir.clone();
+        tauri::async_runtime::block_on(async move {
+            tokio::time::timeout(Duration::from_secs(12), crate::invite_recipe(dir)).await.ok().and_then(Result::ok).flatten()
+        })
+    }
+
     fn open_to_friends(&self) -> Result<Value, String> {
         // Только для той сборки, у которой открыт этот мост (как place()).
         if self.game.state()["running"]["slug"] != self.slug.as_str() {
@@ -781,6 +798,7 @@ mod tests {
         me: Option<String>,
         place: Place,
         identity: Option<Value>,
+        recipe: Option<Value>,
         pack: Option<(String, Value)>,
         world: Option<Value>,
         replies: Vec<(&'static str, u16, Value)>,
@@ -810,6 +828,10 @@ mod tests {
         }
         fn identity(&self) -> Option<Value> {
             self.identity.clone()
+        }
+
+        fn recipe(&self) -> Option<Value> {
+            self.recipe.clone()
         }
         fn pack(&self) -> Option<(String, Value)> {
             self.pack.clone()
@@ -978,6 +1000,10 @@ mod tests {
         assert_eq!(calls[0].2, Some(json!({"userId": "u1", "address": "mc.example.com:25565"})));
         assert_eq!(calls[1].2, Some(json!({"userId": "u2", "address": "playvorda.ru:25612", "packIdentity": {"name": "Сборка", "hash": "abc"}})));
         assert_eq!(dispatch(&fake, "socialInvite", &json!({})).unwrap_err().status, 400);
+        // Своя сборка без каталога: приглашение из игры несёт рецепт — друг соберёт её и зайдёт.
+        fake.recipe = Some(json!({"name": "Сборка", "minecraft": "1.20.1", "loader": "forge-47.4.0", "files": []}));
+        dispatch(&fake, "socialInvite", &json!({"userId": "u3"})).unwrap();
+        assert_eq!(fake.calls().last().unwrap().2.as_ref().unwrap()["recipe"]["minecraft"], "1.20.1");
     }
 
     #[test]

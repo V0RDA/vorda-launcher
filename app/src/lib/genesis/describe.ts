@@ -26,6 +26,11 @@ export function effectText(e: Effect): string | null {
     case 'heal': return `Лечит ${e.amount ?? 2}`;
     case 'autosmelt': return 'Автоплавка' + ch;
     case 'bonus_drop': return 'Больше добычи' + ch;
+    case 'confetti': return 'Конфетти';
+    case 'title': return 'Надпись на экране';
+    case 'event': return 'Запускает событие';
+    case 'screen': return 'Открывает окно';
+    case 'stat': return `Показатель ${(e as { amount?: number }).amount && (e as { amount?: number }).amount! > 0 ? '+' : ''}${(e as { amount?: number }).amount ?? 0}`;
     case 'potion': return (EFFECT_RU[e.effect ?? ''] ?? e.effect ?? 'Эффект') + (e.level && e.level > 1 ? ' ' + 'I'.repeat(Math.min(3, e.level)) : '') + (e.seconds ? ` ${e.seconds >= 60 ? Math.round(e.seconds / 60) + ' мин' : e.seconds + ' с'}` : '');
     default: return null;
   }
@@ -37,8 +42,12 @@ export interface Obj {
   tex?: Tex; kind?: string; block?: { kind?: string; color?: string; accent?: string; id?: string };
   stats?: Stat[]; chips?: string[]; creature?: GCreature; npc?: GNpc;
 }
-export type Group = 'gear' | 'items' | 'blocks' | 'potions' | 'creatures' | 'npcs';
-export const GROUP_RU: Record<Group, string> = { gear: 'Снаряжение', items: 'Предметы и еда', blocks: 'Блоки и руды', potions: 'Зелья', creatures: 'Существа и боссы', npcs: 'Жители' };
+export type Group = 'gear' | 'items' | 'blocks' | 'potions' | 'creatures' | 'npcs' | 'play';
+export const GROUP_RU: Record<Group, string> = { gear: 'Снаряжение', items: 'Предметы и еда', blocks: 'Блоки и руды', potions: 'Зелья', creatures: 'Существа и боссы', npcs: 'Жители', play: 'Механики' };
+const VEHICLE_RU: Record<string, string> = { car: 'Машина', hover: 'Ховерборд', plane: 'Самолёт', rocket: 'Ракета' };
+const TRIGGER_RU: Record<string, string> = { random: 'случайно', night: 'ночью', join: 'при входе', use: 'по предмету или кнопке' };
+const ACTION_RU: Record<string, string> = { title: 'надпись', sound: 'звук', particles: 'частицы', spawn: 'призыв', item_rain: 'дождь из предметов', potion: 'эффект', launch: 'подбрасывает', scare: 'пугалка', confetti: 'конфетти', shake: 'тряска', stat: 'показатель', cutscene: 'катсцена' };
+const refName = (ref: string | undefined) => String(ref ?? '').replace('minecraft:', '').replace(/_/g, ' ');
 const MAT_TIER: Record<string, number> = { 'minecraft:wood': 0, 'minecraft:stone': 1, 'minecraft:iron': 2, 'minecraft:gold': 2, 'minecraft:diamond': 3, 'minecraft:netherite': 4 };
 const PIECE_RU: Record<string, string> = { helmet: 'Шлем', chestplate: 'Нагрудник', leggings: 'Поножи', boots: 'Ботинки' };
 const ROLE_RU: Record<string, string> = { passive: 'Мирное', neutral: 'Нейтральное', hostile: 'Враждебное', boss: 'Босс', companion: 'Компаньон' };
@@ -95,6 +104,29 @@ export function objects(p: Project): Obj[] {
       chips: [ROLE_RU[c.role], `${c.health} ❤`, c.damage ? `${c.damage} урона` : '', c.boss ? `${c.boss.phases.length} фазы` : '', c.behavior?.vanishWhenSeen ? 'исчезает, если смотреть' : '', c.behavior?.avoidsLight ? 'боится света' : ''].filter(Boolean) as string[],
       stats: [{ label: 'Здоровье', value: c.health, max: c.role === 'boss' ? 600 : 100, ref: c.role === 'boss' ? 300 : 20, refLabel: c.role === 'boss' ? 'Иссушитель' : 'зомби' }] });
   }
+  // 29.11: механики — автоматы (шансы рулетки), транспорт (3D-модель), показатели HUD, окна, события
+  for (const m of p.machines ?? []) {
+    const e = m.entries[0], sum = (e?.outcomes ?? []).reduce((a, o) => a + o.weight, 0) || 1;
+    const best = [...(e?.outcomes ?? [])].sort((a, b) => b.weight - a.weight)[0];
+    out.push({ key: 'm2:' + m.id, group: 'play', id: m.id, name: m.name.ru, kind: 'machine',
+      block: { kind: m.texture?.pattern ?? 'storage', color: m.texture?.colors?.primary ?? '#3a3f4b', accent: m.texture?.colors?.accent ?? '#ffcb45', id: m.id },
+      sub: (m.kind === 'upgrader' ? 'Апгрейдер с рулеткой' : 'Лутбокс') + (m.cost ? ` · ${m.cost.count} × ${refName(m.cost.item)}` : ''),
+      chips: (e?.outcomes ?? []).slice(0, 5).map((o) => `${o.label ?? (o.result ? refName(o.result) : o.lose ? 'Сгорел' : 'Без изменений')} ${Math.round((o.weight / sum) * 100)} %`),
+      stats: best ? [{ label: 'Самый частый исход', value: Math.round((best.weight / sum) * 100), max: 100, unit: '%' }] : undefined });
+  }
+  for (const v of p.vehicles ?? []) {
+    out.push({ key: 'v:' + v.id, group: 'play', id: v.id, name: v.name.ru, creature: v as unknown as GCreature, sub: v.lore?.[0] ?? VEHICLE_RU[v.kind],
+      chips: [VEHICLE_RU[v.kind], v.kind === 'rocket' ? `взлёт на ${v.height ?? 64} бл.` : '', v.fuel ? `топливо: ${v.fuel.count} × ${refName(v.fuel.item)}` : ''].filter(Boolean),
+      stats: [{ label: 'Скорость, блоков/с', value: +((v.speed ?? 0.5) * 20).toFixed(1), max: 30, ref: 5.6, refLabel: 'бег' }] });
+  }
+  for (const st of p.stats ?? []) out.push({ key: 'h:' + st.id, group: 'play', id: st.id, name: st.name.ru, kind: 'stat', tex: { shape: 'orb', color: st.color, glow: true },
+    sub: `Полоска в HUD, 0…${st.max}` + (st.regenPerSec ? ` · ${st.regenPerSec > 0 ? '+' : ''}${st.regenPerSec} в секунду` : ''),
+    chips: [st.onEmpty?.length ? 'на нуле — последствия' : '', st.onFull?.length ? 'на максимуме — бонус' : ''].filter(Boolean) });
+  for (const sc of p.screens ?? []) out.push({ key: 'u:' + sc.id, group: 'play', id: sc.id, name: sc.title, kind: 'screen', tex: { shape: 'scroll', color: sc.color ?? '#ffcb45' },
+    sub: sc.text ?? 'Своё окно', chips: (sc.buttons ?? []).map((b) => b.label) });
+  for (const ev of p.events ?? []) out.push({ key: 'e:' + ev.id, group: 'play', id: ev.id, name: ev.name.ru, kind: 'event', tex: { shape: 'totem', color: '#ff8fcf', glow: true },
+    sub: 'Событие ' + (TRIGGER_RU[ev.trigger.type] ?? '') + (ev.trigger.chancePerMinute ? ` · ${(ev.trigger.chancePerMinute * 100).toFixed(1).replace('.', ',')} % в минуту` : ''),
+    chips: ev.actions.map((a) => ACTION_RU[a.type] ?? a.type) });
   for (const n of p.npcs ?? []) out.push({ key: 'n:' + n.id, group: 'npcs', id: n.id, name: n.name.ru, npc: n, sub: n.title ?? 'Житель', chips: [Object.keys(n.dialog.nodes).length + ' реплик', n.trades?.length ? n.trades.length + ' обмена' : ''].filter(Boolean) });
   return out;
 }
@@ -125,6 +157,8 @@ export function summary(p: Project): string[] {
     c(items, 'предмет', 'предмета', 'предметов'), c(p.blocks?.length, 'блок', 'блока', 'блоков'), c(p.potions?.length, 'зелье', 'зелья', 'зелий'),
     c((p.creatures?.length ?? 0) - bosses, 'существо', 'существа', 'существ'), c(bosses, 'босс', 'босса', 'боссов'), c(p.npcs?.length, 'NPC', 'NPC', 'NPC'),
     c(p.cutscenes?.length, 'катсцена', 'катсцены', 'катсцен'), c(p.sounds?.length, 'звук', 'звука', 'звуков'),
+    c(p.machines?.length, 'автомат', 'автомата', 'автоматов'), c(p.vehicles?.length, 'транспорт', 'транспорта', 'транспорта'),
+    c(p.stats?.length, 'полоска HUD', 'полоски HUD', 'полосок HUD'), c(p.screens?.length, 'окно', 'окна', 'окон'), c(p.events?.length, 'событие', 'события', 'событий'),
   ].filter(Boolean);
 }
 export { num, pct };

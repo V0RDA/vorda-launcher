@@ -97,6 +97,8 @@ pub struct Target {
     pub loader_version: Option<String>,
     /// В сборке (или корзине) есть Sinytra Connector.
     pub connector: bool,
+    /// В сборке включён OptiFine (optifine.rs): шейдеры работают через него.
+    pub optifine: bool,
 }
 
 const SERVER_CORES: &[&str] = &["paper", "purpur", "folia", "spigot", "bukkit", "velocity", "bungeecord", "waterfall", "sponge"];
@@ -151,6 +153,20 @@ pub fn shader_mod(loader: &str, minecraft: &str) -> Option<&'static str> {
         "forge" if t.0 == 1 && (t.1, t.2) >= (16, 5) && (t.1, t.2) <= (20, 1) => Some("oculus"),
         _ => None,
     }
+}
+
+/// Чем на этой цели работают шейдеры: Iris/Oculus (мод с Modrinth), «optifine» (включён в сборке или его можно
+/// включить: Forge и Minecraft без модов любой версии, Fabric 1.14–1.15 через OptiFabric) или ничем.
+pub fn shader_support(target: &Target) -> Option<&'static str> {
+    if target.optifine && matches!(target.loader(), "forge" | "vanilla" | "" | "fabric") {
+        return Some("optifine");
+    }
+    shader_mod(target.loader(), &target.minecraft).or_else(|| crate::optifine::possible(target.loader(), &target.minecraft).then_some("optifine"))
+}
+
+/// Шейдерам нужно включить OptiFine (его нет в сборке, а Iris/Oculus здесь нет).
+pub fn needs_optifine(target: &Target) -> bool {
+    !target.optifine && shader_support(target) == Some("optifine")
 }
 
 fn loader_title(l: &str) -> String {
@@ -722,13 +738,32 @@ pub fn compat(kind: Kind, loaders: &[String], versions: &[String], target: &Targ
             if server {
                 return Some(compat_of("no", "Шейдеры работают на клиенте, не на сервере."));
             }
-            let Some(m) = shader_mod(tl, mc) else {
-                return Some(compat_of("no", if tl == "vanilla" { "Шейдерам нужен Iris или Oculus — выбери загрузчик Fabric, NeoForge или Forge.".to_string() } else { format!("Для {} {mc} нет мода шейдеров (Iris или Oculus)", loader_title(tl)) }));
-            };
-            if !loaders.is_empty() && !has("iris") && has("optifine") {
-                return Some(compat_of("warning", "Шейдер сделан для OptiFine — с Iris может работать не полностью"));
+            match shader_support(target) {
+                Some("optifine") => {
+                    if !loaders.is_empty() && !has("optifine") {
+                        return Some(compat_of("no", format!("Шейдер только для {} — а здесь шейдеры работают через OptiFine", titled(loaders))));
+                    }
+                    if target.optifine {
+                        return Some(compat_of("ok", "Подходит — работает через OptiFine"));
+                    }
+                    let mut c = compat_of("needs", "Нужен OptiFine — включим сами (скачается с optifine.net)");
+                    c.needs = vec!["optifine".into()];
+                    return Some(c);
+                }
+                None => {
+                    return Some(compat_of("no", match crate::optifine::unsupported_reason(tl, mc) {
+                        _ if tl == "vanilla" => "Шейдерам нужен Iris, Oculus или OptiFine — для этой версии их нет.".to_string(),
+                        Some(why) if matches!(tl, "neoforge" | "quilt") => format!("Для {} {mc} нет мода шейдеров (Iris или Oculus). {why}", loader_title(tl)),
+                        _ => format!("Для {} {mc} нет мода шейдеров (Iris, Oculus или OptiFine)", loader_title(tl)),
+                    }));
+                }
+                Some(_) => {}
             }
-            let mut c = compat_of("needs", format!("Нужен {} — добавим сами", loader_title(m)));
+            let Some(m) = shader_mod(tl, mc) else { return None };
+            if !loaders.is_empty() && !has("iris") && has("optifine") {
+                return Some(compat_of("warning", if tl == "forge" { "Шейдер сделан для OptiFine — с Oculus может работать не полностью (или включи OptiFine в настройках сборки)" } else { "Шейдер сделан для OptiFine — с Iris может работать не полностью" }));
+            }
+            let mut c = compat_of("needs", if m == "oculus" { "Нужен Oculus — добавим сами (или включи OptiFine в настройках сборки)".to_string() } else { format!("Нужен {} — добавим сами", loader_title(m)) });
             c.needs = vec![m.to_string()];
             c
         }
@@ -906,6 +941,7 @@ pub fn mr_facets(q: &Query) -> Value {
             }
             Kind::Plugin if t.is_server() => plugin_platforms(t.loader()).iter().map(|s| s.to_string()).collect(),
             Kind::Plugin => Vec::new(),
+            Kind::Shader if q.only() && shader_support(t) == Some("optifine") => vec!["optifine".into()],
             Kind::Shader if q.only() && shader_mod(t.loader(), mc).is_some() => vec!["iris".into()],
             Kind::Modpack if !t.is_server() && t.loader() != "vanilla" => vec![t.loader.clone()],
             _ => Vec::new(),
@@ -1868,6 +1904,10 @@ pub struct ItemRef {
     pub kind: Kind,
     #[serde(default)]
     pub title: Option<String>,
+    /// 30.11 (вход к другу): SHA-1 файла, который стоит у хозяина, — берём ровно эту версию, а не самую новую
+    /// (иначе у гостя другие версии модов, и Forge не пускает в мир: «mod mismatch»). Нет такой — как обычно.
+    #[serde(default)]
+    pub sha1: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -2021,7 +2061,7 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
     let mut queue: VecDeque<(String, Kind, Option<String>, Option<usize>)> = items.iter().map(|i| (i.key.clone(), i.kind, i.title.clone(), None)).collect();
     // Шейдерам нужен Iris/Oculus: если его нет ни в сборке, ни в корзине — добавляем как зависимость.
     if items.iter().any(|i| i.kind == Kind::Shader) {
-        if let Some(m) = shader_mod(target.loader(), &target.minecraft) {
+        if let Some(m) = shader_support(target).filter(|m| *m != "optifine") {
             let listed = items.iter().any(|i| norm_name(i.key.trim_start_matches("mr:")) == m);
             if !present.contains(m) && !listed {
                 queue.push_back((format!("mr:{m}"), Kind::Mod, Some(loader_title(m)), Some(usize::MAX)));
@@ -2029,6 +2069,7 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
         }
     }
     let user_count = items.len();
+    let pins: HashMap<String, String> = items.iter().filter_map(|i| i.sha1.as_ref().filter(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(|h| (i.key.clone(), h.to_ascii_lowercase()))).collect();
     let mut processed = 0usize;
     // 28.11 «подбор слишком долгий»: раньше версии каждого мода спрашивались строго по очереди — на сборку из 100 модов
     // это 100+ последовательных запросов к Modrinth. Теперь — волнами: всё, что сейчас стоит в очереди, качается
@@ -2038,7 +2079,7 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
         let kind = if kind == Kind::Plugin && !target.is_server() { Kind::Mod } else { kind };
         let wrong = match (kind, target.is_server()) {
             (Kind::Mod | Kind::Shader | Kind::Resourcepack, true) | (Kind::World, true) | (Kind::Modpack, _) => true,
-            (Kind::Shader, false) => shader_mod(target.loader(), &target.minecraft).is_none(),
+            (Kind::Shader, false) => shader_support(target).is_none(),
             _ => false,
         };
         (!wrong && !(target.loader() == "vanilla" && kind == Kind::Mod)).then_some(kind)
@@ -2096,7 +2137,7 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
             (Kind::Mod | Kind::Shader | Kind::Resourcepack, true) => Some("На сервер Paper/Purpur ставятся плагины, а не моды."),
             (Kind::World, true) => Some("Карты кладутся в сборку. На свой сервер — из панели сервера."),
             (Kind::Modpack, _) => Some("Сборка ставится отдельно, а не внутрь другой сборки."),
-            (Kind::Shader, false) if shader_mod(target.loader(), &target.minecraft).is_none() => Some("Для этой версии и загрузчика нет мода шейдеров (Iris или Oculus)."),
+            (Kind::Shader, false) if shader_support(target).is_none() => Some("Для этой версии и загрузчика нет мода шейдеров (Iris, Oculus или OptiFine)."),
             _ => None,
         };
         if let Some(why) = wrong_place {
@@ -2115,7 +2156,7 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
                     node.status = "no".into();
                     node.reason = e;
                 }
-                Ok(list) => match best_version(&list, kind, target) {
+                Ok(list) => match pins.get(&key).and_then(|h| list.iter().find(|v| v.sha1.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(h)))).or_else(|| best_version(&list, kind, target)) {
                     None => {
                         node.status = "no".into();
                         let all_mc: Vec<String> = list.iter().flat_map(|v| v.game_versions.clone()).collect();
@@ -2123,7 +2164,7 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
                             format!("Это плагин только для сервера: версии-мода под {} {} нет", loader_title(target.loader()), target.minecraft)
                         } else if kind == Kind::World {
                             format!("Карта сделана для более новой версии — в Minecraft {} не откроется{}", target.minecraft, version_hint(&all_mc, &target.minecraft))
-                        } else if kind == Kind::Shader && shader_mod(target.loader(), &target.minecraft).is_none() {
+                        } else if kind == Kind::Shader && shader_support(target).is_none() {
                             format!("Для {} {} нет мода шейдеров", loader_title(target.loader()), target.minecraft)
                         } else {
                             format!("Нет версии для Minecraft {} · {}{}", target.minecraft, loader_title(target.loader()), version_hint(&all_mc, &target.minecraft))
@@ -2286,7 +2327,7 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
         let shaders_left = nodes.iter().any(|n| n.kind == Kind::Shader && n.status != "no");
         let mut stack: Vec<usize> = keep.iter().copied().collect();
         if shaders_left {
-            if let Some(m) = shader_mod(target.loader(), &target.minecraft) {
+            if let Some(m) = shader_support(target).filter(|m| *m != "optifine") {
                 if let Some(&i) = alias.get(&format!("mr:{m}")) {
                     if keep.insert(i) {
                         stack.push(i);
@@ -2323,13 +2364,26 @@ async fn plan_with<M: Meta>(meta: &M, target: &Target, items: &[ItemRef], presen
     for n in nodes {
         if n.install {
             plan.size_bytes += n.size;
-            plan.install.push(ItemRef { key: n.key.clone(), kind: n.kind, title: Some(n.title.clone()) });
+            plan.install.push(ItemRef { key: n.key.clone(), kind: n.kind, title: Some(n.title.clone()), sha1: pins.get(&n.key).cloned() });
         }
         if n.user {
             plan.items.push(n);
         } else if n.install {
             plan.added.push(n);
         }
+    }
+    // Шейдеры через OptiFine (Forge без Oculus, Minecraft без модов): его нет на Modrinth — build() включит его сам
+    // после шейдеров (optifine.rs, скачивание с optifine.net). В плане — строкой «добавим сами».
+    if needs_optifine(target) && plan.items.iter().any(|i| i.kind == Kind::Shader && i.install) {
+        plan.added.push(PlanItem {
+            key: "optifine".into(),
+            title: "OptiFine".into(),
+            kind: Kind::Mod,
+            status: "dependency".into(),
+            reason: "Нужен для шейдеров — включим сами (скачается с optifine.net)".into(),
+            install: true,
+            ..PlanItem::default()
+        });
     }
     // Зависимости ставим раньше тех, кому они нужны (шейдерный мод — раньше шейдеров).
     plan.install.sort_by_key(|i| match i.kind {
@@ -2389,7 +2443,7 @@ pub struct ContentSet {
 }
 
 fn mr_items(slugs: &[&str], kind: Kind) -> Vec<ItemRef> {
-    slugs.iter().map(|s| ItemRef { key: format!("mr:{s}"), kind, title: None }).collect()
+    slugs.iter().map(|s| ItemRef { key: format!("mr:{s}"), kind, title: None, sha1: None }).collect()
 }
 
 /// Наборы под цель. «Оптимизация» — рецепт `balanced` сессии «Сборки» (проверен по jar), остальные — популярные
@@ -2430,6 +2484,10 @@ pub fn sets_for(target: &Target) -> Vec<ContentSet> {
         ),
         ("qol", "Удобства", "Рецепты, подсказки, миникарта и удобный инвентарь", "star", mr_items(&["jei", "jade", "appleskin", "mouse-tweaks", "controlling", "xaeros-minimap"], Kind::Mod)),
     ];
+    let via_optifine = shader_dep.is_none() && crate::optifine::possible(loader, mc);
+    if via_optifine {
+        sets.push(("shaders", "Шейдеры", "Красивый свет, тени и вода — Complementary через OptiFine (скачается с optifine.net)", "sun", mr_items(&["complementary-reimagined"], Kind::Shader)));
+    }
     if shader_dep.is_some() {
         let mut items = mr_items(&["complementary-reimagined"], Kind::Shader);
         if fabricish || loader == "neoforge" {
@@ -2588,6 +2646,34 @@ async fn finish_project(mut hit: Hit, body: String, mut gallery: Vec<Gallery>, l
 }
 
 // ---------- Установка ----------
+
+/// Мод ровно той версии, что у друга: файл Modrinth по SHA-1 → загрузка с проверкой SHA-1 → `mods/` (30.11, вход к другу:
+/// иначе у гостя новее версии модов, и Forge/NeoForge не пускает в мир).
+async fn install_pinned_mod(dir: &Path, sha1: &str, cancel: &Cancel) -> Res<String> {
+    let sha1 = sha1.to_ascii_lowercase();
+    if sha1.len() != 40 || !sha1.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Неверная контрольная сумма.".into());
+    }
+    let u = format!("{MR_API}/version_file/{sha1}?algorithm=sha1");
+    let v = http_json(&u, None, None).await.map_err(|e| e.text("Modrinth"))?;
+    let file = v["files"].as_array().and_then(|f| f.iter().find(|x| x["hashes"]["sha1"].as_str() == Some(sha1.as_str()))).ok_or("На Modrinth нет этого файла.")?;
+    let name = file["filename"].as_str().filter(|n| n.to_ascii_lowercase().ends_with(".jar") && util::valid_file_name(n)).ok_or("Это не мод .jar.")?.to_string();
+    let url = file["url"].as_str().filter(|u| u.starts_with("https://cdn.modrinth.com/")).ok_or("Неизвестный адрес файла.")?.to_string();
+    let size = file["size"].as_u64().filter(|s| *s > 0);
+    let staging = dir.join(".vorda").join(format!("staging-pin-{}", util::time_ms()));
+    let dest = staging.join(&name);
+    let dl = net::Item { urls: vec![url], dest: dest.clone(), expect: net::Expect { sha1: Some(sha1), size, sha256: None }, label: name.clone() };
+    let result = net::download_all(vec![dl], 2, cancel, Arc::new(|_, _, _, _| {})).await;
+    let placed = match result {
+        Ok(_) => {
+            let (d, p) = (dir.to_path_buf(), dest.clone());
+            tokio::task::spawn_blocking(move || content::add_files(&d, ContentKind::Mods, &[p])).await.map_err(|_| "Установка прервалась.".to_string()).and_then(|r| r)
+        }
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_dir_all(&staging);
+    placed.map(|_| name)
+}
 
 /// Ресурспак или шейдер: версия под цель → загрузка с проверкой SHA-1 → `content::add_files`.
 async fn install_asset(dir: &Path, item: &ItemRef, target: &Target, live: &Live<'_>, cancel: &Cancel) -> Res<String> {
@@ -2789,7 +2875,13 @@ pub async fn build(dir: &Path, items: &[ItemRef], target: &Target, accounts: &Ac
                 } else {
                     item.key.strip_prefix("mr:").filter(|i| valid_mr_id(i)).map(|id| modinstall::ModSource::Modrinth { project_id: id.to_string() })
                 };
+                // 30.11: мод из рецепта друга — сначала ровно его файл (SHA-1), иначе как обычно (самая подходящая версия)
+                let pinned = match (&item.sha1, item.key.starts_with("mr:")) {
+                    (Some(h), true) => install_pinned_mod(dir, h, cancel).await.ok(),
+                    _ => None,
+                };
                 match source {
+                    _ if pinned.is_some() => Ok("Добавлен (как у друга)".into()),
                     None => Err("Неизвестный проект.".into()),
                     Some(s) => match modinstall::install(dir, s, accounts, cancel).await {
                         Ok(r) if r.ok => Ok(if r.added.len() > 1 { format!("Добавлено файлов: {}", r.added.len()) } else { "Добавлен".into() }),
@@ -2826,6 +2918,25 @@ pub async fn build(dir: &Path, items: &[ItemRef], target: &Target, accounts: &Ac
             Ok(message) => BuildResult { key: item.key.clone(), title, ok: true, message, replaced_by },
             Err(message) => BuildResult { key: item.key.clone(), title, ok: false, message, replaced_by: None },
         });
+        progress(&state);
+    }
+    // Шейдеры встали, а работать им не на чем, кроме OptiFine, — включаем его (optifine.rs). Конфликтующие моды
+    // не выключаем молча: тогда в итоге строка с причиной, а переключатель — в настройках сборки.
+    if cancel.check().is_ok() && needs_optifine(target) && state.results.iter().zip(items).any(|(r, i)| r.ok && i.kind == Kind::Shader) {
+        state.total += 1;
+        state.current = Some("OptiFine".into());
+        progress(&state);
+        let outcome = match dir.parent().and_then(Path::parent) {
+            Some(root) => crate::optifine::enable(root, dir, Some(accounts), false, cancel).await,
+            None => Err("Папка сборки не на месте.".into()),
+        };
+        let (ok, message) = match outcome {
+            Ok(i) if i.enabled => (true, format!("Включён {} — для шейдеров (скачан с optifine.net)", i.installed.map(|v| v.title).unwrap_or_default())),
+            Ok(i) => (false, i.reason),
+            Err(e) => (false, e),
+        };
+        state.done += 1;
+        state.results.push(BuildResult { key: "optifine".into(), title: "OptiFine".into(), ok, message, replaced_by: None });
         progress(&state);
     }
     state.current = None;
@@ -3473,7 +3584,7 @@ fn target_of(dir: &Path) -> Res<Target> {
         None => ("vanilla".to_string(), None),
     };
     let present = present_in(dir);
-    Ok(Target { minecraft, loader, loader_version, connector: present.contains("connector") || present.contains("connectormod") })
+    Ok(Target { minecraft, loader, loader_version, connector: present.contains("connector") || present.contains("connectormod"), optifine: crate::optifine::enabled(dir) })
 }
 
 #[tauri::command]
@@ -3541,6 +3652,60 @@ pub async fn catalog_build(core: CoreState<'_>, slug: String, items: Vec<ItemRef
         state.job_id = id.clone();
         state.slug = slug.clone();
         state.finished = true;
+        let c = core.clone();
+        let d = dir.clone();
+        state.verify = crate::blocking(move || {
+            let mc = crate::library::read_manifest(&d)?.get("minecraft").and_then(Value::as_str).unwrap_or_default().to_string();
+            let (java, _) = crate::library::effective_java(&d, &c.prefs.get(), &mc);
+            crate::library::verify_pack(&d, java)
+        })
+        .await
+        .ok();
+        jobs().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        core.emit("vorda:catalog-build", state);
+        core.emit("vorda:library-changed", json!({"slug": slug}));
+    });
+    Ok(job_id)
+}
+
+/// 30.11: сборка друга «один в один», как в 1.x (replicate.rs): ровно jar хозяина по SHA-1 (Modrinth) и по отпечатку
+/// CurseForge (через сайт). Ход — тем же событием `vorda:catalog-build`: окно установки и вход к другу ждут его так же.
+#[tauri::command]
+pub async fn pack_replicate(core: CoreState<'_>, slug: String, recipe: Value, prune: Option<bool>) -> Res<String> {
+    init(&core);
+    let core = core.inner().clone();
+    let files = crate::replicate::files_of(&recipe);
+    if files.is_empty() {
+        return Err("В составе сборки друга нет модов.".into());
+    }
+    if core.game.running_slug().as_deref() == Some(slug.as_str()) {
+        return Err("Сначала закрой игру с этой сборкой.".into());
+    }
+    let dir = crate::library::instance_dir(&core.layout()?, &slug)?;
+    let job_id = format!("replicate-{}", util::time_ms());
+    let cancel = Cancel::new();
+    jobs().lock().unwrap_or_else(|e| e.into_inner()).insert(job_id.clone(), cancel.clone());
+    let id = job_id.clone();
+    tauri::async_runtime::spawn(async move {
+        let emit_core = core.clone();
+        let (jid, s) = (id.clone(), slug.clone());
+        let last = Mutex::new(Instant::now() - Duration::from_secs(1));
+        let progress: crate::replicate::Progress = Arc::new(move |done, total, label| {
+            let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+            if l.elapsed() >= Duration::from_millis(200) || done == total {
+                *l = Instant::now();
+                emit_core.emit("vorda:catalog-build", BuildProgress { job_id: jid.clone(), slug: s.clone(), done, total, current: (!label.is_empty()).then(|| label.to_string()), ..Default::default() });
+            }
+        });
+        let outcome = crate::replicate::replicate_with(&dir, &files, prune.unwrap_or(false), &cancel, progress).await;
+        let mut state = BuildProgress { job_id: id.clone(), slug: slug.clone(), done: files.len(), total: files.len(), finished: true, ..Default::default() };
+        match outcome {
+            Ok((placed, missing)) => {
+                state.results = placed.into_iter().map(|n| BuildResult { key: n.clone(), title: n, ok: true, message: String::new(), replaced_by: None }).collect();
+                state.results.extend(missing.into_iter().map(|n| BuildResult { key: n.clone(), title: n, ok: false, message: "Нет ни на Modrinth, ни на CurseForge".into(), replaced_by: None }));
+            }
+            Err(e) => state.error = Some(e),
+        }
         let c = core.clone();
         let d = dir.clone();
         state.verify = crate::blocking(move || {
@@ -3785,6 +3950,14 @@ mod tests {
         assert_eq!((c.status.as_str(), c.needs.clone()), ("needs", vec!["iris".to_string()]));
         assert_eq!(compat(Kind::Shader, &l(&["iris"]), &[], &target("1.20.1", "forge")).unwrap().needs, vec!["oculus".to_string()]);
         assert_eq!(compat(Kind::Shader, &l(&["iris"]), &[], &target("1.12.2", "forge")).unwrap().status, "no");
+        // OptiFine (03.12): где нет Iris/Oculus — шейдеры через него; включён — подходит сразу; Oculus — с подсказкой.
+        let c = compat(Kind::Shader, &l(&["iris", "optifine"]), &[], &target("1.12.2", "forge")).unwrap();
+        assert_eq!((c.status.as_str(), c.needs.clone()), ("needs", vec!["optifine".to_string()]));
+        assert_eq!(compat(Kind::Shader, &l(&["optifine"]), &[], &target("1.20.1", "vanilla")).unwrap().needs, vec!["optifine".to_string()]);
+        assert_eq!(compat(Kind::Shader, &l(&["optifine"]), &[], &Target { optifine: true, ..target("1.20.1", "forge") }).unwrap().status, "ok");
+        assert!(compat(Kind::Shader, &l(&["iris"]), &[], &target("1.20.1", "forge")).unwrap().reason.contains("OptiFine"));
+        assert_eq!(compat(Kind::Shader, &l(&["iris", "optifine"]), &[], &target("1.20.4", "neoforge")).unwrap().status, "no");
+        assert_eq!(compat(Kind::Shader, &l(&["iris", "optifine"]), &[], &target("1.16.5", "fabric")).unwrap().needs, vec!["iris".to_string()]);
         assert_eq!(compat(Kind::Shader, &l(&["optifine"]), &[], &target("1.21.1", "neoforge")).unwrap().status, "warning");
         assert_eq!(compat(Kind::Resourcepack, &l(&["minecraft"]), &l(&["1.20.4"]), &target("1.21.1", "fabric")).unwrap().status, "warning");
         assert_eq!(compat(Kind::Resourcepack, &l(&["minecraft"]), &l(&["1.21.1"]), &target("1.21.1", "fabric")).unwrap().status, "ok");
@@ -3943,7 +4116,9 @@ mod tests {
         assert!(forge[1].items.iter().any(|i| i.key == "mr:create"));
         assert!(!forge.iter().find(|s| s.id == "shaders").unwrap().items.iter().any(|i| i.key == "mr:sodium"));
         assert!(sets_for(&target("1.21.1", "paper")).is_empty());
-        assert!(sets_for(&target("1.12.2", "forge")).iter().all(|s| s.id != "shaders"));
+        // Шейдеры на Forge 1.12.2 — через OptiFine (03.12); на NeoForge 1.20.4 их нет совсем.
+        assert!(sets_for(&target("1.12.2", "forge")).iter().find(|s| s.id == "shaders").unwrap().text.contains("OptiFine"));
+        assert!(sets_for(&target("1.20.4", "neoforge")).iter().all(|s| s.id != "shaders"));
     }
 
     // ---------- План на подставных метаданных ----------
@@ -4010,7 +4185,7 @@ mod tests {
     }
 
     fn items(list: &[(&str, Kind)]) -> Vec<ItemRef> {
-        list.iter().map(|(k, kind)| ItemRef { key: k.to_string(), kind: *kind, title: None }).collect()
+        list.iter().map(|(k, kind)| ItemRef { key: k.to_string(), kind: *kind, title: None, sha1: None }).collect()
     }
 
     fn run<F: std::future::Future>(f: F) -> F::Output {
@@ -4135,12 +4310,22 @@ mod tests {
         // Плагин с версией-модом (LuckPerms) — ставится в сборку как мод.
         let lp = run(plan_with(&fake(), &fabric, &items(&[("mr:luckperms", Kind::Plugin)]), &HashSet::new()));
         assert_eq!((lp.items[0].status.as_str(), lp.items[0].kind), ("ok", Kind::Mod));
-        assert_eq!(lp.install, vec![ItemRef { key: "mr:LUCK".into(), kind: Kind::Mod, title: Some("LuckPerms".into()) }]);
+        assert_eq!(lp.install, vec![ItemRef { key: "mr:LUCK".into(), kind: Kind::Mod, title: Some("LuckPerms".into()), sha1: None }]);
         // Сначала моды (Iris, Sodium), потом шейдер и ресурспак.
         let order: Vec<&str> = p.install.iter().map(|i| i.key.as_str()).collect();
         assert_eq!(order, vec!["mr:IRIS", "mr:SODIUM", "mr:COMP", "mr:RP"]);
         // Шейдер убрали из корзины — Iris больше не нужен (его и не добавляем).
+        // Forge 1.12.2: Oculus нет — шейдер через OptiFine (03.12): в плане строкой «добавим сами», в установке — только шейдер.
         let p = run(plan_with(&fake(), &target("1.12.2", "forge"), &items(&[("mr:complementary-reimagined", Kind::Shader)]), &HashSet::new()));
+        assert_eq!(p.items[0].status, "ok");
+        assert_eq!(p.added.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), vec!["OptiFine"]);
+        assert_eq!(p.install.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), vec!["mr:COMP"]);
+        // OptiFine уже включён в Forge 1.20.1 — Oculus не добавляем (они конфликтуют).
+        let with_of = Target { optifine: true, ..target("1.20.1", "forge") };
+        let p = run(plan_with(&fake(), &with_of, &items(&[("mr:complementary-reimagined", Kind::Shader)]), &HashSet::new()));
+        assert!(p.added.is_empty() && p.items[0].status == "ok", "{:?}", p.added);
+        // NeoForge 1.20.4: ни Iris, ни Oculus, ни OptiFine — шейдеры не встанут.
+        let p = run(plan_with(&fake(), &target("1.20.4", "neoforge"), &items(&[("mr:complementary-reimagined", Kind::Shader)]), &HashSet::new()));
         assert_eq!(p.items[0].status, "no");
         assert!(p.added.is_empty());
     }
@@ -4167,7 +4352,7 @@ mod tests {
         let world = run(search(&Query { kind: Kind::Plugin, target: Some(target("1.21.1", "fabric")), ..Query::default() }, &accounts));
         println!("плагины с версией-модом для Fabric 1.21.1: {}", world.items.iter().take(12).map(|h| h.title.as_str()).collect::<Vec<_>>().join(", "));
         assert!(world.items.len() >= 10 && world.items.iter().all(|h| h.compat.as_ref().is_some_and(|c| c.status == "ok")));
-        let lp = run(plan(&accounts, &target("1.21.1", "fabric"), &[ItemRef { key: "mr:luckperms".into(), kind: Kind::Plugin, title: None }], &HashSet::new()));
+        let lp = run(plan(&accounts, &target("1.21.1", "fabric"), &[ItemRef { key: "mr:luckperms".into(), kind: Kind::Plugin, title: None, sha1: None }], &HashSet::new()));
         println!("LuckPerms → {} / {}", lp.items[0].status, lp.message);
         assert!(lp.ok && lp.install.iter().all(|i| i.kind == Kind::Mod));
         let packs = run(search(&Query { kind: Kind::Datapack, ..Query::default() }, &accounts));

@@ -1141,13 +1141,18 @@ pub fn verify(dir: &Path, cancel: &Cancel) -> Res<VerifyReport> {
         for entry in entries.filter_map(Result::ok) {
             let name = entry.file_name().to_string_lossy().into_owned();
             let rel = format!("mods/{}", name.trim_end_matches(".disabled"));
-            if name.ends_with(".jar") && !known.contains(&rel.to_ascii_lowercase()) && name != "vorda-nexus.jar" {
+            if name.ends_with(".jar") && !known.contains(&rel.to_ascii_lowercase()) && name != "vorda-nexus.jar" && !of_file(&name) {
                 report.extra.push(rel);
             }
         }
     }
     report.ok = report.missing.is_empty() && report.changed.is_empty();
     Ok(report)
+}
+
+/// OptiFine, включённый игроком (optifine.rs), — не «лишний» файл сборки.
+fn of_file(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with("optifine_")
 }
 
 /// Докачивает пропавшие и испорченные файлы сборки (оверрайды восстановить нельзя — архива уже нет).

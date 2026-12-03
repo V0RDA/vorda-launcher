@@ -80,7 +80,7 @@
       <ul>
         {#each friends as f (f.id)}
           <li>
-            <Avatar id={f.avatar} size={30} />
+            <Avatar id={f.avatar} user={f.id} size={30} />
             <span class="nm">{f.nick}<span class="muted small">{f.presence === 'offline' ? 'не в сети' : f.activity || 'в сети'}</span></span>
             <button class="btn sm fx" disabled={invited[f.id]} onclick={() => invite(f)}><Icon name={invited[f.id] ? 'check' : 'send'} size={15} />{invited[f.id] ? 'Позван' : 'Позвать'}</button>
           </li>

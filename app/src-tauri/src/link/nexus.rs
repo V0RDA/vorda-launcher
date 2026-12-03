@@ -29,7 +29,7 @@ const USER_AGENT: &str = "VORDA-Launcher/1.2.40 (+https://playvorda.ru)";
 /// offline только при валидном `.vorda/link-host.json`, при Nexus 1.1.1+ проверку лицензии не трогает.
 /// Старый агент из выпуска 1.2.40 выключал проверку безусловно — его больше не берём ни из кеша, ни с сайта.
 const EMBEDDED_LAN_AGENT: &[u8] = include_bytes!("vorda-lan-agent.jar");
-const LAN_AGENT_SHA256: &str = "5174b4d7d1e7a5d4c0687dd74554bdc1fbf38b7bfa8d22778c590ab7c6920895";
+const LAN_AGENT_SHA256: &str = "96f8367098f22c6386c44cfdd8ea61c93dabaa14e75edc360086bd8e8540027e";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
@@ -173,7 +173,7 @@ pub fn build_for(minecraft: &str, loader: Option<&str>) -> Option<NexusBuild> {
     Some(NexusBuild { artifact, fabric_api, deferred_link_join: version == [1, 20, 1], link_policy: false })
 }
 
-fn cancelled(cancel: &Cancel) -> Res<()> {
+pub(super) fn cancelled(cancel: &Cancel) -> Res<()> {
     if cancel.is_canceled() {
         Err(CANCELLED.into())
     } else {
@@ -183,7 +183,7 @@ fn cancelled(cancel: &Cancel) -> Res<()> {
 
 /// Таймаут 30 с в blocking-клиенте reqwest действует на каждое чтение, а не на всю загрузку:
 /// 10 МБ на медленном канале успевают докачаться.
-fn client() -> Res<Client> {
+pub(super) fn client() -> Res<Client> {
     Client::builder()
         .user_agent(USER_AGENT)
         .redirect(Policy::none())
@@ -194,7 +194,7 @@ fn client() -> Res<Client> {
         .map_err(|_| "Не удалось открыть загрузку компонентов VORDA.".into())
 }
 
-fn read_limit(mut stream: impl Read, max: u64, cancel: &Cancel) -> Res<Vec<u8>> {
+pub(super) fn read_limit(mut stream: impl Read, max: u64, cancel: &Cancel) -> Res<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut chunk = vec![0; 64 * 1024];
     loop {
@@ -215,7 +215,7 @@ fn read_limit(mut stream: impl Read, max: u64, cancel: &Cancel) -> Res<Vec<u8>> 
 }
 
 /// Обычная папка: `Ok(true)` — есть, `Ok(false)` — нет (и `create == false`). Ссылка — ошибка.
-fn directory(path: &Path, create: bool) -> Res<bool> {
+pub(super) fn directory(path: &Path, create: bool) -> Res<bool> {
     match fs::symlink_metadata(path) {
         Ok(info) if info.is_dir() && !util::is_link(&info) => Ok(true),
         Ok(_) => Err("Обнаружена папка VORDA со ссылкой на другое место.".into()),
@@ -230,7 +230,7 @@ fn directory(path: &Path, create: bool) -> Res<bool> {
 }
 
 /// Файл не больше `max` байт; больше — `Ok(None)` (будет заменён). Ссылка — ошибка.
-fn read_file(path: &Path, max: u64, cancel: &Cancel) -> Res<Option<Vec<u8>>> {
+pub(super) fn read_file(path: &Path, max: u64, cancel: &Cancel) -> Res<Option<Vec<u8>>> {
     match fs::symlink_metadata(path) {
         Ok(info) if info.is_file() && !util::is_link(&info) => {
             if info.len() > max {
@@ -252,7 +252,7 @@ fn next_file(directory: &Path, prefix: &str) -> PathBuf {
 }
 
 /// Временный файл рядом с целью; удаляется, если его так и не поставили на место.
-struct Staged {
+pub(super) struct Staged {
     path: PathBuf,
     kept: bool,
 }
@@ -265,7 +265,7 @@ impl Staged {
     }
 
     /// Ставит файл, только если на месте цели ничего нет.
-    fn persist_noclobber(mut self, target: &Path) -> io::Result<()> {
+    pub(super) fn persist_noclobber(mut self, target: &Path) -> io::Result<()> {
         match fs::hard_link(&self.path, target) {
             Ok(()) => {
                 let _ = fs::remove_file(&self.path);
@@ -288,7 +288,7 @@ impl Drop for Staged {
     }
 }
 
-fn stage(directory: &Path, bytes: &[u8]) -> Res<Staged> {
+pub(super) fn stage(directory: &Path, bytes: &[u8]) -> Res<Staged> {
     let path = next_file(directory, ".vorda-nexus");
     let mut file = OpenOptions::new()
         .write(true)
@@ -411,8 +411,30 @@ fn fetch_fabric_api(minecraft: &str, cancel: &Cancel) -> Res<(String, Vec<u8>)> 
     Ok((file.filename, bytes))
 }
 
+/// Fabric API в `mods/` сборки без Nexus (VORDA Genesis Runtime требует его, 29.11): есть любой `fabric-api*.jar` —
+/// ничего не делает; нет — скачивает с Modrinth (сверка sha512 и размера) и кладёт рядом с модами. `true` — поставили.
+pub fn ensure_fabric_api(mods: &Path, minecraft: &str, cancel: &Cancel) -> Res<bool> {
+    fs::create_dir_all(mods).map_err(|_| "Папка модов сборки недоступна.")?;
+    if known_nexus_files(mods)?.1 {
+        return Ok(false);
+    }
+    let dependency = fetch_fabric_api(minecraft, cancel)?;
+    install_new_dependency(mods, Some(dependency), cancel)?;
+    Ok(true)
+}
+
+/// HTTP-клиент загрузок VORDA (без редиректов, с таймаутами) — для Genesis Runtime.
+pub(crate) fn http_client() -> Res<Client> {
+    client()
+}
+
+/// Чтение ответа с пределом размера и отменой — для Genesis Runtime.
+pub(crate) fn read_capped(stream: impl Read, max: u64, cancel: &Cancel) -> Res<Vec<u8>> {
+    read_limit(stream, max, cancel)
+}
+
 /// `game` — это `root/instances/<папка>`, и `instances` — обычная папка.
-fn belongs_to(root: &Path, game: &Path) -> bool {
+pub(super) fn belongs_to(root: &Path, game: &Path) -> bool {
     let Some(relative) = game.strip_prefix(root).ok() else {
         return false;
     };
@@ -646,7 +668,7 @@ pub struct Fresh {
     pub source: &'static str,
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 

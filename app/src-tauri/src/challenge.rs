@@ -67,8 +67,10 @@ pub fn valid_id(id: &str) -> bool {
     (1..=40).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !id.starts_with('-')
 }
 
+/// 01.12 (владелец: «Сайт прислал неверный билет на испытание»): сайт делает id в base64url (`ca_24lTvTDMjd-M21BMT3qJdg`) —
+/// с «-» и «_»; раньше «-» отвергался, и примерно каждая третья попытка падала с «неверным билетом».
 fn valid_attempt(id: &str) -> bool {
-    id.starts_with("ca_") && (4..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    id.starts_with("ca_") && (4..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Адрес сервера испытаний из ответа сайта — только `playvorda.ru` и его поддомены.
@@ -245,6 +247,9 @@ mod tests {
     fn ticket_and_result_flow() {
         assert!(begin("../x").is_err());
         begin("one-block").unwrap();
+        // настоящие id сайта (base64url, 01.12) — с «-» и «_»
+        assert!(valid_attempt("ca_24lTvTDMjd-M21BMT3qJdg") && valid_attempt("ca_ESEsdnuXgqfcw_wiVgoGIw"));
+        assert!(!valid_attempt("ca_a/b") && !valid_attempt("ca_a b") && !valid_attempt("xx_abc"));
         let bad = ticket_from("one-block", &reply(200, json!({"attemptId": "ca_abc", "server": "evil.example:25564"})));
         assert!(bad.is_err());
         assert!(ticket_from("one-block", &reply(503, json!({}))).unwrap_err().contains("закрыты"));

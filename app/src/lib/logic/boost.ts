@@ -16,6 +16,16 @@ export function isWeakPc(sys: SystemInfo | null): boolean {
   return weakGpu || sys.ramMb < 8 * 1024 || sys.cpuThreads < 4;
 }
 
+/** Игра пойдёт на встроенной видеокарте (имя карты) — шейдеры на ней часто роняют игру (Natysik53, 03.12). null —
+ *  есть дискретная карта, или видеокарта неизвестна */
+export function integratedGpu(sys: SystemInfo | null): string | null {
+  if (!sys) return null;
+  if (sys.gameGpu) return sys.gameGpu.discrete ? null : WEAK_GPU.test(sys.gameGpu.name) ? sys.gameGpu.name : null;
+  if (sys.gpus?.some((g) => g.discrete)) return null;
+  const gpu = sys.gpuName ?? '';
+  return gpu && WEAK_GPU.test(gpu) ? gpu : null;
+}
+
 /** Тяжёлая сборка — много модов (от 120) */
 export function isHeavyPack(i: Pick<Instance, 'modCount'>): boolean {
   return (i.modCount ?? 0) >= 120;
@@ -45,14 +55,14 @@ export function boostLine(st: BoostStatus): string {
     case 'active':
       return st.report.after ? 'Работает. Сама сборка не меняется: моды бустера лежат отдельно.' : 'Бустер включён. Сама сборка не меняется: моды бустера лежат отдельно.';
     case 'disabled':
-      return st.reason === 'crash' ? 'Выключили сами: с бустером игра вылетела. Сборка снова как у автора.' : 'Выключили сами: с бустером стало медленнее. Сборка снова как у автора.';
+      return st.reason === 'crash' ? 'Выключили сами: с бустером игра вылетела. Сборка снова как у автора.' : st.reason === 'stuck' ? 'Выключили сами: с бустером игра зависла на загрузке. Сборка снова как у автора.' : 'Выключили сами: с бустером стало медленнее. Сборка снова как у автора.';
   }
 }
 
 /** Что сказать после игры: замер появился или бустер откатился (сравнение до и после запуска) */
 export function boostNews(prev: BoostStatus | null, next: BoostStatus): { kind: 'gain' | 'rollback'; title: string; text: string } | null {
   if (next.state === 'disabled' && prev?.state !== 'disabled')
-    return { kind: 'rollback', title: 'FPS-бустер выключен', text: next.reason === 'crash' ? 'С ним игра вылетела — вернули сборку как у автора.' : 'С ним стало медленнее — вернули сборку как у автора.' };
+    return { kind: 'rollback', title: 'FPS-бустер выключен', text: next.reason === 'crash' ? 'С ним игра вылетела — вернули сборку как у автора.' : next.reason === 'stuck' ? 'С ним игра зависла на загрузке — вернули сборку как у автора.' : 'С ним стало медленнее — вернули сборку как у автора.' };
   const g = boostGain(next.report);
   if (g && (next.report.after?.runs ?? 0) > (prev?.report.after?.runs ?? 0)) {
     return { kind: 'gain', title: `FPS-бустер: было ${g.before} → стало ${g.after} FPS`, text: g.pct > 0 ? `Быстрее на ${g.pct} %. В самые тяжёлые моменты — ${g.low1[0]} → ${g.low1[1]} FPS.` : 'Почти без разницы — бустер можно выключить в настройках сборки.' };

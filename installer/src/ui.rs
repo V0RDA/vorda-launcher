@@ -163,33 +163,95 @@ fn hand_over_invite(env: &Env, code: Option<&str>) {
     }
 }
 
+/// Корень установки, которую обновляем (29.11, владелец: «нажимаю перезапустить — лаунчер закрывается и ничего,
+/// включаю снова — старая версия»). Раньше тихая установка брала папку из реестра: при двух копиях (`D:\VORDA (2)`)
+/// обновлялась другая, а при любой ошибке установщик молча выходил. Теперь по порядку:
+///   1) `--root <папка>` от нового лаунчера; 2) папка, в которой лежит сам установщик — лаунчер качает его в
+///   `<корень>\…\cache\update\<версия>\` (так работают и уже выпущенные 2.0.0/2.0.1); 3) `--dir`; 4) реестр.
+fn update_root(cli: &Cli, env: &Env) -> (PathBuf, Option<store::Existing>) {
+    if let Some(r) = cli.root.as_ref().and_then(|r| store::existing_at(r)) {
+        return (r.root.clone(), Some(r));
+    }
+    let own = std::env::current_exe().ok().and_then(|exe| exe.ancestors().skip(1).find_map(store::existing_at));
+    if let Some(e) = own {
+        return (e.root.clone(), Some(e));
+    }
+    // Нас запустил сам лаунчер (автообновление старых версий без --root): его папка — та, что надо обновить.
+    if cli.silent {
+        if let Some(e) = win::parent_exe().and_then(|exe| exe.ancestors().skip(1).find_map(store::existing_at)) {
+            return (e.root.clone(), Some(e));
+        }
+    }
+    let (found, existing) = default_root(env);
+    match cli.dir.as_deref() {
+        Some(dir) => {
+            let root = layout::root_for_folder(dir);
+            let e = store::existing_at(&root);
+            (root, e)
+        }
+        None => (found, existing),
+    }
+}
+
+/// Итог тихого обновления для лаунчера: `<корень>\update-result.json` {ok, version, error, at}. Лаунчер читает его
+/// при запуске и показывает «Обновлено до …» или понятную причину сбоя.
+fn write_update_result(root: &Path, version: &str, error: Option<&str>) {
+    let mut map = serde_json::Map::new();
+    map.insert("ok".into(), serde_json::Value::Bool(error.is_none()));
+    map.insert("version".into(), serde_json::Value::String(version.into()));
+    map.insert("error".into(), error.map(|e| serde_json::Value::String(e.into())).unwrap_or(serde_json::Value::Null));
+    map.insert("at".into(), serde_json::Value::from(store::now_ms()));
+    let _ = std::fs::write(root.join("update-result.json"), serde_json::Value::Object(map).to_string());
+}
+
 fn silent_install(cli: &Cli, env: &Env, payload: &Payload) -> i32 {
     win::attach_console();
-    let (found, existing) = default_root(env);
-    let root = cli.dir.as_deref().map(layout::root_for_folder).unwrap_or(found);
+    // 30.11: лаунчер 2.0.2–2.0.3 запускает нас с текущей папкой app — уходим, иначе сами держим её и не можем обновить.
+    let _ = std::env::set_current_dir(std::env::temp_dir());
+    let (root, existing) = update_root(cli, env);
     println!("VORDA {} → {}", payload.manifest.version, root.display());
+    log(&format!("тихая установка {} → {}", payload.manifest.version, root.display()));
     // Автообновление из лаунчера (27.11): он запускает нас и сразу выходит — ждём, пока его процессы закроются
-    // (до 60 с), иначе обновление упало бы с «VORDA запущена». Ярлыки и автозапуск — как выбрал игрок раньше.
+    // (до 60 с). Не закрылись (зависший лаунчер, его помощники) — просим закрыться и завершаем (29.11: раньше
+    // установка падала с «VORDA запущена», и игрок оставался на старой версии без объяснений).
     let app = layout::app_dir(&root);
     for _ in 0..120 {
         if !app.is_dir() || win::processes_in(&app).is_empty() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let left = if app.is_dir() { win::processes_in(&app) } else { Vec::new() };
+    if !left.is_empty() {
+        log(&format!("процессы лаунчера не закрылись сами ({}), закрываю", left.len()));
+        win::close_processes(&left, Duration::from_secs(5));
     }
     let options = match (&existing, cli.options_explicit) {
         (Some(e), false) if e.root == root => e.options.clone(),
         _ => cli.options.clone(),
     };
+    let old_exe = store::read_record(&root).map(|r| app.join(r.app_exe));
     let cancel = AtomicBool::new(false);
     let mut last = 0;
-    let result = install::install(env, payload, &root, &options, &cancel, |r| {
-        let pct = (r.done * 100).checked_div(r.total).unwrap_or(0);
-        if r.phase != "extract" || pct >= last + 10 {
-            last = pct;
-            log(&format!("{} {}%", r.label, pct));
+    // Файлы заняты (антивирус, индексатор, зависший помощник) — одна повторная попытка через 3 с.
+    let mut attempt = 0;
+    let result = loop {
+        let r = install::install(env, payload, &root, &options, &cancel, |r| {
+            let pct = (r.done * 100).checked_div(r.total).unwrap_or(0);
+            if r.phase != "extract" || pct >= last + 10 {
+                last = pct;
+                log(&format!("{} {}%", r.label, pct));
+            }
+        });
+        if attempt == 0 && matches!(&r, Err(p) if p.code == "app_running") {
+            attempt += 1;
+            log("файлы ещё заняты — повтор через 3 с");
+            win::close_processes(&win::processes_in(&app), Duration::from_secs(3));
+            std::thread::sleep(Duration::from_secs(3));
+            continue;
         }
-    });
+        break r;
+    };
     match result {
         Ok(out) => {
             for w in &out.warnings {
@@ -197,6 +259,7 @@ fn silent_install(cli: &Cli, env: &Env, payload: &Payload) -> i32 {
             }
             println!("Готово: {}", out.exe.display());
             log(&format!("установлено: {}", out.exe.display()));
+            write_update_result(&root, &payload.manifest.version, None);
             let code = invite_code(cli);
             hand_over_invite(env, code.as_deref());
             if cli.launch {
@@ -208,6 +271,13 @@ fn silent_install(cli: &Cli, env: &Env, payload: &Payload) -> i32 {
         Err(p) => {
             eprintln!("{}: {}", p.title, p.message);
             log(&format!("ошибка {}: {}", p.code, p.message));
+            write_update_result(&root, &payload.manifest.version, Some(&format!("{}: {}", p.title, p.message)));
+            // Игрок нажал «Перезапустить» — не оставляем его без лаунчера: открываем прежнюю версию, она покажет причину.
+            if cli.launch {
+                if let Some(exe) = old_exe.filter(|e| e.is_file()) {
+                    let _ = win::spawn_detached(&exe, &[]);
+                }
+            }
             if p.code == "cancelled" { 2 } else { 1 }
         }
     }

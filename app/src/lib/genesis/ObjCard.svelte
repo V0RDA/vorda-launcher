@@ -6,12 +6,12 @@
   import { TIER_RAMPS, TIER_NAMES } from './art.mjs';
   import { num, type Obj } from './describe';
 
-  let { o, i = 0, onopen, active = false }: { o: Obj; i?: number; onopen?: (o: Obj) => void; active?: boolean } = $props();
+  let { o, i = 0, onopen, active = false, changed = false }: { o: Obj; i?: number; onopen?: (o: Obj) => void; active?: boolean; changed?: boolean } = $props();
   const accent = $derived(o.tier !== undefined ? TIER_RAMPS[o.tier][4] : o.rarity === 'epic' ? '#b79cff' : o.rarity === 'rare' ? '#9cd3ff' : '#f2a36c');
   const model = $derived(o.creature ?? o.npc);
 </script>
 
-<button class="oc" class:active class:big={!!model} style:--acc={accent} style:--d="{Math.min(i, 14) * 45}ms" onclick={() => onopen?.(o)} type="button">
+<button class="oc" class:active class:changed class:big={!!model} style:--acc={accent} style:--d="{Math.min(i, 14) * 45}ms" onclick={() => onopen?.(o)} type="button">
   <span class="art">
     {#if model?.geometry && model.animations}
       <Creature3D geometry={model.geometry} animations={model.animations} size={112} shadow={false} spin={false} yaw={-35} />
@@ -42,9 +42,14 @@
       <span class="chips">{#each o.chips as c (c)}<span class="ch">{c}</span>{/each}</span>
     {/if}
   </span>
+  {#if changed}<span class="chg">изменено</span>{/if}
 </button>
 
 <style>
+  .oc.changed { border-color: color-mix(in srgb, var(--acc, #f2a36c) 70%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc, #f2a36c) 35%, transparent), 0 14px 34px -16px var(--acc, #f2a36c); animation: chgPulse 1.6s ease-out 2; }
+  .chg { position: absolute; top: 8px; right: 8px; z-index: 2; padding: 3px 7px; border-radius: 99px; font: 700 10px/1 var(--font, sans-serif); color: #1a0f05; background: #ffc27a; }
+  @keyframes chgPulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--acc, #f2a36c) 60%, transparent); } 100% { box-shadow: 0 0 0 14px transparent; } }
+  @media (prefers-reduced-motion: reduce) { .oc.changed { animation: none; } }
   .oc {
     position: relative;
     display: flex;

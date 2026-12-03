@@ -46,10 +46,11 @@ export function parseSharedPack(code: string, pack: unknown): SharedPack | null 
     const files = Array.isArray(r.files) ? (r.files as Raw[]) : [];
     const items = files
       .filter((f) => (f.source === 'curseforge' ? CF : MR).test(str(f.projectId)))
-      .map((f) => ({ name: str(f.path).replace(/^mods\//, '').replace(/\.jar$/i, ''), kind: 'mod' as const, source: (f.source === 'curseforge' ? 'curseforge' : 'modrinth') as 'curseforge' | 'modrinth', projectId: str(f.projectId) }));
+      .map((f) => ({ name: str(f.path).replace(/^mods\//, '').replace(/\.jar$/i, ''), kind: 'mod' as const, source: (f.source === 'curseforge' ? 'curseforge' : 'modrinth') as 'curseforge' | 'modrinth', projectId: str(f.projectId), ...(/^[a-f0-9]{40}$/i.test(str(f.sha1)) ? { sha1: str(f.sha1).toLowerCase() } : {}) }));
     const catalog = catalogOf(r.catalog && typeof r.catalog === 'object' ? (r.catalog as Raw) : null);
     const out = { ...base, name: str(r.name).slice(0, 80) || base.name, minecraft: str(r.minecraft), loader: loaderOf(r.loader), catalog, items: catalog ? [] : items, manual: catalog ? 0 : files.length - items.length };
-    return out.catalog || out.items.length ? out : null;
+    // 30.11: и сборка без модов — достаточно версии и загрузчика (гость создаст такую же)
+    return out.catalog || out.items.length || (out.minecraft && out.loader) ? out : null;
   }
   // custom (и старое поле catalogId — на всякий случай)
   const items = (Array.isArray(p.items) ? (p.items as Raw[]) : [])
@@ -75,7 +76,9 @@ export function shareItemRefs(items: SharedPack['items']): ItemRef[] {
     const key = `${i.source === 'curseforge' ? 'cf' : 'mr'}:${i.projectId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ key, kind: i.kind as CatalogKind, title: i.name || null });
+    // 30.11: точная версия, как у друга (SHA-1 файла из рецепта; только Modrinth) — ядро возьмёт ровно её
+    const sha1 = (i as { sha1?: string }).sha1;
+    out.push({ key, kind: i.kind as CatalogKind, title: i.name || null, ...(sha1 && i.source !== 'curseforge' ? { sha1 } : {}) });
   }
   return out.slice(0, 300); // как catalog_build ядра
 }

@@ -173,7 +173,7 @@
 
     {#if friends.length}
       <div class="friends" title="Сейчас играют: {friends.map((f) => f.nick).join(', ')}">
-        {#each friends.slice(0, 3) as f (f.id)}<Avatar id={f.avatar} size={22} ring="ok" />{/each}
+        {#each friends.slice(0, 3) as f (f.id)}<Avatar id={f.avatar} user={f.id} size={22} ring="ok" />{/each}
         <span class="fl">{friends.length === 1 ? friends[0].nick : `${friends.length} ${plural(friends.length, ['друг', 'друга', 'друзей'])}`} в игре</span>
       </div>
     {/if}

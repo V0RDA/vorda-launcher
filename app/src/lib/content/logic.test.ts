@@ -112,6 +112,10 @@ describe('мок каталога (браузерное превью)', () => {
     expect(mockCompat('plugin', ['spigot'], ['1.21.1'], { minecraft: '1.21.1', loader: 'paper' })?.status).toBe('ok');
     expect(mockCompat('mod', ['fabric'], ['1.21.1'], { minecraft: '1.21.1', loader: 'quilt' })?.status).toBe('ok');
     expect(mockCompat('shader', ['iris'], [], { minecraft: '1.20.1', loader: 'forge' })?.needs).toEqual(['oculus']);
+    // 03.12: нет Iris/Oculus — шейдеры через OptiFine; включён — подходит сразу
+    expect(mockCompat('shader', ['iris', 'optifine'], [], { minecraft: '1.12.2', loader: 'forge' })?.needs).toEqual(['optifine']);
+    expect(mockCompat('shader', ['optifine'], [], { minecraft: '1.20.1', loader: 'vanilla', optifine: true })?.status).toBe('ok');
+    expect(mockCompat('shader', ['iris'], [], { minecraft: '1.12.2', loader: 'forge' })?.status).toBe('no');
     expect(plain('# T\n**b** [link](https://x) ![i](y)')).toBe('T\nb link');
   });
 });

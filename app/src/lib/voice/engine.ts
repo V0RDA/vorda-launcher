@@ -160,9 +160,10 @@ export function peerTitle(nicks: string[]): string {
 
 /** Как часто спрашивать сайт: быстро, пока кто-то соединяется; спокойно в разговоре; редко без звонка. */
 export function pollDelay(s: { inRoom: boolean; negotiating: boolean; ringing: boolean; hidden: boolean }): number {
-  if (s.inRoom) return s.negotiating ? 900 : 2500;
-  if (s.ringing) return 2000;
-  return s.hidden ? 8000 : 5000;
+  // 29.11: соединение — 350 мс (было 900), звонок — 1,2 с (было 2), ожидание — 3/6 с (было 5/8): звонок доходит быстрее
+  if (s.inRoom) return s.negotiating ? 350 : 2500;
+  if (s.ringing) return 1200;
+  return s.hidden ? 6000 : 3000;
 }
 
 /** Opus для голоса: FEC (переживает потери), DTX (тишина почти не тратит трафик), моно, до 40 кбит/с. */

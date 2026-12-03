@@ -29,6 +29,10 @@ pub enum FixAction {
         #[serde(default, alias = "file")]
         path: String,
     },
+    /// Выключить шейдерпак сборки (Oculus/Iris: `enableShaders=false`, OptiFine: `shaderPack=OFF`). Шейдерпак не
+    /// удаляется — включить обратно можно в игре. Обращение Natysik53 (03.12): Endforia падала дважды подряд при
+    /// включении шейдеров на Intel Iris Plus 640 — раз в JIT-компиляторе Java (glsl_transformer), раз в драйвере.
+    DisableShaders,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -249,6 +253,7 @@ pub fn analyze_with(text: &str, ctx: &Context, extra: &[Signature]) -> Vec<Diagn
     scan.optifine(&mut out);
     scan.concurrent(&mut out);
     scan.mod_error(&mut out);
+    scan.shaders(&mut out);
 
     for sig in extra {
         if let Some(d) = out.list.iter_mut().find(|d| d.id == sig.id) {
@@ -308,6 +313,18 @@ pub fn fallback(kind: &str, code: i32, text: &str, ctx: &Context) -> Diagnosis {
             "Игра закрылась ещё до загрузки Minecraft (код 1), журнала игры нет. Обычно это не та Java или неверные аргументы Java в настройках сборки. Поставь Java заново — лаунчер подберёт нужную версию.".into(),
             vec![FixAction::ReinstallJava, FixAction::Repair],
         ),
+        // 0xC0000374 (повреждение кучи), 0xC0000005 (доступ к памяти), 0xC0000409 (переполнение буфера) без hs_err:
+        // процесс убил нативный код — почти всегда драйвер видеокарты (Natysik53, 03.12: «нет строки с ошибкой»).
+        ("log" | "code", -1073740940 | -1073741819 | -1073740791) if game_started => (
+            "native-exit",
+            "Игра упала в драйвере видеокарты",
+            format!(
+                "Код выхода {code}: игра упала не в Java, а в нативном коде — чаще всего в драйвере видеокарты. \
+                 Обнови драйвер с сайта Intel, AMD или NVIDIA, выключи шейдеры и оверлеи (Discord, MSI Afterburner); \
+                 облегчённые настройки снижают нагрузку на драйвер."
+            ),
+            vec![FixAction::DisableShaders, FixAction::Tuning { profile: "weak".into() }, FixAction::OpenLogs],
+        ),
         ("jvm", _) => (
             "jvm-crash",
             "Java аварийно завершилась",
@@ -357,6 +374,7 @@ pub fn title_for(kind: &str, diagnoses: &[Diagnosis]) -> String {
             "optifine" => "OptiFine мешает другим модам",
             "concurrent" => "Моды мешают друг другу",
             "config-broken" => "Повреждён файл настроек мода",
+            "shaders" => "Шейдеры уронили игру",
             _ => "",
         };
         if !title.is_empty() {
@@ -1357,6 +1375,47 @@ impl<'a> Scan<'a> {
         near.chain(self.lines.iter().copied()).find_map(config_path_in)
     }
 
+    /// Игра упала, пока включался шейдерпак (Natysik53, 03.12). Два вида одного случая:
+    /// * hs_err: JIT-компилятор Java (C2) упал на коде преобразователя шейдеров Iris/Oculus (`glsl_transformer`);
+    /// * журнал обрывается на сборке конвейера шейдеров («Creating pipeline…», «Starting custom uniform resolving»,
+    ///   компиляция программ) без строки об ошибке — процесс убил драйвер видеокарты (0xC0000005, 0xC0000374).
+    /// Тяжёлый шейдерпак на встроенной видеокарте — самая частая причина. Выключаем шейдеры — игра запускается.
+    fn shaders(&self, out: &mut Out) {
+        if out.has("shaders") || out.has("memory") || out.has("native-memory") || out.has("config-broken") {
+            return;
+        }
+        let jit = self.lower.contains("glsl_transformer")
+            && (self.lower.contains("compilerthread") || self.lower.contains("problematic frame") || self.lower.contains("exception_access_violation"));
+        // Журнал: последняя содержательная строка — шаг сборки шейдеров Iris/Oculus, а после неё ничего не загрузилось.
+        const STEPS: &[&str] = &[
+            "creating pipeline for dimension",
+            "starting custom uniform resolving",
+            "compiling shader",
+            "shader compilation",
+            "compiling program",
+        ];
+        let tail: Vec<&String> = self.lower_lines.iter().rev().filter(|l| !l.trim().is_empty()).take(12).collect();
+        let shader_mod = self.lower.contains("oculus") || self.lower.contains("iris") || self.lower.contains("optifine");
+        let died_in_pipeline = shader_mod
+            && tail.iter().take(4).any(|l| STEPS.iter().any(|s| l.contains(s)))
+            && !tail.iter().any(|l| l.contains("/error]") && !l.contains("realms"));
+        if !jit && !died_in_pipeline {
+            return;
+        }
+        out.add(diag(
+            "shaders",
+            "Шейдеры уронили игру",
+            "Игра упала в тот момент, когда включался шейдерпак. Чаще всего так бывает со встроенной видеокартой \
+             (Intel HD/UHD/Iris, AMD Vega): тяжёлые шейдеры роняют драйвер или саму Java. Выключи шейдеры — игра \
+             запустится как обычно. Шейдерпак останется в сборке: потом можно включить лёгкий (например, MakeUp \
+             Ultra Fast или Complementary с профилем «Potato»)."
+                .into(),
+            if jit { 0.85 } else { 0.7 },
+            Vec::new(),
+            vec![FixAction::DisableShaders, FixAction::Tuning { profile: "weak".into() }],
+        ));
+    }
+
     fn optifine(&self, out: &mut Out) {
         let installed: Vec<&ContentItem> = self
             .ctx
@@ -1457,6 +1516,7 @@ impl<'a> Scan<'a> {
             "tuning" | "tuning-weak" | "weak" => vec![FixAction::Tuning { profile: "weak".into() }],
             "tuning-auto" => vec![FixAction::Tuning { profile: "auto".into() }],
             "reset-config" => vec![FixAction::ResetConfig { path: self.config_path().unwrap_or_default() }],
+            "disable-shaders" | "shaders-off" => vec![FixAction::DisableShaders],
             "disable-mod" => self.culprits().into_iter().take(1).map(|(m, _)| FixAction::DisableMod { file: m.file.clone() }).collect(),
             "install-dependency" => {
                 let mut ids: Vec<String> = Vec::new();
@@ -2084,5 +2144,56 @@ Caused by: java.lang.IllegalStateException: Expected BEGIN_OBJECT but was STRING
             assert!(!d.explain.contains("не удалось") && !d.actions.is_empty(), "{d:?}");
             assert!(!title_for("log", &[d]).is_empty());
         }
+    }
+
+    /// Natysik53 (03.12): Endforia на Intel Iris Plus 640 — раз упал JIT-компилятор на коде шейдеров Oculus (hs_err),
+    /// раз журнал оборвался на сборке конвейера шейдеров (код 0xC0000374). Оба раза — «Шейдеры уронили игру».
+    #[test]
+    fn shader_pipeline_crash_points_at_shaders() {
+        let hs = "# A fatal error has been detected by the Java Runtime Environment:
+#  EXCEPTION_ACCESS_VIOLATION (0xc0000005)
+# Problematic frame:
+# V  [jvm.dll+0x6b7553]
+
+Current thread (0x1):  JavaThread \"C2 CompilerThread0\" daemon
+
+Current CompileTask:
+C2:169809 36909       4       io.github.douira.glsl_transformer.ast.transform.ASTBuilder::visitTypeSpecifier (145 bytes)
+";
+        let list = analyze(hs, &ctx());
+        assert_eq!(list[0].id, "shaders", "{list:?}");
+        assert_eq!(list[0].actions[0], FixAction::DisableShaders);
+        assert_eq!(title_for("jvm", &list), "Шейдеры уронили игру");
+
+        let log = "[23:44:23] [Render thread/INFO]: Xaero's Minimap: Iris found!
+[23:44:35] [Render thread/INFO]: [FANCYMENU] Minecraft resource reload: FINISHED
+[23:44:35] [Render thread/INFO]: Creating pipeline for dimension NamespacedId{namespace='minecraft', name='overworld'}
+[23:44:35] [Realms Notification Availability checker #1/INFO]: Could not authorize you against Realms server
+[23:44:37] [Render thread/INFO]: Starting custom uniform resolving
+";
+        let list = analyze(log, &ctx());
+        assert_eq!(list.first().map(|d| d.id.as_str()), Some("shaders"), "{list:?}");
+
+        // Тот же шаг, но игра пошла дальше — шейдеры ни при чём.
+        let fine = format!("{log}[23:44:40] [Render thread/INFO]: Loaded 1234 advancements
+[23:44:41] [Server thread/INFO]: Preparing start region for dimension minecraft:overworld
+[23:44:42] [Render thread/INFO]: Rendering 12 chunks
+[23:44:43] [Render thread/INFO]: Joined world
+[23:44:44] [Render thread/INFO]: Saving
+");
+        assert!(!analyze(&fine, &ctx()).iter().any(|d| d.id == "shaders"));
+    }
+
+    #[test]
+    fn native_exit_codes_without_report_blame_the_driver() {
+        let log = "[12:00:00] [Render thread/INFO]: Backend library: LWJGL version 3.3.1
+[12:00:05] [Render thread/INFO]: Reloading ResourceManager
+";
+        let d = fallback("log", -1073740940, log, &ctx());
+        assert_eq!(d.id, "native-exit");
+        assert!(d.explain.contains("-1073740940"));
+        assert!(d.actions.contains(&FixAction::DisableShaders));
+        let a: FixAction = serde_json::from_str(r#"{"type":"disable-shaders"}"#).unwrap();
+        assert_eq!(a, FixAction::DisableShaders);
     }
 }

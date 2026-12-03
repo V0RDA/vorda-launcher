@@ -31,14 +31,42 @@
   import { fitFor } from '$lib/logic/filters';
   import { sfx } from '$lib/sound/audio';
   import { homeLook } from '$lib/workshop/homeLook';
+  import { homeWear, needsMannequin, readLook, type HomeWear } from '$lib/workshop/homeWear';
+  import Mannequin from '$lib/workshop/Mannequin.svelte';
+  import { loadClips, type Clip } from '$lib/workshop/clip';
   import { familyOf } from '$lib/workshop/dances';
   import WinterBanner from '$lib/components/WinterBanner.svelte';
   import { season } from '$lib/state/season.svelte';
   import { launchPortal } from '$lib/fx/launchPortal';
+  import LinkSwitch from '$lib/components/LinkSwitch.svelte';
+  import ChatCard from '$lib/components/ChatCard.svelte';
+  import { chatConcept } from '$lib/state/chatConcept.svelte';
 
   // Персонаж одет в образ из Мастерской; клик — его эмоция; минуту без дела — садится на землю
   let look = $state<{ skin: string; cape: string | null }>({ skin: '/skins/arcanist.png', cape: '/skins/cape-sakura.png' });
   void homeLook().then((l) => (look = l)).catch(() => {});
+  // Надеты вещи (шляпа, одежда, крылья, питомец, аура, Skin+) — главная рисует тот же манекен, что Мастерская,
+  // со всеми вещами (03.12: «не отображается косметика, которую я поставил»). Клик — эмоция из образа клипом мода.
+  let wear = $state.raw<HomeWear | null>(null);
+  if (needsMannequin(readLook())) void homeWear().then((w) => (wear = w?.dressed ? w : null)).catch(() => {});
+  let wearMove = $state<{ id: string; sub: string } | null>(null);
+  let wearClip = $state.raw<Clip | null>(null);
+  let wearTimer: ReturnType<typeof setTimeout> | undefined;
+  let clipsP: Promise<Record<string, Clip>> | null = null;
+  async function wearEmote() {
+    if (!wear) return;
+    const id = wear.emote && wear.emote !== 'Idle' ? wear.emote : 'wave';
+    clipsP ??= loadClips().catch(() => ({}));
+    const c = (await clipsP)[id] ?? null;
+    clearTimeout(wearTimer);
+    wearClip = c;
+    wearMove = { id, sub: wear.emote === id ? wear.emoteSub : '' };
+    // клип играет свою длину (до 8 с), CSS-хореография без клипа — 3 с
+    wearTimer = setTimeout(() => ((wearMove = null), (wearClip = null)), Math.min(8, c?.len ?? 3) * 1000);
+  }
+  onDestroy(() => clearTimeout(wearTimer));
+  // манекен поворачивается к курсору, как персонаж главной (Character track)
+  const wearYaw = $derived(perf.rich && perf.motion && !wearMove ? -28 + pointer.mx * 22 : -28);
   const EMOTE_FOR: Record<string, string> = { wave: 'wave', nod: 'nod', shrug: 'shrug', facepalm: 'shrug', think: 'shrug', spin: 'spin', walk: 'walk', slash: 'punch', victory: 'cheer', pump: 'cheer', heart: 'wave', salute: 'wave', clap: 'cheer', zen: 'stretch', sit: 'stretch', bow: 'nod' };
   function charEmote() {
     let id = '';
@@ -96,6 +124,13 @@
   // Полоса «Сейчас»: только реальные данные, пустые карточки не показываем
   let friend = $state<Friend | null>(null);
   let rec = $state<PackSummary | null>(null);
+  // Battle Pass на главной (владелец 29.11: «вынеси сюда вместо чего-то, полоской прохождения») — вместо «Совета», пока идёт сезон
+  let pass = $state.raw<import('$lib/bridge/monetize').PassView | null>(null);
+  void call('pass_get').then((p) => (pass = p)).catch(() => {});
+  const passOn = $derived(!!pass && pass.state !== 'over');
+  const passNext = $derived(pass ? pass.tiers.find((t) => t.level === Math.min(pass!.levels, pass!.level + 1)) ?? null : null);
+  const passPct = $derived(pass ? (pass.level >= pass.levels ? 100 : Math.round(((pass.xp % pass.xpPerLevel) / pass.xpPerLevel) * 100)) : 0);
+  const passDays = $derived(pass ? Math.max(0, Math.ceil((Date.parse(pass.state === 'soon' ? pass.season.start : pass.season.end) - Date.now()) / 864e5)) : 0);
   void call('friends_list').then((f) => (friend = f.find((x) => x.presence === 'playing' && x.joinable) ?? null)).catch(() => {});
   // Задание для полосы «Сейчас»: награда ждёт — первым, иначе самое близкое к концу (общее состояние с панелью)
   void quests.load();
@@ -198,6 +233,7 @@
             <button class="btn big primary fx playbtn" onclick={() => play()} onpointerenter={() => (windup = true)} onpointerleave={() => (windup = false)} onfocus={() => (windup = true)} onblur={() => (windup = false)}>
               <Icon name="play" />{cur.lastPlayed ? 'Продолжить' : 'Играть'}
             </button>
+            <LinkSwitch slug={cur.slug} />
           {/if}
           {#if cur.worlds.length}
             <div class="drop">
@@ -288,15 +324,17 @@
       {#await import('$lib/museum/FriendsMuseum.svelte') then m}<m.default />{/await}
     {/if}
 
-    {#if friend || quest || rec}
+    {#if friend || quest || rec || chatConcept.mode === '3'}
       <div class="now" aria-label="Сейчас">
+        <!-- концепция 3 (пожелание из TG): чаты с друзьями прямо на главной -->
+        {#if chatConcept.mode === '3'}<ChatCard />{/if}
         {#if friend}
           <!-- друг в игре: обложка его сборки фоном, аватар с «живым» кольцом, вход одной кнопкой -->
           <div class="nc fr">
             <span class="bg" aria-hidden="true"><Cover src={friendPack?.cover} name={friend.activity ?? friend.nick} loader="Forge" /></span>
             <span class="why"><i class="live"></i>Друг сейчас в игре</span>
             <div class="nr">
-              <span class="avl"><Avatar id={friend.avatar} size={40} /></span>
+              <span class="avl"><Avatar id={friend.avatar} user={friend.id} size={40} /></span>
               <div class="nt"><b>{friend.nick}</b><span>{friend.activity}</span></div>
             </div>
             <button class="cta fx tight" onclick={() => join(friend!)}><Icon name="arrow" size={15} />Зайти к нему</button>
@@ -325,7 +363,20 @@
             </div>
           </div>
         {/if}
-        {#if rec && rr}
+        {#if passOn && pass}
+          <!-- Battle Pass: уровень, полоска до следующего, ближайшая награда; «Забрать N», когда есть что -->
+          <button class="nc bp fx" class:ready={pass.ready > 0} onclick={() => ui.open('pass')} title="Battle Pass «{pass.season.title}»">
+            <span class="why"><Icon name="snow" size={12} />Battle Pass «{pass.season.title}»{#if pass.state === 'soon'} · через {passDays} {passDays === 1 ? 'день' : passDays < 5 ? 'дня' : 'дней'}{:else if pass.state === 'live'} · ещё {passDays} дн.{/if}</span>
+            <span class="bpRow">
+              <span class="bpLv mono"><b>{pass.level}</b><small>/{pass.levels}</small></span>
+              <span class="bpMid">
+                <span class="bpBar"><i style:width="{pass.state === 'soon' ? 0 : passPct}%"></i></span>
+                <span class="bpNext">{#if pass.ready > 0}Можно забрать: {pass.ready}{:else if pass.level >= pass.levels}Путь пройден!{:else if passNext}Дальше: {passNext.free.title}{/if}</span>
+              </span>
+            </span>
+            <span class="more">{pass.ready > 0 ? 'Забрать награды' : pass.state === 'soon' ? 'Посмотреть награды' : 'Открыть пропуск'}<Icon name="next" size={13} /></span>
+          </button>
+        {:else if rec && rr}
           <!-- совет: обложка сборки на всю карточку, почему советуем и потянет ли ПК -->
           <button class="nc rc fx" onclick={() => go({ name: 'pack', id: rec!.id })}>
             <span class="bg" aria-hidden="true"><Cover src={rec.cover} id={rec.id} name={rec.name} loader={rec.loader} /></span>
@@ -342,7 +393,13 @@
   <section class="stage" aria-label="Персонаж">
     <div class="who" class:gone={portal === 'short'} data-calm={portal === 'calm' ? '' : undefined} style:transform={perf.rich && perf.motion ? `translate3d(${(-pointer.mx * 26).toFixed(1)}px,${(-pointer.my * 10).toFixed(1)}px,0)` : 'none'}>
       {#if portal}<span class="pz" style:bottom="{-Math.round(px * 32 * 0.62 * 0.28)}px"><Portal width={Math.round(px * 32)} reduced={portal === 'short'} calm={portal === 'calm'} ondone={() => (portal = null)} /></span>{/if}
-      <Character skin={look.skin} cape={look.cape} {px} yaw={-28} still={!perf.rich} track={perf.rich && perf.motion && !sitting} cue={ui.charCue} {windup} {sitting} title="Нажми — покажет эмоцию" label="Твой персонаж: нажми, чтобы он показал эмоцию" onclick={charEmote} />
+      {#if wear}
+        <button class="wearbtn" title="Нажми — покажет эмоцию" aria-label="Твой персонаж в образе из Мастерской: нажми, чтобы он показал эмоцию" onclick={() => { idleAt = Date.now(); void wearEmote(); }}>
+          <Mannequin skin={wear.skin} slim={wear.slim} {px} yaw={wearYaw} items={wear.items} models={wear.models} cape={wear.cape} capeItem={wear.capeItem} skinplus={wear.skinplus ? { ...wear.skinplus, moving: !!wearMove } : null} move={wearMove ?? (sitting ? { id: 'sit', sub: '' } : null)} clip={wearClip} still={!perf.rich} fx={perf.rich} label="Твой персонаж в образе из Мастерской" />
+        </button>
+      {:else}
+        <Character skin={look.skin} cape={look.cape} {px} yaw={-28} still={!perf.rich} track={perf.rich && perf.motion && !sitting} cue={ui.charCue} {windup} {sitting} title="Нажми — покажет эмоцию" label="Твой персонаж: нажми, чтобы он показал эмоцию" onclick={charEmote} />
+      {/if}
     </div>
     <!-- панель у ног персонажа: две иконки, подпись выезжает при наведении/фокусе -->
     <div class="dock" role="toolbar" aria-label="Персонаж и фон" style:right="max(12px, calc(50% - {Math.round(px * 8 + 14 + 88)}px))">
@@ -955,6 +1012,18 @@
     color: #fff;
   }
   /* совет */
+  .bp { background: linear-gradient(135deg, rgba(120, 190, 255, 0.16), rgba(12, 14, 20, 0.86) 60%); border-color: rgba(150, 205, 255, 0.28); }
+  .bp.ready { border-color: rgba(255, 196, 77, 0.55); box-shadow: 0 0 0 1px rgba(255, 196, 77, 0.25), 0 12px 30px -14px rgba(255, 196, 77, 0.6); }
+  .bpRow { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; }
+  .bpLv { display: flex; align-items: baseline; gap: 1px; }
+  .bpLv b { font-size: 30px; line-height: 1; color: #cfe8ff; }
+  .bpLv small { font-size: 13px; color: var(--ink-3, #8a90a0); }
+  .bpMid { display: grid; gap: 6px; min-width: 0; flex: 1; }
+  .bpBar { height: 8px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+  .bpBar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #7cc4ff, #c9b4ff); box-shadow: 0 0 10px rgba(124, 196, 255, 0.7); transition: width 0.8s var(--ease); }
+  .bp.ready .bpBar i { background: linear-gradient(90deg, #ffc44d, #ffe08a); }
+  .bpNext { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bp.ready .bpNext { color: #ffd27a; font-weight: 600; }
   .rc .bg {
     opacity: 0.85;
   }
@@ -1016,7 +1085,20 @@
     pointer-events: auto;
   }
   /* короткая версия запуска: персонаж просто растворяется над порталом */
-  .who.gone :global(.char) {
+  .wearbtn {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    border-radius: 12px;
+  }
+  .wearbtn:focus-visible {
+    outline: 2px solid var(--ac);
+    outline-offset: 6px;
+  }
+  .who.gone :global(.char),
+  .who.gone .wearbtn {
     opacity: 0;
     transition: opacity 0.3s;
   }

@@ -69,6 +69,8 @@ pub fn allowed_host(host: &str) -> bool {
         "login.microsoftonline.com", "user.auth.xboxlive.com", "xsts.auth.xboxlive.com",
         "api.minecraftservices.com", "textures.minecraft.net",
         "bmclapi2.bangbang93.com",
+        // OptiFine (optifine.rs): страница adloadx и прямая ссылка downloadx — сами не раздаём, игрок качает с сайта автора
+        "optifine.net",
     ];
     const SUFFIX: &[&str] = &[".forgecdn.net", ".curseforge.com", ".playvorda.ru"];
     let host = host.to_ascii_lowercase();

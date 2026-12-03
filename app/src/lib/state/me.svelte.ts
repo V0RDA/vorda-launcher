@@ -2,6 +2,7 @@
 // Профиль после смены аватара пишет сюда сразу — шапка обновляется без перезагрузки и без второго запроса.
 import { call, type AvatarId } from '../bridge';
 import { app } from './app.svelte';
+import { rememberAvatar } from './avatars.svelte';
 
 class Me {
   /** свой загруженный (https://playvorda.ru/api/avatars/<hash>.png); null — встроенный по `avatar` */
@@ -29,6 +30,8 @@ class Me {
   set(preset: AvatarId, url: string | null) {
     this.preset = preset;
     this.avatarUrl = url;
+    // свой аватар — и в общий справочник: пати, лобби, чаты рисуют меня по id (Avatar user=…), а не только шапка
+    rememberAvatar(app.account?.id ?? null, url);
   }
 }
 

@@ -513,7 +513,9 @@ fn verify_entries_inner(on: &[&Entry], info: &PackInfo) -> Vec<Issue> {
             "neoforge" => has("neoforge"),
             _ => true,
         };
-        if !fits {
+        // OptiFine (jar с mods.toml) в Fabric грузит OptiFabric (optifine.rs) — это не «мод для Forge».
+        let via_optifabric = matches!(family, "fabric" | "quilt") && e.meta.ids.iter().any(|id| id == "optifine");
+        if !fits && !via_optifabric {
             let made_for = loaders.iter().map(|l| loader_title(l)).collect::<Vec<_>>().join("/");
             // Мосты запускают моды чужого загрузчика — тогда это риск, а не запрет.
             let via_connector = connector && matches!(family, "forge" | "neoforge") && (has("fabric") || has("quilt"));
@@ -800,6 +802,7 @@ fn verify_entries_inner(on: &[&Entry], info: &PackInfo) -> Vec<Issue> {
             issue.detail.push_str(" Может не запуститься — проверь в игре.");
         }
     }
+    issues.extend(known_breaks(on, family));
     issues.sort_by_key(|i| match i.severity.as_str() {
         "fatal" => 0,
         "warning" => 1,
@@ -808,6 +811,27 @@ fn verify_entries_inner(on: &[&Entry], info: &PackInfo) -> Vec<Issue> {
     issues
 }
 
+/// Известные несовместимости, которые моды не объявляют сами. 30.11 (обращение №5, Roman4ik): Create 6 на Fabric вызывает
+/// API Sodium 0.6 — с Sodium 0.5.x игра падает при входе в любой мир (NoClassDefFoundError …sodium/api/texture/SpriteUtil).
+fn known_breaks(on: &[&Entry], loader: &str) -> Vec<Issue> {
+    let find = |id: &str| on.iter().find(|e| e.meta.ids.iter().any(|i| i == id)).map(|e| (e.item.name.clone(), e.meta.version.clone().unwrap_or_default()));
+    let major = |v: &str| v.split(|c: char| !c.is_ascii_digit()).find(|p| !p.is_empty()).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+    let mut out = Vec::new();
+    if matches!(loader, "fabric" | "quilt") {
+        if let (Some((create, cv)), Some((sodium, sv))) = (find("create"), find("sodium")) {
+            let sodium_core = sv.split('+').next().unwrap_or("");
+            if major(&cv) >= 6 && !sodium_core.is_empty() && crate::compat::maven_cmp(sodium_core, "0.6") == std::cmp::Ordering::Less {
+                out.push(Issue::new(
+                    "fatal",
+                    "known-conflict",
+                    vec![create, sodium],
+                    format!("Create 6 нужен Sodium 0.6 или новее, а в сборке Sodium {sodium_core} — игра упадёт при входе в мир. Обнови Sodium до 0.6 (а Indium убери: Sodium 0.6 он не нужен)."),
+                ));
+            }
+        }
+    }
+    out
+}
 /// Имя jar начинается с modId: «vortex_stages-forge-1.20.1-1.9.9.jar» ↔ «vortex_stages».
 fn file_names_mod(file: &str, id: &str) -> bool {
     let norm = |x: &str| x.to_ascii_lowercase().replace(['-', ' ', '.'], "_");
@@ -2073,6 +2097,24 @@ pub(crate) mod tests {
 
     fn kinds(issues: &[Issue]) -> Vec<(String, String)> {
         issues.iter().map(|i| (i.severity.clone(), i.kind.clone())).collect()
+    }
+
+    #[test]
+    fn create6_with_sodium05_is_fatal_and_sodium06_is_fine() {
+        // 30.11, обращение №5 (Roman4ik): «Строительство, Уют и ферма» — Create 6 и Sodium 0.5.11, вылет при входе в мир
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        write(d, "mods/create.jar", &fabric_jar("create", "Create", "6.0.8.0+build.1744-mc1.20.1", &[], ""));
+        write(d, "mods/sodium.jar", &fabric_jar("sodium", "Sodium", "0.5.11+mc1.20.1", &[], ""));
+        let issues = verify(d, &info("1.20.1", "fabric", "0.16.10", 17)).unwrap();
+        let hit = issues.iter().find(|i| i.kind == "known-conflict").expect("Create 6 + Sodium 0.5 — несовместимы");
+        assert_eq!(hit.severity, "fatal");
+        assert!(hit.detail.contains("Sodium 0.5.11"), "{}", hit.detail);
+        write(d, "mods/sodium.jar", &fabric_jar("sodium", "Sodium", "0.6.13+mc1.20.1", &[], ""));
+        assert!(!verify(d, &info("1.20.1", "fabric", "0.16.10", 17)).unwrap().iter().any(|i| i.kind == "known-conflict"), "Sodium 0.6 — можно");
+        write(d, "mods/create.jar", &fabric_jar("create", "Create", "0.5.1-j-build.1631+mc1.20.1", &[], ""));
+        write(d, "mods/sodium.jar", &fabric_jar("sodium", "Sodium", "0.5.11+mc1.20.1", &[], ""));
+        assert!(!verify(d, &info("1.20.1", "fabric", "0.16.10", 17)).unwrap().iter().any(|i| i.kind == "known-conflict"), "старый Create 0.5 с Sodium 0.5 — можно");
     }
 
     #[test]

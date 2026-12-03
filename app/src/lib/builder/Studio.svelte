@@ -14,7 +14,8 @@
   import LoaderVersionPicker from '../components/LoaderVersionPicker.svelte';
   import ContentBrowser from '../content/ContentBrowser.svelte';
   import ProjectView from '../content/ProjectView.svelte';
-  import { call, type Loader, type Verdict } from '../bridge';
+  import { call, type Loader, type OptiFineVersion, type Verdict } from '../bridge';
+  import { toasts } from '../state/toasts.svelte';
   import { contentApi, type BuildProgress, type CatalogKind, type ContentHit, type ContentPlan, type ContentSet, type ContentTarget, type Addon, type AddonList } from '../bridge/content';
   import {
     KIND_LABEL, buildAction, cartAdd, cartFromHit, cartRemove, cartRemoveSet, cartSignature, cartSummary, coreLoader, formatSize,
@@ -87,16 +88,42 @@
     if (l && l !== 'Vanilla' && !d.loaderVersion && avail[l].rec) d.loaderVersion = avail[l].rec;
   });
 
+  // «Minecraft + OptiFine» (владелец 03.12): есть ли OptiFine для этой версии (список BMCLAPI через ядро)
+  let ofList = $state<OptiFineVersion[]>([]);
+  let ofFor = $state<string | null>(null);
+  $effect(() => {
+    const mc = d.version;
+    ofList = [];
+    if (!mc) return;
+    void call('optifine_versions', { minecraft: mc })
+      .then((r) => {
+        if (d.version !== mc) return;
+        ofList = r;
+        ofFor = mc;
+      })
+      .catch(() => {});
+  });
+  const ofBest = $derived(ofList.find((v) => !v.preview) ?? ofList[0] ?? null);
+  // Сменили версию, а OptiFine для неё нет — остаётся просто «Без модов»
+  $effect(() => {
+    if (d.optifine && ofFor === d.version && !ofList.length) d.optifine = false;
+  });
+  function pickOptiFine() {
+    pickLoader('Vanilla');
+    d.optifine = true;
+  }
+
   function pickLoader(l: Loader) {
     if (l !== 'Vanilla' && avail[l].state === 'none') return;
     sfx('select');
+    d.optifine = false;
     if (d.loader !== l) {
       d.loader = l;
       d.loaderVersion = l === 'Vanilla' ? null : avail[l].rec;
       lvOpen = false;
       // Под чистый Minecraft остаются только ресурспаки
       if (l === 'Vanilla') {
-        d.cart = d.cart.filter((c) => c.kind === 'resourcepack' || c.kind === 'world');
+        d.cart = d.cart.filter((c) => c.kind === 'resourcepack' || c.kind === 'world' || c.kind === 'shader');
       }
     }
     d.want = 'content';
@@ -105,7 +132,7 @@
   // ---------- Шаг 3: что добавить ----------
   const step = $derived(stepOf({ version: d.version, loader: d.loader, want: d.want }));
   const vanilla = $derived(d.loader === 'Vanilla');
-  const target = $derived<ContentTarget | null>(d.version && d.loader ? { minecraft: d.version, loader: coreLoader(d.loader), loaderVersion: d.loaderVersion, connector: false } : null);
+  const target = $derived<ContentTarget | null>(d.version && d.loader ? { minecraft: d.version, loader: coreLoader(d.loader), loaderVersion: d.loaderVersion, connector: false, optifine: d.optifine } : null);
   const tkey = $derived(target ? `${target.minecraft}|${target.loader}|${target.loaderVersion ?? ''}` : '');
   let sets = $state<ContentSet[] | null>(null);
   let setsErr = $state<string | null>(null);
@@ -125,7 +152,8 @@
   });
   const KINDS: CatalogKind[] = ['mod', 'resourcepack', 'shader', 'world', 'datapack', 'plugin'];
   // Без модов — ресурспаки и готовые карты. Вкладок нет (24.11): главный тип сразу, остальные — раскрываются ниже.
-  const kinds = $derived(vanilla ? (['resourcepack', 'world'] as CatalogKind[]) : KINDS);
+  // С OptiFine — ещё и шейдеры
+  const kinds = $derived(vanilla ? ((d.optifine ? ['resourcepack', 'shader', 'world'] : ['resourcepack', 'world']) as CatalogKind[]) : KINDS);
   const primary = $derived(kinds[0]);
   const extras = $derived(kinds.slice(1));
   const KIND_ICON = Object.fromEntries(CATALOG_TABS.map((t) => [t.id, t.icon])) as Record<CatalogKind, IconName>;
@@ -249,14 +277,14 @@
   let verdict = $state<Verdict | null>(null);
   let failure = $state<string | null>(null);
   let jobId = $state<string | null>(null);
-  const defaultName = $derived(d.loader && d.version ? (vanilla ? `Minecraft ${d.version}` : `${d.loader} ${d.version}`) : 'Моя сборка');
+  const defaultName = $derived(d.loader && d.version ? (vanilla ? `Minecraft ${d.version}${d.optifine ? ' + OptiFine' : ''}` : `${d.loader} ${d.version}`) : 'Моя сборка');
   const shownName = $derived(d.name.trim() || defaultName);
 
   /** Главная кнопка: убрать неподходящее, собрать с модами или создать пустую/чистую. */
   const main = $derived.by(() => {
     if (!d.version) return { label: 'Сначала выбери версию', enabled: false, run: () => {} };
     if (!d.loader) return { label: 'Теперь выбери загрузчик', enabled: false, run: () => {} };
-    if (!d.cart.length) return { label: vanilla ? `Создать Minecraft ${d.version}` : 'Создать без модов', enabled: !(d.loader !== 'Vanilla' && lvStatus === 'loading' && lvOpen), run: () => run([]) };
+    if (!d.cart.length) return { label: vanilla ? `Создать Minecraft ${d.version}${d.optifine ? ' + OptiFine' : ''}` : 'Создать без модов', enabled: !(d.loader !== 'Vanilla' && lvStatus === 'loading' && lvOpen), run: () => run([]) };
     if (act.fix)
       return {
         label: act.label,
@@ -296,8 +324,15 @@
     sfx('open');
     progress = { jobId: '', slug: '', done: 0, total: items.length, current: 'Создаём сборку…', finished: false, results: [], error: null };
     try {
+      // OptiFine: «Minecraft + OptiFine» или отмечен в поиске модов (03.12) — на любом загрузчике, где он есть
+      const withOf = d.optifine;
       const inst = await call('instance_create_vanilla', { version: d.version, loader: d.loader, loaderVersion: d.loader === 'Vanilla' ? null : d.loaderVersion });
       slug = inst.slug;
+      // «Minecraft + OptiFine»: включить до шейдеров (план ядра тогда ставит их «через OptiFine»)
+      if (withOf) {
+        progress = { ...progress!, current: 'OptiFine — скачиваем с optifine.net…' };
+        await call('optifine_set', { slug: inst.slug, on: true }).catch((e) => toasts.error('OptiFine не включился', `${(e as Error).message} Включить можно в настройках сборки.`));
+      }
       made = inst.name;
       // своя обложка — у лаунчера (ядро обложку не задаёт)
       if (d.cover) setLocalCover(inst.slug, d.cover);
@@ -452,16 +487,24 @@
                     {#if d.loader === l}<span class="vok"><Icon name="check" size={14} /></span>{/if}
                   </button>
                 {/each}
-                <button class="lc wide fx" class:on={vanilla} style:--i={4} onclick={() => pickLoader('Vanilla')}>
+                <button class="lc wide fx" class:on={vanilla && !d.optifine} style:--i={4} onclick={() => pickLoader('Vanilla')}>
                   <span class="li"><Icon name="cube" size={22} /></span>
                   <span class="lt"><b>Без модов</b><span>{LOADER_TEXT.Vanilla}</span></span>
-                  {#if vanilla}<span class="vok"><Icon name="check" size={14} /></span>{/if}
+                  {#if vanilla && !d.optifine}<span class="vok"><Icon name="check" size={14} /></span>{/if}
                 </button>
+                {#if ofBest}
+                  <!-- Отдельный OptiFine, как у TLauncher (03.12): ванильный Minecraft + OptiFine, без Forge -->
+                  <button class="lc wide fx" class:on={vanilla && d.optifine} style:--i={5} onclick={pickOptiFine}>
+                    <span class="li"><Icon name="sun" size={22} /></span>
+                    <span class="lt"><b>Minecraft + OptiFine</b><span>Без модов, но с шейдерами, зумом и тонкой графикой. Скачивается с optifine.net</span><small class="ok">{ofBest.title}{ofBest.preview ? ' — предварительная' : ''}</small></span>
+                    {#if vanilla && d.optifine}<span class="vok"><Icon name="check" size={14} /></span>{/if}
+                  </button>
+                {/if}
               </div>
             {:else}
               <header class="ph">
-                <span class="kicker">Шаг 3 из 3 · Minecraft {d.version} · {vanilla ? 'без модов' : `${d.loader}${d.loaderVersion ? ` ${d.loaderVersion}` : ''}`}</span>
-                <h2 class="disp">{vanilla ? 'Добавить ресурспаки или карты?' : 'Что добавить?'}</h2>
+                <span class="kicker">Шаг 3 из 3 · Minecraft {d.version} · {vanilla ? (d.optifine ? 'без модов + OptiFine' : 'без модов') : `${d.loader}${d.loaderVersion ? ` ${d.loaderVersion}` : ''}`}</span>
+                <h2 class="disp">{vanilla ? (d.optifine ? 'Добавить шейдеры, ресурспаки или карты?' : 'Добавить ресурспаки или карты?') : 'Что добавить?'}</h2>
               </header>
               {#if !vanilla}
                 {#if d.loader}
@@ -511,7 +554,7 @@
                 <h3 class="lbl">{vanilla ? 'Ресурспаки' : 'Или найди сам'}</h3>
                 {#if target}
                   {#key primary + tkey}
-                    <ContentBrowser kind={primary} {target} picked={keys} action="Добавить" onaction={toggle} onopen={(h) => (opened = h)} compact extra={addonsHint} featured />
+                    <ContentBrowser kind={primary} {target} picked={keys} action="Добавить" onaction={toggle} onopen={(h) => (opened = h)} compact extra={addonsHint} featured optifinePicked={d.optifine} onoptifine={(on) => (d.optifine = on)} />
                   {/key}
                 {/if}
               </section>
@@ -530,7 +573,7 @@
                       {#if more[k]}
                         <div class="xb">
                           {#key k + tkey}
-                            <ContentBrowser kind={k} {target} picked={keys} action="Добавить" onaction={toggle} onopen={(h) => (opened = h)} compact />
+                            <ContentBrowser kind={k} {target} picked={keys} action="Добавить" onaction={toggle} onopen={(h) => (opened = h)} compact optifinePicked={d.optifine} onoptifine={(on) => (d.optifine = on)} />
                           {/key}
                         </div>
                       {/if}

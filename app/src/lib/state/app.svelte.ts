@@ -48,6 +48,9 @@ function saveCrashed(v: Record<string, number>) {
 
 class AppState {
   booted = $state(false);
+  /** Скачанное обновление лаунчера (vorda:update) — кнопка «Обновление · Перезапустить» в шапке */
+  update = $state.raw<import('$lib/bridge').AppUpdate | null>(null);
+  updating = $state(false);
   system = $state.raw<SystemInfo | null>(null);
   account = $state.raw<VordaAccount | null>(null);
   lastNick = $state<string | null>(null);
@@ -83,7 +86,7 @@ class AppState {
     this.lastNick = last;
     on('install-progress', (p) => this.#onInstall(p));
     on('game-state', (g) => this.#onGame(g));
-    on('invite', (i) => this.#onInvite(i));
+    on('invite', (i) => void this.#onInvite(i));
     on('notification', (n) => {
       this.notifications = [n, ...this.notifications];
       if (!prefs.v.dnd) toasts.show({ title: n.title, text: n.text, icon: 'bell', action: n.action ? { label: n.action.label, run: () => router.go(parseRoute(n.action!.route)) } : undefined });
@@ -92,11 +95,28 @@ class AppState {
     on('account-changed', (a) => (this.account = a));
     // Автообновление (27.11): скачано и проверено — предложить перезапуск; не нажали — встанет при закрытии лаунчера
     on('update', (u) => {
-      if (u.ready) toasts.show({ title: `Готово обновление ${u.latest ?? ''}`.trim(), text: 'Перезапусти лаунчер — или оно установится само, когда закроешь VORDA.', icon: 'download', action: { label: 'Перезапустить', run: () => void call('app_update_restart') } });
+      this.update = u;
+      if (u.ready) toasts.show({ title: `Готово обновление ${u.latest ?? ''}`.trim(), text: 'Перезапусти лаунчер — или оно установится само, когда закроешь VORDA.', icon: 'download', action: { label: 'Перезапустить', run: () => void this.restartForUpdate() } });
     });
+    // Итог прошлого автообновления (установщик пишет update-result.json): «обновлено» или понятная причина сбоя.
+    void call('app_update_result').then((r) => {
+      if (!r) return;
+      if (r.ok && r.version === r.current) toasts.show({ kind: 'ok', title: `VORDA обновлена до ${r.version}`, text: 'Всё на месте: сборки, миры и вход.', icon: 'check' });
+      else if (!r.ok) toasts.show({ kind: 'error', title: 'Обновление не установилось', text: (r.error || 'Причина неизвестна.') + ' Попробуем ещё раз при следующем перезапуске — или скачай установщик с playvorda.ru.', icon: 'alert', action: { label: 'Открыть сайт', run: () => void call('open_url', { url: 'https://playvorda.ru/download' }).catch(() => {}) } });
+    }).catch(() => {});
+    // Обновление могло скачаться раньше, чем открылось окно, — спросить состояние сразу.
+    void call('app_check_update').then((u) => { if (u.ready) this.update = u; }).catch(() => {});
     on('game-accounts', (g) => (this.gameAccounts = g));
     if (acc) await this.afterLogin();
     this.booted = true;
+  }
+
+  /** «Перезапустить»: установщик ждёт выхода лаунчера, ставит новую версию и открывает её. */
+  async restartForUpdate() {
+    if (this.updating) return;
+    this.updating = true;
+    try { await call('app_update_restart'); }
+    catch (e) { this.updating = false; toasts.error('Не получилось перезапустить', e instanceof Error ? e.message : String(e)); }
   }
 
   async afterLogin() {
@@ -158,27 +178,132 @@ class AppState {
   #joining = false;
 
   /** «Присоединиться» к миру друга через VORDA Link (ядро берёт гостевой тикет, BRIDGE 1.6) */
-  async joinFriend(f: { id: string; nick: string; linkGuests?: 'any' | 'licensed' | null }) {
-    if (this.needAccount()) return;
-    // В мир хоста без VORDA Nexus пускают только с лицензией: без лицензии (ник VORDA или Ely.by) — понятный отказ заранее
-    if (f.linkGuests === 'licensed' && this.activeGame?.kind !== 'microsoft') {
-      toasts.error(`В мир ${f.nick} пока можно зайти только с лицензией Minecraft`, 'Попроси друга добавить VORDA Nexus в сборку — это одна кнопка.');
-      return;
+  /** Принять приглашение (29.11): есть подходящая сборка — заходим; нет — собираем по рецепту друга и заходим сразу после. */
+  /**
+   * 30.11 (владелец: «нет даже экрана загрузки сборки — не понятно, устанавливается или нет»): сборка друга по приглашению
+   * или «Присоединиться» — окно с шагами (собираем → ставим моды → заходим к другу), процентом и текущим модом.
+   */
+  friendSetup = $state<{ nick: string; pack: string; phase: 'prepare' | 'install' | 'join' | 'error'; progress: number | null; detail: string; jobId: string | null; packId: string; min: boolean } | null>(null);
+  #setup(patch: Partial<NonNullable<typeof this.friendSetup>>) {
+    if (this.friendSetup) this.friendSetup = { ...this.friendSetup, ...patch };
+  }
+
+  /** Последний отказ «нет сборки друга» — с чем его чинить (рецепт хозяина, своя копия для синхронизации) */
+  #noPack: { recipe?: unknown; slug?: string | null; identity?: unknown } | null = null;
+  async acceptInvite(inv: Invite) {
+    this.#noPack = null;
+    const r = await this.joinFriend(inv.from, true, inv);
+    if (r === 'no_pack') {
+      const np = this.#noPack as { recipe?: unknown; slug?: string | null } | null;
+      await this.installThenJoin({ ...inv, recipe: inv.recipe ?? ((np?.recipe as Invite['recipe']) ?? null), slug: np?.slug ?? null });
     }
+    else if (r === 'error') void call('invite_fail', { id: inv.id }).catch(() => {});
+  }
+
+  async joinFriend(f: { id: string; nick: string; linkGuests?: 'any' | 'licensed' | null }, quietNoPack = false, via: Invite | null = null): Promise<'ok' | 'no_pack' | 'error'> {
+    if (this.needAccount()) return 'error';
+    // В мир хоста без мода VORDA Link пускают только с лицензией: без лицензии (ник VORDA или Ely.by) — понятный отказ заранее
+    if (f.linkGuests === 'licensed' && this.activeGame?.kind !== 'microsoft') {
+      toasts.error(`В мир ${f.nick} пока можно зайти только с лицензией Minecraft`, 'Для версии Minecraft его сборки пока нет мода VORDA Link — без лицензии туда не войти.');
+      return 'error';
+    }
+    // 01.12 (пати: «Запустить всем снова»): у гостя уже идёт Minecraft — ядро не запустит вторую игру («Сначала закрой
+    // Minecraft»). 03.12 (B4): идёт сама игра — сначала вход без перезапуска (та же сборка, игрок не в мире, мод VORDA
+    // Link 1.0.4+: ядро пишет .vorda/join.request). Нельзя — friend_join отказывает с кодом game_running: как 1.x,
+    // закрываем игру и открываем сборку друга с входом. Идёт подготовка запуска — её не перехватить: закрываем сразу.
+    if (this.game.state === 'preparing' && !(await this.#closeGameFor(f.nick))) return 'error';
     sfx('launch');
-    this.#joining = true;
+    const running = this.game.state === 'running';
+    this.#joining = !running;
+    this.#setup({ phase: 'join', progress: null, detail: running ? `Заходим к ${f.nick}` : `Запускаем игру и заходим к ${f.nick}` });
     try {
-      const r = await call('friend_join', { friendId: f.id });
+      const args = { friendId: f.id, invite: via ? { address: via.address ?? null, identity: via.identity ?? null, recipe: via.recipe ?? null, trust: via.trust ?? null } : null };
+      let r: { slug: string | null; live?: boolean };
+      try {
+        r = await call('friend_join', args);
+      } catch (e) {
+        if ((e as { code?: string })?.code !== 'game_running') throw e;
+        if (!(await this.#closeGameFor(f.nick))) {
+          this.#joining = false;
+          this.#setup({ phase: 'error', detail: 'Minecraft не закрылся — закрой игру сам и попробуй ещё раз.' });
+          return 'error';
+        }
+        this.#joining = true;
+        this.#setup({ detail: `Запускаем игру и заходим к ${f.nick}` });
+        r = await call('friend_join', args);
+      }
+      this.#joinedHosts.set(f.id, { until: Date.now() + JOINED_HOST_MS, slug: r?.slug ?? null });
+      if (this.friendSetup) setTimeout(() => this.friendSetup?.phase === 'join' && (this.friendSetup = null), 1200);
+      if (r?.live) {
+        this.#joining = false;
+        toasts.ok('Заходим к другу…', `Minecraft уже открыт — заходим к ${f.nick} без перезапуска.`);
+        return 'ok';
+      }
       if (r?.slug) this.#mine.add(r.slug);
       toasts.ok(`Подключаемся к ${f.nick}`, 'Запускаем ту же сборку и заходим в мир через VORDA Link.');
+      return 'ok';
     } catch (e) {
       this.#joining = false;
+      if ((e as { code?: string })?.code === 'no_pack') this.#noPack = ((e as { pack?: { recipe?: unknown; slug?: string | null; identity?: unknown } }).pack ?? null);
+      if ((e as { code?: string })?.code === 'no_pack' && quietNoPack) return 'no_pack';
+      // 30.11 (владелец: «сборка должна автоматически скачиваться та, в которую тебя пригласили»): нет сборки друга, но
+      // есть из чего её собрать (рецепт из присутствия или сборка каталога VORDA) — собираем и заходим сразу после
+      const pack = (e as { code?: string; pack?: { identity?: { catalogId?: string; name?: string } | null; recipe?: unknown; name?: string | null; slug?: string | null } })?.pack;
+      const catalogId = pack?.identity?.catalogId && !/^(local|cf|mr)-/.test(pack.identity.catalogId) ? pack.identity.catalogId : '';
+      if ((e as { code?: string })?.code === 'no_pack' && (pack?.recipe || catalogId)) {
+        await this.installThenJoin({ id: `join-${f.id}`, from: f, packId: catalogId, packName: pack?.name ?? pack?.identity?.name ?? 'Сборка друга', recipe: pack?.recipe ?? null, identity: pack?.identity ?? null, address: via?.address ?? null, slug: pack?.slug ?? null } as unknown as Invite);
+        return 'ok';
+      }
       // Текст ядра/сайта уже готовый («Друг уже закрыл мир», «Зайти можно только в мир друга…», лимит) — показываем как есть
+      if (this.friendSetup) this.#setup({ phase: 'error', detail: (e as Error).message || String(e) || `Не получилось зайти к ${f.nick}` });
       toasts.error((e as Error).message || `Не получилось зайти к ${f.nick}`);
+      return 'error';
     }
   }
+  /** Идёт игра или подготовка — закрыть (с тостом) и дождаться, пока ядро освободит слот игры (до 30 с) */
+  async #closeGameFor(nick: string): Promise<boolean> {
+    const busy = () => this.game.state === 'running' || this.game.state === 'preparing';
+    if (!busy()) return true;
+    toasts.show({ title: `Закрываем Minecraft, чтобы зайти к ${nick}`, text: 'Игра откроется заново со сборкой друга и сразу зайдёт в его мир.', icon: 'info' });
+    await call('game_stop').catch(() => {});
+    for (let k = 0; k < 120 && busy(); k++) await new Promise((r) => setTimeout(r, 250));
+    if (!busy()) return true;
+    toasts.error('Minecraft не закрылся', `Закрой игру сам и прими приглашение ${nick} ещё раз.`);
+    return false;
+  }
+
+  /**
+   * 01.12 (A5/B4): приглашение хозяина своего пати принимается само — как lobbyHost в 1.x. «Своё пати» — лобби
+   * «Поиска пати», где я участник (его хозяин), или хозяин, к которому я недавно зашёл по приглашению (пати из лаунчера
+   * у гостя не видно: оно живёт в ядре хозяина) — тогда только если у меня не идёт другая игра.
+   */
+  #joinedHosts = new Map<string, { until: number; slug: string | null }>();
+  #lobbyHost: { id: string | null; at: number } = { id: null, at: 0 };
+  async #lobbyHostId(): Promise<string | null> {
+    if (Date.now() - this.#lobbyHost.at < 30_000) return this.#lobbyHost.id;
+    let id: string | null = null;
+    try {
+      const mine = await call('party_lobby_mine');
+      const room = mine ? await call('party_lobby_get', { id: mine }) : null;
+      id = room && !room.mine ? room.ownerId || null : null;
+    } catch {
+      id = null;
+    }
+    this.#lobbyHost = { id, at: Date.now() };
+    return id;
+  }
+  async #isPartyHost(i: Invite): Promise<boolean> {
+    const joined = this.#joinedHosts.get(i.from.id);
+    if (joined && joined.until > Date.now()) {
+      const g = this.game;
+      if (g.state !== 'running' && g.state !== 'preparing') return true;
+      if (joined.slug && g.slug === joined.slug) return true;
+    }
+    return (await this.#lobbyHostId()) === i.from.id;
+  }
+
   /** Приглашение принято, а сборки нет: ставим и заходим к другу сразу после установки */
-  #joinAfterInstall = new Map<string, { id: string; nick: string }>();
+  #joinAfterInstall = new Map<string, Invite>();
   /**
    * 29.11: «Друг поделился сборкой» → поставить и сразу играть. jobId — задание ядра (install_pack или catalog_build),
    * slug — папка (у своей сборки известна сразу). Запуск — когда задание закончилось без ошибки и сборка не «не запустится».
@@ -211,9 +336,51 @@ class AppState {
     }
   }
 
-  installThenJoin(packId: string, packName: string, host: { id: string; nick: string }) {
-    this.#joinAfterInstall.set(packId, host);
-    void this.install(packId, packName);
+  async installThenJoin(inv: Invite) {
+    this.friendSetup = { nick: inv.from.nick, pack: inv.packName || 'Сборка друга', phase: 'prepare', progress: null, detail: 'Смотрим, из чего собрана сборка друга', jobId: null, packId: inv.packId ?? '', min: false };
+    try {
+      const r = await call('invite_pack_install', { packId: inv.packId, recipe: inv.recipe ?? null, name: inv.packName, identity: inv.identity ?? null, slug: inv.slug ?? null });
+      this.#setup({ phase: r.jobId ? 'install' : 'join', jobId: r.jobId, progress: r.jobId ? 0 : null, detail: r.jobId ? 'Скачиваем Minecraft, загрузчик и моды' : 'Сборка без модов — готовить нечего' });
+      // сборка без модов создана сразу — собирать нечего, заходим
+      if (!r.jobId) {
+        await this.refreshLibrary();
+        await this.joinFriend(inv.from, false, { ...inv, trust: r.slug });
+        return;
+      }
+      this.#joinAfterInstall.set(r.jobId, inv);
+      if (inv.packId) this.#joinAfterInstall.set(inv.packId, inv);
+      // 30.11: своя сборка друга собирается по рецепту (catalog_build) — её конец приходит событием сборки, а не установки;
+      // раньше гость собирал сборку и… оставался в лаунчере. Дождаться конца сборки и зайти.
+      if (r.slug) {
+        const jobId = r.jobId;
+        void import('../bridge/content').then(async ({ contentApi }) => {
+          const capi = await contentApi();
+          const off = await capi.onBuild((b) => {
+            if (b.jobId !== jobId) return;
+            if (!b.finished) {
+              this.#setup({ progress: b.total ? b.done / b.total : null, detail: b.current ? `Ставим «${b.current}» · ${b.done} из ${b.total}` : `Моды: ${b.done} из ${b.total}` });
+              return;
+            }
+            off();
+            this.#joinAfterInstall.delete(jobId);
+            if (b.error) {
+              this.#setup({ phase: 'error', detail: b.error });
+              toasts.error('Сборка друга встала не целиком', b.error);
+              return;
+            }
+            this.#setup({ progress: 1, detail: `Поставили ${b.results.filter((x) => x.ok).length} из ${b.results.length}` });
+            const lost = b.results.filter((x) => !x.ok).map((x) => x.title);
+            if (lost.length) toasts.show({ title: `Не нашли ${lost.length} мод(ов) друга`, text: `${lost.slice(0, 4).join(', ')}${lost.length > 4 ? ' и др.' : ''}. Если игра не пустит в мир — попроси друга обновить лаунчер и позвать ещё раз.`, icon: 'alert' });
+            // заходим именно в эту копию — она только что собрана/досинхронизирована по сборке друга
+            void this.refreshLibrary().then(() => this.joinFriend(inv.from, false, { ...inv, trust: r.slug }));
+          });
+        });
+      }
+      await this.refreshLibrary();
+    } catch (e) {
+      this.#setup({ phase: 'error', detail: (e as Error).message || String(e) });
+      toasts.error('Не получилось поставить сборку друга', (e as Error).message);
+    }
   }
 
   /** world — папка существующего мира; null — без входа в мир; newWorld — игра откроет главное меню («Создать мир») */
@@ -226,9 +393,19 @@ class AppState {
   /** «Ставить VORDA Nexus в сборку?» — перед первым запуском сборки, куда подходит мод (BRIDGE 1.14, 22.11) */
   nexusAsk = $state<{ slug: string; name: string; world: string | null; newWorld: boolean } | null>(null);
 
+  /** «Играть с друзьями через VORDA Link?» — перед первым запуском сборки (30.11), ответ — настройка сборки link */
+  linkAsk = $state<{ slug: string; name: string; world: string | null; newWorld: boolean } | null>(null);
+  /** Растёт при каждой смене VORDA Link сборки — переключатели у «Играть» перечитывают своё значение */
+  linkRev = $state(0);
+
   async launch(slug: string, world: string | null = null, force = false, newWorld = false) {
     if (this.needAccount()) return;
     if (!force) {
+      const link = await call('link_pack_get', { slug }).catch(() => null);
+      if (link === 'inherit') {
+        this.linkAsk = { slug, name: this.library.find((i) => i.slug === slug)?.name ?? slug, world, newWorld };
+        return;
+      }
       const nx = await call('nexus_choice', { slug }).catch(() => null);
       if (nx?.ask) {
         this.nexusAsk = { slug, name: this.library.find((i) => i.slug === slug)?.name ?? slug, world, newWorld };
@@ -236,6 +413,20 @@ class AppState {
       }
     }
     await this.#boostThenStart(slug, world, force, newWorld);
+  }
+
+  /** Ответ про VORDA Link: true/false — запомнить для сборки и играть дальше; null — закрыл окно, не играем */
+  async linkAnswer(on: boolean | null) {
+    const o = this.linkAsk;
+    if (!o) return;
+    this.linkAsk = null;
+    if (on === null) return;
+    const saved = await call('link_pack_set', { slug: o.slug, on }).then(() => true).catch((e) => (toasts.error('Выбор не сохранился', (e as Error).message), false));
+    // не сохранилось — не запускаем, иначе вопрос всплыл бы снова по кругу
+    if (!saved) return;
+    this.linkRev++;
+    if (on) toasts.ok('VORDA Link включён', 'Зайди в мир — он откроется друзьям сам. Звать: Alt+V → «Позвать друзей».');
+    await this.launch(o.slug, o.world, false, o.newWorld);
   }
 
   /** Ответ про VORDA Nexus: true — ставить, false — не ставить (запоминается для сборки), null — закрыл окно, не играем */
@@ -285,6 +476,11 @@ class AppState {
   }
 
   #onInstall(p: InstallProgress) {
+    const fs = this.friendSetup;
+    if (fs && fs.phase === 'install' && ((fs.jobId && p.jobId === fs.jobId) || (fs.packId && p.id === fs.packId))) {
+      if (p.done && p.error) this.#setup({ phase: 'error', detail: p.error === 'cancelled' ? 'Установку отменили.' : p.error });
+      else this.#setup({ progress: p.progress, detail: p.note ?? p.stage });
+    }
     if (p.error === 'cancelled') {
       delete this.installs[p.id];
       return;
@@ -315,10 +511,11 @@ class AppState {
       });
     }
     if (p.done && !p.error) {
-      const host = this.#joinAfterInstall.get(p.id);
+      const host = this.#joinAfterInstall.get(p.id) ?? (p.jobId ? this.#joinAfterInstall.get(p.jobId) : undefined);
       if (host) {
         this.#joinAfterInstall.delete(p.id);
-        void this.joinFriend(host);
+        if (p.jobId) this.#joinAfterInstall.delete(p.jobId);
+        void this.joinFriend(host.from, false, host);
       }
     }
     if (p.done) {
@@ -419,7 +616,13 @@ class AppState {
     else toasts.show({ title: news.title, text: news.text, icon: 'info', action: open });
   }
 
-  #onInvite(i: Invite) {
+  async #onInvite(i: Invite) {
+    if (await this.#isPartyHost(i).catch(() => false)) {
+      toasts.ok(`${i.from.nick} открыл мир — заходим`, 'Приглашение хозяина твоего пати принято само.');
+      void call('invite_answer', { id: i.id, accept: true }).catch(() => {});
+      void this.acceptInvite(i);
+      return;
+    }
     if (prefs.v.dnd) {
       this.notifications = [{ id: i.id, kind: 'friend', title: `${i.from.nick} зовёт в ${i.packName}`, text: 'Пришло в режиме «Не беспокоить».', at: Date.now(), read: false, action: { label: 'Друзья', route: 'friends' } }, ...this.notifications];
       return;
@@ -431,5 +634,8 @@ class AppState {
     this.invites = this.invites.filter((x) => x.id !== id);
   }
 }
+
+/** Сколько помнить хозяина, к которому зашёл по приглашению: его новое приглашение (перезапуск пати) — без кнопки */
+const JOINED_HOST_MS = 2 * 3600_000;
 
 export const app = new AppState();

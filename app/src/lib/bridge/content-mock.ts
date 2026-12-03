@@ -27,6 +27,14 @@ function fits(loader: string, mc: string): string[] {
 const shaderMod = (loader: string, mc: string) =>
   ['fabric', 'quilt'].includes(loader) || (loader === 'neoforge' && mc !== '1.20.1') ? 'iris' : loader === 'forge' && ['1.16.5', '1.18.2', '1.19.2', '1.20.1'].includes(mc) ? 'oculus' : null;
 
+/** Как shader_support ядра (03.12): где нет Iris/Oculus — OptiFine (Forge и Minecraft без модов; Fabric 1.14–1.15 — OptiFabric). */
+const ofPossible = (loader: string, mc: string) => {
+  const [a, b] = mc.split('.').map(Number);
+  return (loader === 'forge' || loader === 'vanilla') && (a > 1 || b >= 7);
+};
+const shaderSupport = (t: ContentTarget) => (t.optifine && ['forge', 'vanilla', 'fabric'].includes(t.loader) ? 'optifine' : (shaderMod(t.loader, t.minecraft) ?? (ofPossible(t.loader, t.minecraft) ? 'optifine' : null)));
+const needsOptiFine = (t: ContentTarget) => !t.optifine && shaderSupport(t) === 'optifine';
+
 export function mockCompat(kind: CatalogKind, loaders: string[], versions: string[], t: ContentTarget): Compat | null {
   const c = (status: Compat['status'], reason: string, needs: string[] = []): Compat => ({ status, reason, needs });
   const mcOk = versions.includes(t.minecraft);
@@ -41,8 +49,12 @@ export function mockCompat(kind: CatalogKind, loaders: string[], versions: strin
     return mcOk || ['velocity', 'bungeecord'].includes(t.loader) ? c('ok', 'Подходит') : c('warning', `Автор не отметил ${t.minecraft} — обычно работает`);
   }
   if (kind === 'shader') {
-    const m = shaderMod(t.loader, t.minecraft);
-    return m ? c('needs', `Нужен ${m === 'iris' ? 'Iris' : 'Oculus'} — добавим сами`, [m]) : c('no', 'Шейдерам нужен Iris или Oculus — выбери загрузчик.');
+    const s = shaderSupport(t);
+    if (s === 'optifine') {
+      if (loaders.length && !loaders.includes('optifine')) return c('no', 'Шейдер только для Iris — а здесь шейдеры работают через OptiFine');
+      return t.optifine ? c('ok', 'Подходит — работает через OptiFine') : c('needs', 'Нужен OptiFine — включим сами (скачается с optifine.net)', ['optifine']);
+    }
+    return s ? c('needs', s === 'oculus' ? 'Нужен Oculus — добавим сами (или включи OptiFine в настройках сборки)' : 'Нужен Iris — добавим сами', [s]) : c('no', 'Для этой версии и загрузчика нет мода шейдеров (Iris, Oculus или OptiFine).');
   }
   if (kind === 'resourcepack') return mcOk || !versions.length ? c('ok', 'Подходит') : c('warning', 'Сделан для другой версии — может выглядеть иначе');
   if (server) return c('no', 'Моды не работают на сервере плагинов.');
@@ -245,7 +257,7 @@ async function plan({ target, items }: { target?: ContentTarget | null; items: I
   const seen = new Set<string>();
   const queue: { ref: ItemRef; user: boolean; by?: string }[] = items.map((ref) => ({ ref, user: true }));
   if (items.some((i) => i.kind === 'shader')) {
-    const m = shaderMod(t.loader, t.minecraft);
+    const m = shaderSupport(t) === 'optifine' ? null : shaderMod(t.loader, t.minecraft);
     if (m && !items.some((i) => i.key === `mr:${m}`)) queue.push({ ref: { key: `mr:${m}`, kind: 'mod', title: m === 'iris' ? 'Iris' : 'Oculus' }, user: false, by: 'шейдеров' });
   }
   // Как ядро (28.11): версии — волнами параллельно, а не по одному
@@ -309,6 +321,9 @@ async function plan({ target, items }: { target?: ContentTarget | null; items: I
     }
   }
   const install = [...added, ...out].filter((p) => p.install).map((p) => ({ key: p.key, kind: p.kind, title: p.title }));
+  // OptiFine не на Modrinth: в плане строкой, в установку не идёт — ядро включит его само после шейдеров
+  if (needsOptiFine(t) && out.some((p) => p.kind === 'shader' && p.install))
+    added.push({ key: 'optifine', title: 'OptiFine', kind: 'mod', status: 'dependency', reason: 'Нужен для шейдеров — включим сами (скачается с optifine.net)', requiredBy: [], version: null, fileName: null, size: 0, source: null, install: true });
   const bad = out.filter((p) => p.status === 'no').length;
   return {
     items: out, added, install, ok: !bad,
@@ -320,7 +335,7 @@ async function plan({ target, items }: { target?: ContentTarget | null; items: I
 async function sets(t: ContentTarget): Promise<ContentSet[]> {
   if (SERVER.includes(t.loader) || t.loader === 'vanilla') return [];
   const fab = ['fabric', 'quilt'].includes(t.loader);
-  const list = Object.entries(SETS).filter(([id]) => id !== 'shaders' || shaderMod(t.loader, t.minecraft));
+  const list = Object.entries(SETS).filter(([id]) => id !== 'shaders' || shaderSupport(t));
   return Promise.all(
     list.map(async ([id, s]) => {
       const slugs = fab ? s.fabric : s.forge;

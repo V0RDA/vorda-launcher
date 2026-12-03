@@ -77,6 +77,23 @@
     return [...m.entries()];
   });
   const hero = $derived(p ? heroOf(p) : null);
+  // Правка проекта (diff.ts): подсветить изменённые карточки и сразу показать изменённого персонажа в 3D.
+  const changedKeys = $derived(new Set(flow.changes.filter((c) => c.kind !== 'removed').map((c) => c.key)));
+  function focusChange(key: string) {
+    const o = objs.find((x) => x.key === key);
+    if (!o) return;
+    openObj = o;
+    if (o.creature) anim = 'spawn';
+    queueMicrotask(() => document.querySelector('.oc.active')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  }
+  let lastChanges: unknown = null;
+  $effect(() => {
+    const list = flow.changes;
+    if (list === lastChanges || !list.length) return;
+    lastChanges = list;
+    const living = list.find((c) => c.kind !== 'removed' && (c.key.startsWith('c:') || c.key.startsWith('n:')));
+    if (living) { const o = objs.find((x) => x.key === living.key); if (o) { openObj = o; if (o.creature) anim = 'spawn'; } }
+  });
   const heroAnims = $derived(hero?.creature?.animations ? Object.keys(hero.creature.animations).filter((a) => a !== 'death' || true) : []);
   const cast = $derived(p ? [...(p.creatures ?? []), ...(p.npcs ?? [])] : []);
   const ANIM_RU: Record<string, string> = { idle: 'Стоит', walk: 'Идёт', attack: 'Атака', hurt: 'Урон', death: 'Смерть', spawn: 'Появление', roar: 'Рёв', slam: 'Удар', talk: 'Говорит', cast: 'Колдует' };
@@ -349,6 +366,18 @@
               {#each summary(p) as s (s)}<span class="tag">{s}</span>{/each}
             </div>
             {#if p.description}<p class="desc">{p.description}</p>{/if}
+            {#if flow.changes.length}
+              <div class="chgs" aria-live="polite">
+                <b class="chgsH"><Icon name="sparkles" size={14} />Что поменялось · ревизия {p.revision}</b>
+                {#each flow.changes.slice(0, 6) as c (c.key)}
+                  <button type="button" class="chg {c.kind}" onclick={() => focusChange(c.key)}>
+                    <span class="chgN">{c.kind === 'added' ? '+' : c.kind === 'removed' ? '−' : '✎'} {c.name}<em>{c.section}</em></span>
+                    <span class="chgL">{c.lines.join(' · ')}</span>
+                  </button>
+                {/each}
+                {#if flow.changes.length > 6}<span class="chgMore">и ещё {flow.changes.length - 6}</span>{/if}
+              </div>
+            {/if}
             {#if flow.warnings.length}
               <div class="warns">{#each flow.warnings as w (w.code + w.text)}<span class="warn" class:info={w.level === 'info'}><Icon name={w.level === 'info' ? 'info' : 'alert'} size={13} />{w.text}{#if w.fix}<button onclick={() => flow.edit(w.fix ?? '')}>Исправить</button>{/if}</span>{/each}</div>
             {/if}
@@ -382,7 +411,7 @@
           <h3 class="lbl sec">{GROUP_RU[g]} <em>{list.length}</em></h3>
           <div class="grid" class:wide={g === 'creatures'}>
             {#each list as o, i (o.key)}
-              <ObjCard {o} {i} active={openObj?.key === o.key} onopen={(x) => { openObj = openObj?.key === x.key ? null : x; if (x.creature?.sounds?.ambient) playSound(x.creature.sounds.ambient, undefined, { volume: 0.6 }); }} />
+              <ObjCard {o} {i} changed={changedKeys.has(o.key)} active={openObj?.key === o.key} onopen={(x) => { openObj = openObj?.key === x.key ? null : x; if (x.creature?.sounds?.ambient) playSound(x.creature.sounds.ambient, undefined, { volume: 0.6 }); }} />
             {/each}
           </div>
           {#if openObj && openObj.group === g && openObj.creature?.geometry && openObj.creature.animations}
@@ -939,6 +968,16 @@
   .tag { padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--ink-2); background: rgba(255, 255, 255, 0.06); }
   .tag.g { color: var(--ac); background: var(--ac-soft); }
   .desc { margin: 0; max-width: 640px; font-size: 14.5px; line-height: 1.5; color: var(--ink-2); }
+  .chgs { display: grid; gap: 6px; max-width: 680px; padding: 12px; border-radius: 14px; background: color-mix(in srgb, #ffc27a 7%, transparent); border: 1px solid color-mix(in srgb, #ffc27a 30%, transparent); animation: chgIn .5s ease both; }
+  .chgsH { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #ffc27a; letter-spacing: .02em; }
+  .chg { display: grid; gap: 2px; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid transparent; background: rgba(255, 255, 255, .03); color: var(--ink); cursor: pointer; transition: background .2s, border-color .2s; }
+  .chg:hover { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .12); }
+  .chgN { display: flex; align-items: baseline; gap: 8px; font-weight: 700; font-size: 13.5px; }
+  .chgN em { font-style: normal; font-weight: 500; font-size: 11.5px; color: var(--ink-3, #8691a7); }
+  .chg.added .chgN { color: #7be08a; } .chg.removed .chgN { color: #ff9b9b; }
+  .chgL { font-size: 12.5px; line-height: 1.45; color: var(--ink-2); }
+  .chgMore { font-size: 12px; color: var(--ink-3, #8691a7); }
+  @keyframes chgIn { from { opacity: 0; transform: translateY(6px); } }
   .warns { display: grid; gap: 6px; }
   .warn { display: inline-flex; align-items: center; gap: 8px; justify-self: start; padding: 6px 8px 6px 11px; border-radius: 10px; font-size: 12.5px; color: var(--warn); background: var(--warn-soft); }
   .warn.info { color: var(--ink-3); background: rgba(255, 255, 255, 0.05); }

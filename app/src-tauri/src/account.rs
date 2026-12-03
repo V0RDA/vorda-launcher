@@ -111,6 +111,9 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         ["friends"] | ["invites"] | ["presence"] | ["messages"] | ["calls"] | ["calls", "ice"] => any,
         ["friends" | "messages" | "profile" | "shares", id] => any && seg_ok(id, 150),
         ["lobbies"] => any,
+        // 04.12 (friends-v2): лента друзей и «Попросить приглашение» (site/lib/friends-feed.mjs) — в мир друга только по приглашению
+        ["feed"] => read,
+        ["feed", "react"] | ["invites", "ask"] => write,
         ["lobbies", id] => any && seg_ok(id, 60),
         ["lobbies", id, "join" | "leave" | "kick" | "beat" | "message"] => write && seg_ok(id, 60),
         ["safety", "blocks" | "reports"] => any,
@@ -245,6 +248,20 @@ pub fn link_friend_nicks(data: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (nicks, _) in items.into_iter().take(12) {
         for nick in nicks {
+            if !out.iter().any(|n| n.eq_ignore_ascii_case(nick)) {
+                out.push(nick.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Ники участников лобби «Поиска пати» (`GET lobbies/<id>` → `{lobby:{members:[{id,nickname,mc_name?}]}}`), кроме себя.
+pub fn link_lobby_nicks(data: &Value, me: &str) -> Vec<String> {
+    let valid = |n: &&str| (3..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let mut out: Vec<String> = Vec::new();
+    for m in data["lobby"]["members"].as_array().into_iter().flatten().filter(|m| m["id"].as_str() != Some(me)).take(8) {
+        for nick in [&m["nickname"], &m["mc_name"], &m["mcName"]].into_iter().filter_map(Value::as_str).filter(valid) {
             if !out.iter().any(|n| n.eq_ignore_ascii_case(nick)) {
                 out.push(nick.to_string());
             }
@@ -690,12 +707,26 @@ impl Accounts {
         else {
             return Vec::new();
         };
-        let Ok(response) = client.get(format!("{}/api/friends", self.0.origin)).bearer_auth(&known.token).send() else { return Vec::new() };
-        if response.status().as_u16() != 200 {
-            return Vec::new();
+        let get = |route: &str| -> Option<Value> {
+            let response = client.get(format!("{}/api/{route}", self.0.origin)).bearer_auth(&known.token).send().ok()?;
+            (response.status().as_u16() == 200).then(|| response.json::<Value>().ok()).flatten()
+        };
+        let friends = get("friends").map(|data| link_friend_nicks(&data)).unwrap_or_default();
+        // 01.12 («Поиск пати»): и участники моего лобби — они не обязательно друзья, а без пропуска мод выкидывал их
+        // с «Этот мир открыт только для приглашённых друзей». Лобби — первыми (в файле до 24 ников).
+        let valid_id = |id: &&str| (1..=60).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b));
+        let lobby = get("lobbies")
+            .and_then(|data| data["mine"].as_str().filter(valid_id).map(str::to_string))
+            .and_then(|id| get(&format!("lobbies/{id}")))
+            .map(|data| link_lobby_nicks(&data, &known.user.id))
+            .unwrap_or_default();
+        let mut out = lobby;
+        for nick in friends {
+            if !out.iter().any(|n| n.eq_ignore_ascii_case(&nick)) {
+                out.push(nick);
+            }
         }
-        let data: Value = response.json().unwrap_or_default();
-        link_friend_nicks(&data)
+        out
     }
 
     /// POST от имени вошедшего игрока из обычного потока (не из async), тело `{}`. `true` — сайт принял (2xx).
@@ -776,6 +807,9 @@ mod tests {
         assert_eq!(body_limit("guide"), 600 * 1024);
         assert_eq!(body_limit(&format!("guide/{key}/next")), 200 * 1024);
         assert!(route_allowed("POST", "link/join") && !route_allowed("GET", "link/join"));
+        assert!(route_allowed("GET", "feed?kind=clip&limit=20&before=2026-12-04T10%3A00%3A00.000Z") && route_allowed("POST", "feed/react"));
+        assert!(route_allowed("POST", "invites/ask") && route_allowed("DELETE", "invites/ask") && !route_allowed("GET", "invites/ask"));
+        assert!(!route_allowed("POST", "feed") && !route_allowed("GET", "feed/react") && !route_allowed("GET", "feed/x"));
         let friends = serde_json::json!({"items": [
             {"nickname": "Old_one", "status": "accepted", "last_seen": "2026-11-01T00:00:00Z"},
             {"nickname": "Fresh", "mc_name": "FreshMC", "status": "accepted", "last_seen": "2026-11-19T00:00:00Z"},
@@ -783,6 +817,20 @@ mod tests {
             {"nickname": "Кирилл", "status": "accepted"}, {"nickname": "ab", "status": "accepted"}
         ]});
         assert_eq!(link_friend_nicks(&friends), vec!["Fresh".to_string(), "FreshMC".to_string(), "Old_one".to_string()]);
+    }
+
+    #[test]
+    fn party_lobby_members_get_link_pass() {
+        // 01.12: участники лобби «Поиска пати» — в пропуск VORDA Link (кроме самого хозяина и плохих ников)
+        let lobby = serde_json::json!({"lobby": {"members": [
+            {"id": "me", "nickname": "HostNick"},
+            {"id": "u1", "nickname": "Stranger_1", "mc_name": "StrangerMC"},
+            {"id": "u2", "nickname": "Кирилл"},
+            {"id": "u3", "nickname": "stranger_1"}
+        ]}});
+        assert_eq!(link_lobby_nicks(&lobby, "me"), vec!["Stranger_1".to_string(), "StrangerMC".to_string()]);
+        assert!(link_lobby_nicks(&serde_json::json!({"error": "Лобби уже закрыто."}), "me").is_empty());
+        assert!(route_allowed("GET", "lobbies/AbC-12_x") && route_allowed("POST", "lobbies/AbC-12_x/beat"));
     }
 
     #[test]

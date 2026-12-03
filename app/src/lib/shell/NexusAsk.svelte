@@ -1,7 +1,7 @@
 <script lang="ts">
   // «Ставить VORDA Nexus в сборку?» — перед первым запуском сборки, куда подходит мод (22.11, просьба владельца:
   // у игрока Nexus мешал, а убрать его было нельзя). Честно о том, что будет без него: друг без лицензии не зайдёт
-  // в твой мир. Ответ запоминается для сборки; поменять — «Настройки сборки» → «VORDA Nexus».
+  // в твой мир (до 30.11; теперь друзей пускает обязательный мод VORDA Link, Nexus — визуал и скины). Ответ запоминается для сборки; поменять — «Настройки сборки» → «VORDA Nexus».
   import Icon from '../icons/Icon.svelte';
   import { app } from '../state/app.svelte';
   import { layer } from '../actions/layer';
@@ -22,14 +22,14 @@
   <div class="cols">
     <div class="col yes">
       <b><Icon name="check" size={14} />С ним</b>
-      <span>Друзья без лицензии заходят в твой мир через VORDA Link</span>
-      <span>Видно эмоции, танцы и образы друзей</span>
+      <span>Видно эмоции, танцы, образы и объёмные скины друзей</span>
+      <span>Вещи Мастерской и панель VORDA в игре</span>
       <span>Shift Tab — друзья и приглашения прямо в игре</span>
     </div>
     <div class="col no">
       <b><Icon name="x" size={14} />Без него</b>
-      <span><em>Друг без лицензии не сможет зайти в твой мир</em></span>
-      <span>Не будет эмоций и вещей Мастерской</span>
+      <span>Не будет эмоций, образов и вещей Мастерской</span>
+      <span>Пригласить друзей в мир можно и так — это делает VORDA Link</span>
       <span>Если с модом сборка вылетает или тормозит — играй так</span>
     </div>
   </div>
@@ -115,11 +115,6 @@
     color: var(--ok);
   }
   .no b :global(svg) {
-    color: var(--warn);
-  }
-  .no em {
-    font-style: normal;
-    font-weight: 700;
     color: var(--warn);
   }
   .acts {

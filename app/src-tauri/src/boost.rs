@@ -24,6 +24,19 @@ const RUNS_KEPT: usize = 20;
 /// «Стало хуже» — средний FPS с бустером ниже 95 % от замера без него.
 const SLOWER: f64 = 0.95;
 const NEVER: &[&str] = &["distanthorizons", "distant-horizons"];
+/// Sinytra Connector и его Forgified Fabric API: моды Fabric внутри Forge/NeoForge (см. prepare).
+const CONNECTOR_IDS: &[&str] = &["connectormod", "connector", "connectorextras", "fabric_api"];
+/// Игра шла дольше этого, но так и не дошла до меню — зависла на загрузке (для after_exit).
+pub const STUCK_AFTER_MS: u64 = 120_000;
+
+/// Forge/NeoForge со Sinytra Connector или Forgified Fabric API.
+fn connector_pack(loader: &str, present: &[String]) -> bool {
+    is_forge_family(loader) && present.iter().any(|id| CONNECTOR_IDS.contains(&id.to_ascii_lowercase().as_str()))
+}
+
+fn is_forge_family(loader: &str) -> bool {
+    matches!(loader.split('-').next().unwrap_or("").to_ascii_lowercase().as_str(), "forge" | "neoforge")
+}
 
 fn root(dir: &Path) -> PathBuf {
     dir.join(".vorda").join("boost")
@@ -481,6 +494,7 @@ pub async fn prepare(dir: &Path, enabled: bool, info: &content::PackInfo, user_j
     if let Some(d) = &state.disabled {
         out.notice = Some(match d.reason.as_str() {
             "crash" => "FPS-бустер выключен для этой сборки: игра упала с ним. Включить снова можно в настройках сборки.".into(),
+            "stuck" => "FPS-бустер выключен для этой сборки: с ним игра зависла на загрузке. Включить снова можно в настройках сборки.".into(),
             _ => "FPS-бустер выключен для этой сборки: с ним FPS был ниже. Включить снова можно в настройках сборки.".into(),
         });
         restore_options(dir, &mut state);
@@ -508,6 +522,15 @@ pub async fn prepare(dir: &Path, enabled: bool, info: &content::PackInfo, user_j
     // Всё, что даёт сборка, включая provides и вложенные jar: Fabric API внутри мода — тоже «уже есть».
     let mut present = content::provided_ids(dir);
     present.extend(file_name_ids(dir));
+    // 30.11 (Avaloria: NeoForge + Sinytra Connector + Forgified Fabric API, 265 модов): с ModernFix и ImmediatelyFast
+    // поверх Connector игра зависла после загрузки ресурсов и так и не дошла до меню. Сборки с Connector (моды Fabric
+    // на Forge/NeoForge) слишком хрупкие для лишних миксинов — бустер в них не добавляет модов.
+    if connector_pack(&info.loader, &present) {
+        out.notice = Some("FPS-бустер не подключён: в сборке Sinytra Connector (моды Fabric на Forge/NeoForge) — лишние моды оптимизации с ним зависают на загрузке.".into());
+        restore_options(dir, &mut state);
+        save(dir, &state);
+        return out;
+    }
     let (mut pins, mut skipped) = match (boost_combo(&file, &info.loader, &info.minecraft), &recipe) {
         (Some(mods), _) => select_boost(&mods, &file, &present, &packtools::mods_versions(dir)),
         (None, Some(recipe)) => candidates(dir, recipe),
@@ -621,6 +644,12 @@ fn report_of(runs: &[Run]) -> Value {
 
 /// После выхода из игры: убрать копии, записать замер Nexus, при краше или падении FPS — выключить бустер.
 pub fn after_exit(dir: &Path, since_ms: u64, crashed: bool) {
+    after_exit_with(dir, since_ms, crashed, false);
+}
+
+/// То же, и `stuck`: игра с бустером шла дольше STUCK_AFTER_MS, но так и не дошла до меню (зависла на загрузке, игрок
+/// закрыл окно). 30.11, Avaloria: зависание не было «крашем», и бустер подключался снова при каждом запуске.
+pub fn after_exit_with(dir: &Path, since_ms: u64, crashed: bool, stuck: bool) {
     cleanup_placed(dir);
     let mut state = load(dir);
     let perf = dir.join(".vorda").join("perf.json");
@@ -638,6 +667,8 @@ pub fn after_exit(dir: &Path, since_ms: u64, crashed: bool) {
     if state.last_launch && state.disabled.is_none() {
         if crashed {
             state.disabled = Some(Disabled { reason: "crash".into(), at: util::iso_now() });
+        } else if stuck {
+            state.disabled = Some(Disabled { reason: "stuck".into(), at: util::iso_now() });
         } else {
             let r = report_of(&state.runs);
             if let (Some(before), Some(after)) = (r["before"]["avgFps"].as_f64(), r["after"]["avgFps"].as_f64()) {
@@ -774,6 +805,22 @@ mod tests {
         after_exit(d, u64::MAX / 2, true);
         assert_eq!(status(d, true, "inherit")["state"], "disabled");
         assert_eq!(status(d, true, "inherit")["reason"], "crash");
+        // 30.11: зависла на загрузке (до меню не дошла) — тоже выключен, со своей причиной.
+        clear_disabled(d);
+        let mut st = load(d);
+        st.last_launch = true;
+        save(d, &st);
+        after_exit_with(d, u64::MAX / 2, false, true);
+        assert_eq!(status(d, true, "inherit")["reason"], "stuck");
+    }
+
+    #[test]
+    fn connector_packs_get_no_booster() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(connector_pack("neoforge-21.1.249", &ids(&["sodium", "connectormod"])));
+        assert!(connector_pack("forge", &ids(&["fabric_api"])));
+        assert!(!connector_pack("neoforge", &ids(&["sodium", "iris"])));
+        assert!(!connector_pack("fabric-0.16.10", &ids(&["fabric_api"])), "на Fabric это обычный Fabric API");
     }
 
     #[test]

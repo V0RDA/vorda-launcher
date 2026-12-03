@@ -6,6 +6,8 @@
   import { untrack } from 'svelte';
   import Icon from '../icons/Icon.svelte';
   import GenCover from '../components/GenCover.svelte';
+  import InviteWorld from './InviteWorld.svelte';
+  import LinkSwitch from '../components/LinkSwitch.svelte';
   import { app } from '../state/app.svelte';
   import { sleep } from '../state/sleep.svelte';
   import { perf } from '../state/perf.svelte';
@@ -79,7 +81,7 @@
 
   // «Открыть мир друзьям»: только по нажатию; запасной путь — открыть мир для сети в самой игре
   let open = $state<{ s: 'idle' | 'busy' | 'open' | 'retry' | 'error'; text?: string; address?: string }>({ s: 'idle' });
-  // Кто зайдёт в твой мир: друзья без лицензии — только если в сборке есть VORDA Nexus (решение владельца)
+  // Кто зайдёт в твой мир: друзья без лицензии — когда в сборке мод VORDA Link (с 30.11 — во всех сборках, где он есть)
   let guests = $state.raw<import('../bridge').LinkGuests | null>(null);
   let nexus = $state<{ s: 'idle' | 'busy' | 'done' | 'error'; text?: string }>({ s: 'idle' });
   $effect(() => {
@@ -222,6 +224,10 @@
         <p class="muted small">Minecraft продолжит работать.</p>
 
         <section class="ow" aria-live="polite">
+          {#if slug && slug !== 'vorda-challenges'}
+            <!-- 30.11: VORDA Link этой сборки — включил, и мир откроется друзьям сам при входе; дальше только «Позвать друзей» -->
+            <div class="lrow"><InviteWorld {slug} opened={open.s === 'open'} onopen={async () => { await openWorld(); return open.s === 'open'; }} /><LinkSwitch {slug} compact /></div>
+          {/if}
           {#if open.s === 'open'}
             <p class="ok"><Icon name="check" size={16} />Мир открыт друзьям</p>
             {#if guests?.bedrock}
@@ -244,18 +250,18 @@
             {#if nexus.s === 'done'}
               <p class="ok"><Icon name="check" size={16} />{nexus.text}</p>
             {:else if guests.nexusOffer}
-              <p class="warn"><Icon name="user" size={16} />Друзья без лицензии Minecraft не смогут зайти — в сборке нет VORDA Nexus.</p>
+              <p class="warn"><Icon name="user" size={16} />Друзья без лицензии Minecraft не смогут зайти — в сборке нет мода VORDA Link.</p>
               {#if nexus.s === 'error'}<p class="bad"><Icon name="alert" size={16} />{nexus.text}</p>{/if}
               <button class="btn fx" disabled={nexus.s === 'busy'} onclick={addNexus}><Icon name="plus" size={16} />{nexus.s === 'busy' ? 'Добавляем…' : 'Добавить VORDA Nexus'}</button>
             {:else}
-              <p class="muted small">Сюда заходят только друзья с лицензией Minecraft: VORDA Nexus для этой сборки нет.</p>
+              <p class="muted small">Сюда заходят только друзья с лицензией Minecraft: для этой версии игры мода VORDA Link пока нет.</p>
             {/if}
           {:else if guests?.guests === 'any'}
-            <p class="muted small">Друзья могут зайти и без лицензии.</p>
+            <p class="muted small">VORDA Link: друзья заходят и без лицензии, порты открывать не нужно — заходят только приглашённые.</p>
           {/if}
         </section>
 
-        <p class="foot muted small">В игре <span class="kbd">Shift Tab</span> — окно VORDA.</p>
+        <p class="foot muted small">В игре <span class="kbd">Alt V</span> — VORDA поверх игры: друзья, «Позвать друзей», приглашения. Ещё раз <span class="kbd">Alt V</span> — назад в игру.</p>
       </div>
     {/if}
   </div>
@@ -643,5 +649,11 @@
     .steps {
       grid-template-columns: repeat(3, 1fr);
     }
+  }
+  .lrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: flex-start;
   }
 </style>

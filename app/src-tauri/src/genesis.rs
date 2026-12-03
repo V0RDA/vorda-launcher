@@ -4,9 +4,10 @@
 //! `genesis/projects/<id>/install` через белый список account.rs), сверяет sha256 канонической записи и подпись сайта
 //! (Ed25519 над «vorda-genesis-v1.<sha256>»), кладёт проект в сборку «Genesis»: `<сборка>/genesis/projects/<id>/project.json`.
 //! В игре его читает подписанный VORDA Genesis Runtime (mod/genesis), который ещё раз обрезает все значения по пределам.
-//! jar Runtime при запуске подкладывается в mods/ из папки лаунчера (`<данные>/genesis/vorda-genesis-runtime.jar`) —
-//! доставка с сайта появится вместе с выкладкой (как у VORDA Nexus, link/nexus.rs).
-use crate::util::{self, Res};
+//! jar Runtime при запуске подкладывается в mods/ из папки лаунчера (`<данные>/genesis/vorda-genesis-runtime.jar`).
+//! 29.11 (владелец: «нажал играть — модов нет»): jar скачивается с сайта по манифесту `/download/genesis/manifest.json`
+//! (только https playvorda.ru, сверка sha256 и размера), и в сборку ставится Fabric API — без него Runtime не грузится.
+use crate::util::{self, Cancel, Res};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -181,6 +182,81 @@ pub fn ensure_runtime(data_root: &Path, game: &Path) -> Res<bool> {
     Ok(true)
 }
 
+const RUNTIME_MANIFEST: &str = "https://playvorda.ru/download/genesis/manifest.json";
+const MAX_RUNTIME: u64 = 32 * 1024 * 1024;
+/// Версия Minecraft сборки Genesis (Runtime собран под Fabric 1.21.1).
+pub const GENESIS_MINECRAFT: &str = "1.21.1";
+
+/// `{schemaVersion:1, version, file, size, sha256, url}` — манифест Runtime на сайте.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RuntimeManifest {
+    pub schema_version: u32,
+    pub version: String,
+    pub file: String,
+    pub size: u64,
+    pub sha256: String,
+    pub url: String,
+}
+
+/// Проверка манифеста: только https playvorda.ru, sha256 из 64 hex, разумный размер.
+pub fn runtime_url(m: &RuntimeManifest) -> Option<String> {
+    let sha = m.sha256.to_ascii_lowercase();
+    if m.schema_version != 1 || !util::is_hex(&sha, 64) || m.size == 0 || m.size > MAX_RUNTIME {
+        return None;
+    }
+    let url = if m.url.starts_with('/') && !m.url.starts_with("//") { format!("https://playvorda.ru{}", m.url) } else { m.url.clone() };
+    let parsed = url::Url::parse(&url).ok()?;
+    (parsed.scheme() == "https" && matches!(parsed.host_str(), Some("playvorda.ru" | "www.playvorda.ru")) && parsed.port().is_none()).then_some(url)
+}
+
+/// Свежий Runtime с сайта в `<данные>/genesis/`: уже такой же (sha256 совпал) — без скачивания. Без сети — что есть.
+pub fn update_runtime(data_root: &Path, cancel: &Cancel) -> Res<bool> {
+    let local = data_root.join("genesis").join(RUNTIME_JAR);
+    let http = crate::link::nexus::http_client()?;
+    let response = http
+        .get(RUNTIME_MANIFEST)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|_| "Сайт VORDA не отдал VORDA Genesis Runtime — проверь интернет.")?;
+    let bytes = crate::link::nexus::read_capped(response, 64 * 1024, cancel)?;
+    let manifest: RuntimeManifest = serde_json::from_slice(util::strip_bom(&bytes)).map_err(|_| "Манифест VORDA Genesis Runtime не распознан.")?;
+    let url = runtime_url(&manifest).ok_or("Манифест VORDA Genesis Runtime не прошёл проверку.")?;
+    let want = manifest.sha256.to_ascii_lowercase();
+    if fs::read(&local).is_ok_and(|old| sha256_hex(&old) == want) {
+        return Ok(false);
+    }
+    let response = http
+        .get(url.as_str())
+        .timeout(std::time::Duration::from_secs(120))
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|_| "Не удалось скачать VORDA Genesis Runtime.")?;
+    let jar = crate::link::nexus::read_capped(response, MAX_RUNTIME, cancel)?;
+    if jar.len() as u64 != manifest.size || sha256_hex(&jar) != want {
+        return Err("Контрольная сумма VORDA Genesis Runtime не совпала — файл не поставлен.".into());
+    }
+    fs::create_dir_all(local.parent().ok_or("Папка лаунчера недоступна.")?).map_err(|_| "Папка лаунчера недоступна.")?;
+    util::atomic_write(&local, &jar)?;
+    Ok(true)
+}
+
+/// Всё для запуска сборки с проектами Genesis: свежий Runtime с сайта, Fabric API, jar в mods/.
+/// Проекты есть, а Runtime так и не появился — ошибка: без него игра запустится пустой, как было у владельца 29.11.
+pub fn prepare_for_launch(data_root: &Path, game: &Path, cancel: &Cancel) -> Res<bool> {
+    if projects(game).is_empty() {
+        return ensure_runtime(data_root, game);
+    }
+    let fetched = update_runtime(data_root, cancel);
+    let api = crate::link::nexus::ensure_fabric_api(&game.join("mods"), GENESIS_MINECRAFT, cancel);
+    let ready = ensure_runtime(data_root, game)?;
+    if !ready {
+        return Err(fetched.err().unwrap_or_else(|| "VORDA Genesis Runtime не найден — проверь интернет и нажми «Играть» ещё раз.".into()));
+    }
+    api.map_err(|e| format!("Fabric API для VORDA Genesis: {e}"))?;
+    Ok(true)
+}
+
 /// Сборка Genesis — та, у которой в описании `"genesis": true`.
 pub fn is_genesis(manifest: &Map<String, Value>) -> bool {
     manifest.get("genesis").and_then(Value::as_bool) == Some(true)
@@ -222,6 +298,22 @@ mod tests {
         assert!(verify(P, &sum, None, &[public.as_str()]).is_err(), "ключ вшит — без подписи нельзя");
         let wrong = b64u_enc(&SigningKey::from_bytes(&[9u8; 32]).sign(format!("{SIG_PREFIX}{sum}").as_bytes()).to_bytes());
         assert!(verify(P, &sum, Some(&wrong), &[public.as_str()]).is_err());
+    }
+
+    #[test]
+    fn runtime_manifest_only_from_playvorda_https() {
+        let ok = |url: &str| RuntimeManifest { schema_version: 1, version: "0.1.0".into(), file: "x.jar".into(), size: 10, sha256: "a".repeat(64), url: url.into() };
+        assert_eq!(runtime_url(&ok("/download/genesis/x.jar")).as_deref(), Some("https://playvorda.ru/download/genesis/x.jar"));
+        assert!(runtime_url(&ok("https://playvorda.ru/download/genesis/x.jar")).is_some());
+        for bad in ["http://playvorda.ru/x.jar", "https://evil.example/x.jar", "//evil.example/x.jar", "https://playvorda.ru:8443/x.jar", "https://playvorda.ru.evil.example/x.jar"] {
+            assert!(runtime_url(&ok(bad)).is_none(), "{bad}");
+        }
+        let mut m = ok("/x.jar");
+        m.sha256 = "zz".into();
+        assert!(runtime_url(&m).is_none());
+        let mut m = ok("/x.jar");
+        m.size = MAX_RUNTIME + 1;
+        assert!(runtime_url(&m).is_none());
     }
 
     #[test]

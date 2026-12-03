@@ -2261,14 +2261,14 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vorda-dummy-launcher"
-version = "2.0.1"
+version = "2.0.8"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "vorda-pack"
-version = "2.0.1"
+version = "2.0.8"
 dependencies = [
  "serde_json",
  "vorda-payload",
@@ -2277,7 +2277,7 @@ dependencies = [
 
 [[package]]
 name = "vorda-payload"
-version = "2.0.1"
+version = "2.0.8"
 dependencies = [
  "ruzstd",
  "serde",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "vorda-setup"
-version = "2.0.1"
+version = "2.0.8"
 dependencies = [
  "embed-resource",
  "rfd",

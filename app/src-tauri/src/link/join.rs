@@ -83,14 +83,15 @@ impl JoinTarget {
         )
     }
 
-    pub fn launch_arguments(self, minecraft: &str, nexus_deferred: bool) -> Res<LaunchArgs> {
+    /// 30.11 (владелец: «нажал войти — ничего не вошло… так во всех версиях должно быть»): вход в мир друга — всегда
+    /// быстрым входом самой игры, на любой версии. Раньше на 1.20.1 с VORDA Nexus вход отдавался моду
+    /// (`-Dvorda.linkJoin`), и игра оставалась в меню. `_nexus_deferred` больше ничего не меняет.
+    pub fn launch_arguments(self, minecraft: &str, _nexus_deferred: bool) -> Res<LaunchArgs> {
         let version = super::minecraft_version(minecraft).ok_or(UNSUPPORTED)?;
         let address = self.address();
         let mut args = LaunchArgs::default();
-        if matches!(version.as_slice(), [1, 20, 1]) && nexus_deferred {
-            args.jvm_arguments.push(format!("-Dvorda.linkJoin={address}"));
-            return Ok(args);
-        }
+        // 01.12: и мод VORDA Link знает адрес — если игра всё же осталась в главном меню, он зайдёт сам (LinkClient.autoJoin)
+        args.jvm_arguments.push(format!("-Dvorda.join={address}"));
         args.game_arguments = match version.as_slice() {
             // --quickPlayMultiplayer есть с 1.20; новая схема 26.x — тоже.
             [1, minor, ..] if *minor >= 20 => vec!["--quickPlayMultiplayer".into(), address],
@@ -564,10 +565,9 @@ mod tests {
     #[test]
     fn chooses_one_launch_path_for_each_game_version() {
         let target = JoinTarget::parse("playvorda.ru:25750").unwrap();
-        let deferred = target.launch_arguments("1.20.1", true).unwrap();
-        assert_eq!(deferred.jvm_arguments, ["-Dvorda.linkJoin=playvorda.ru:25750"]);
-        assert!(deferred.game_arguments.is_empty());
+        // 30.11: и с VORDA Nexus на 1.20.1 — быстрый вход самой игры (раньше вход отдавался моду, и игра стояла в меню)
         for (version, nexus) in [
+            ("1.20.1", true),
             ("1.20.1", false),
             ("1.21.1", true),
             ("1.20", false),
@@ -577,7 +577,7 @@ mod tests {
             ("1.21.11-pre2", false),
         ] {
             let args = target.launch_arguments(version, nexus).unwrap();
-            assert!(args.jvm_arguments.is_empty(), "{version}");
+            assert_eq!(args.jvm_arguments, ["-Dvorda.join=playvorda.ru:25750"], "{version}");
             assert_eq!(args.game_arguments, ["--quickPlayMultiplayer", "playvorda.ru:25750"], "{version}");
         }
         assert_eq!(

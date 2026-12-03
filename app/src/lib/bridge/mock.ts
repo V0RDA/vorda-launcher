@@ -229,6 +229,55 @@ function saveLib() {
   emit('library-changed', library);
 }
 
+// OptiFine (03.12): маленький список как у BMCLAPI — стабильные и предварительные, минимальный Forge
+const OF_MOCK: Record<string, T.OptiFineVersion[]> = {
+  '1.21.10': [{ id: '1.21.10_HD_U_J7_pre5', title: 'HD U J7 pre5', preview: true, forge: null }],
+  '1.21.4': [{ id: '1.21.4_HD_U_J3', title: 'HD U J3', preview: false, forge: 'Forge 54.0.34' }],
+  '1.21.1': [{ id: '1.21.1_HD_U_J1', title: 'HD U J1', preview: false, forge: 'Forge 52.0.16' }],
+  '1.20.1': [{ id: '1.20.1_HD_U_I6', title: 'HD U I6', preview: false, forge: 'Forge 47.2.18' }, { id: '1.20.1_HD_U_I5', title: 'HD U I5', preview: false, forge: 'Forge 47.0.35' }],
+  '1.16.5': [{ id: '1.16.5_HD_U_G8', title: 'HD U G8', preview: false, forge: 'Forge 36.1.0' }],
+  '1.12.2': [{ id: '1.12.2_HD_U_G5', title: 'HD U G5', preview: false, forge: 'Forge #2847' }],
+  '1.8.9': [{ id: '1.8.9_HD_U_M5', title: 'HD U M5', preview: false, forge: 'Forge #1902' }],
+  '1.7.10': [{ id: '1.7.10_HD_U_E7', title: 'HD U E7', preview: false, forge: 'Forge #1614' }],
+};
+function mockOptiFine(mc: string): T.OptiFineVersion[] {
+  return OF_MOCK[mc] ?? [];
+}
+function mockOptiFineInfo(slug: string): T.OptiFineInfo {
+  const i = library.find((x) => x.slug === slug);
+  const mc = i?.version ?? '';
+  const l = i?.loader ?? 'Vanilla';
+  const cmp = (a: string, b: string) => a.split('.').map(Number).reduce((r, n, k) => r || n - (Number(b.split('.')[k]) || 0), 0);
+  const fabricOk = cmp(mc, '1.14') >= 0 && cmp(mc, '1.20.4') <= 0;
+  const mode: T.OptiFineInfo['mode'] = l === 'Vanilla' ? 'standalone' : l === 'Forge' ? 'mod' : l === 'Fabric' && fabricOk ? 'optifabric' : 'unsupported';
+  const notes: Record<T.OptiFineInfo['mode'], string> = {
+    mod: 'OptiFine — мод для Forge: графика, зум, шейдеры. Не уживается с Embeddium, Rubidium и Oculus. Скачивается с optifine.net.',
+    optifabric: 'На Fabric OptiFine работает через OptiFabric: может ломать другие моды и несовместим с Sodium и Iris (они быстрее). Скачивается с optifine.net.',
+    standalone: 'Minecraft + OptiFine без модов: шейдеры, зум, тонкая настройка графики. Скачивается с optifine.net и собирается при запуске.',
+    unsupported: '',
+  };
+  const base: T.OptiFineInfo = { mode, enabled: false, offInContent: false, installed: null, available: null, reason: '', note: notes[mode], conflicts: [], disabled: [] };
+  if (mode === 'unsupported') {
+    base.reason =
+      l === 'NeoForge'
+        ? 'OptiFine не работает на NeoForge. Для FPS поставь Sodium или Embeddium, для шейдеров — Iris (или Oculus на 1.20.1): их добавит каталог «Шейдеры».'
+        : l === 'Fabric'
+          ? `На Fabric OptiFine запускается только через OptiFabric, а он выходил для Minecraft 1.14–1.20.4, не для ${mc}. Для FPS и шейдеров поставь Sodium и Iris — они лучше и быстрее.`
+          : 'OptiFine не работает на Quilt. Для FPS и шейдеров поставь Sodium и Iris.';
+    return base;
+  }
+  const list = mockOptiFine(mc).filter((v) => mode !== 'mod' || v.forge);
+  base.available = list.find((v) => !v.preview) ?? list[0] ?? null;
+  if (!base.available) base.reason = mockOptiFine(mc).length ? `OptiFine для ${mc} пока не поддерживает Forge — только Minecraft без модов.` : `Для Minecraft ${mc} OptiFine пока не вышел.`;
+  const on = load<Record<string, string>>('optifineOn', {})[slug];
+  if (on) {
+    base.enabled = true;
+    base.installed = mockOptiFine(mc).find((v) => v.id === on) ?? { id: on, title: on.split('_').slice(1).join(' '), preview: false, forge: null };
+  }
+  if (mode === 'mod' && !on) base.conflicts = (content.get(slug) ?? []).filter((c) => c.enabled && /embeddium|rubidium|oculus/i.test(c.name)).map((c) => ({ file: c.file, name: c.name }));
+  return base;
+}
+
 const content = new Map<string, T.ContentItem[]>();
 function contentFor(slug: string): T.ContentItem[] {
   if (!content.has(slug)) {
@@ -313,6 +362,8 @@ function snapsFor(slug: string) {
     ]);
   return snapshots.get(slug)!;
 }
+// 30.11: VORDA Link сборки (переключатель у «Играть»); 'inherit' — ещё не спрашивали
+const mockLink = new Map<string, 'inherit' | 'on' | 'off'>();
 const instSettings = new Map<string, T.InstanceSettings>();
 
 /* ---------- Установки ---------- */
@@ -819,6 +870,12 @@ const h: Handlers = {
     await wait(600);
     return { name: `${library.find((x) => x.slug === slug)?.name ?? 'Сборка'} (копия)` };
   },
+  link_pack_get: ({ slug }) => mockLink.get(slug) ?? 'inherit',
+  link_pack_set: ({ slug, on }) => {
+    mockLink.set(slug, on ? 'on' : 'off');
+    // как ядро: library_save_settings шлёт vorda:library-changed — новый список сборок
+    emit('library-changed', library.map((i) => ({ ...i })));
+  },
   instance_settings: ({ slug }) => {
     const i = library.find((x) => x.slug === slug);
     return instSettings.get(slug) ?? { memoryMb: i?.memoryMb ?? null, javaPath: null, jvmArgs: '', autoTune: true, lowPc: false, link: true, effect: i?.effect ?? 'none', fullscreen: 'default', gameWidth: 0, gameHeight: 0 };
@@ -883,11 +940,36 @@ const h: Handlers = {
   // Пульс — только во внутренней сборке (VITE_VORDA_PULSE=1): условие здесь, чтобы Rollup выкинул pulse-mock целиком (аудит R2-2)
   ...(import.meta.env.VITE_VORDA_PULSE === '1' ? pulseMock({ wait, boost: (slug) => boostPack.set(slug, 'on') }).handlers : ({} as PulseMockHandlers)),
   // Опознание сборки: из каталога — id каталога, своя — local-<slug>
+  pack_ref: ({ slug }) => {
+    const i = library.find((x) => x.slug === slug);
+    return i ? { catalogId: i.packId ?? `local-${slug}`, releaseId: i.packId ? '1.0' : 'local', name: i.name, minecraft: i.version, loader: i.loader === 'Vanilla' ? 'vanilla' : `${i.loader.toLowerCase()}-${i.loaderVersion ?? '0'}` } : null;
+  },
   pack_identity: ({ slug }) => {
     const i = library.find((x) => x.slug === slug);
     if (!i) return null;
     const loader = i.loader === 'Vanilla' ? 'vanilla' : `${i.loader.toLowerCase()}-${i.loaderVersion ?? '0'}`;
     return { catalogId: i.packId ?? `local-${slug}`, releaseId: i.packId ? '1.0' : 'local', name: i.name, minecraft: i.version, loader };
+  },
+  // OptiFine (03.12): как ядро — Forge мод, Vanilla отдельно, Fabric через OptiFabric до 1.20.4, NeoForge/Quilt — нельзя
+  optifine_versions: async ({ minecraft }) => {
+    await wait(250);
+    return mockOptiFine(minecraft);
+  },
+  optifine_info: async ({ slug }) => {
+    await wait(200);
+    return mockOptiFineInfo(slug);
+  },
+  optifine_set: async ({ slug, on, disableConflicts }) => {
+    await wait(on ? 1200 : 300);
+    const info = mockOptiFineInfo(slug);
+    if (info.mode === 'unsupported') throw new Error(info.reason);
+    if (on && !info.available) throw new Error(info.reason || 'Для этой версии OptiFine нет.');
+    if (on && info.conflicts.length && !disableConflicts) return { ...info, reason: `С OptiFine не уживаются: ${info.conflicts.map((c) => c.name).join(', ')}. Выключим их и включим OptiFine — или оставь как есть.` };
+    const all = load<Record<string, string>>('optifineOn', {});
+    if (on) all[slug] = info.available!.id;
+    else delete all[slug];
+    save('optifineOn', all);
+    return mockOptiFineInfo(slug);
   },
   // Выбор Nexus по сборкам (BRIDGE 1.14): Vanilla — не подходит; первый запуск — спросить
   nexus_choice: ({ slug, mode }) => {
@@ -985,6 +1067,7 @@ const h: Handlers = {
   // версия — как в Cargo.toml; канал в моке «не опубликован» (mock.test.ts)
   app_check_update: () => ({ current: '2.0.1', latest: null, url: null, configured: false }),
   app_update_restart: () => undefined,
+  app_update_result: () => null,
     storage_move: async ({ drive }) => {
     await wait(1500);
     return { ok: true, root: drive + 'VORDA', message: 'Сборки перенесены, файлы проверены' };
@@ -1091,6 +1174,11 @@ const h: Handlers = {
     await wait(300);
     const f = FRIENDS.find((x) => x.id === friendId);
     if (!f?.joinable || !f.packId) throw new Error('Друг уже закрыл мир.');
+    // 03.12 (B4): Minecraft уже идёт — та же сборка: мод VORDA Link заходит без перезапуска; другая — закрыть и позвать снова
+    if (game.state === 'running' || game.state === 'preparing') {
+      if (game.state === 'running' && game.slug === f.packId) return { slug: f.packId, live: true };
+      throw Object.assign(new Error('Чтобы зайти к другу, Minecraft нужно перезапустить.'), { code: 'game_running' });
+    }
     // как ядро: гостевой тикет VORDA Link (linkHost = id друга) → запуск той же сборки с входом на сервер
     if (library.some((i) => i.slug === f.packId)) void h.launch({ slug: f.packId, world: null });
     return { slug: f.packId };
@@ -1099,8 +1187,17 @@ const h: Handlers = {
   friend_remove: () => undefined,
   friend_block: () => undefined,
   invite_answer: () => undefined,
-  party_lobbies: () => LOBBIES,
-  party_join: () => undefined,
+  invite_fail: () => undefined,
+  invites_outgoing: () => [],
+  world_guests: () => [],
+  // 01.12: своё пати, опубликованное в «Поиске пати» (lobby_create), — первым в списке, как у сайта (свежие сверху)
+  party_lobbies: () => (myLobby ? [{ id: myLobby.id, title: myLobby.title, packId: myLobby.pack.projectId, packName: myLobby.pack.name, host: { id: myLobby.ownerId, nick: myLobby.members[0]?.nick ?? 'Tester', avatar: 'traveler' }, slots: myLobby.size, members: myLobby.members.length, lang: 'ru', voice: myLobby.voice, note: myLobby.note } as T.Lobby, ...LOBBIES] : LOBBIES),
+  party_join: ({ id }) => { mockLobby = id; },
+  invite_pack_install: () => ({ jobId: 'mock-job', slug: null }),
+  party_lobby_mine: () => mockLobby ?? myLobby?.id ?? null,
+  party_lobby_get: ({ id }) => (myLobby?.id === id ? { ...clone(myLobby), messages: mockMsgs.slice() } : mockRoom(id)),
+  party_lobby_say: ({ id, text }) => { mockMsgs.push({ id: String(Date.now()), userId: "me", nick: "Tester", text, at: new Date().toISOString() }); return mockRoom(id); },
+  party_lobby_leave: () => { mockLobby = null; },
 
   profile_get: () => ({
     account: account ?? mkAccount('guest@playvorda.ru', 'Guest'),
@@ -1212,6 +1309,7 @@ const h: Handlers = {
       { id: 'fx2', kind: 'open_folder', title: 'Открыть папку логов', detail: 'crash-reports и latest.log', undoable: false, payload: { slug: 'immortal', folder: 'logs' } },
     ],
   }),
+  crash_report_send: async () => ({ id: 'mock-crash', queued: true }),
   support_ticket: async () => {
     await wait(800);
     return { id: 'T-' + (1000 + Math.floor(Math.random() * 9000)) };
@@ -1346,8 +1444,37 @@ const h: Handlers = {
     }
     return clone(party);
   },
+  party_add_members: ({ partyId, members }) => {
+    if (!party || party.id !== partyId) throw new Error('Пати уже распущено.');
+    for (const m of members) {
+      if (party.members.some((x) => x.id === m.id) || party.members.length > 6) continue;
+      party.members.push({ id: m.id, nick: m.nick, avatar: m.avatar as T.AvatarId, state: 'invited' });
+    }
+    emit('party', clone(party));
+    return clone(party);
+  },
+  // 01.12: лобби своего пати. Пульс: со второго раза в лобби «вступает» незнакомец — пати добавит его само
+  lobby_create: (a) => {
+    const me = account!;
+    myLobby = { id: 'my' + Date.now().toString(36), title: a.title, ownerId: me.id, mine: true, joined: true, pack: clone(a.pack), mode: a.mode, size: a.size, tags: a.tags, note: a.note, voice: a.voice, members: [{ id: me.id, nick: me.nick, avatar: me.avatar, friend: false }], messages: [] };
+    myBeats = 0;
+    return clone(myLobby);
+  },
+  lobby_beat: ({ id }) => {
+    if (!myLobby || myLobby.id !== id) return null;
+    if (++myBeats === 2 && myLobby.members.length < myLobby.size) myLobby.members.push({ id: 'u9', nick: 'Stranger_Wolf', avatar: 'fox', friend: false });
+    return clone(myLobby);
+  },
+  lobby_close: ({ id }) => {
+    if (myLobby?.id === id) myLobby = null;
+  },
   party_start: async ({ partyId }) => {
     if (!party || party.id !== partyId) throw new Error('Пати уже распущено.');
+    // 01.12: «Запустить всем снова» — пати уже запускали, игра закрыта: как ядро (party.rs restart)
+    if (party.state !== 'gathering') {
+      if (game.state === 'running' || game.state === 'preparing') throw new Error('Игра уже запущена — друзья получат приглашение, когда мир откроется.');
+      for (const m of party.members) if (m.state !== 'host' && m.state !== 'declined') m.state = 'invited';
+    }
     party.state = 'starting';
     emit('party', clone(party));
     await h.launch({ slug: party.target.slug, world: party.target.kind === 'world' ? party.target.worldId : null, newWorld: party.target.kind === 'new_world' });
@@ -1457,6 +1584,15 @@ function boostStatus(slug: string): T.BoostStatus {
   return { global, pack, enabled, state, reason: state === 'disabled' ? off : null, mods: state === 'active' ? ['Embeddium', 'FerriteCore', 'ModernFix', 'ImmediatelyFast', 'Dynamic FPS'] : [], skipped: [], report };
 }
 
+let mockLobby: string | null = null;
+let myLobby: T.LobbyRoom | null = null;
+let myBeats = 0;
+const mockMsgs: T.LobbyRoom["messages"] = [{ id: "m1", userId: "h", nick: "kirill12342", text: "Всем привет! Сборка Avaloria, заходите в голос", at: new Date(Date.now() - 60000).toISOString() }];
+const mockRoom = (id: string): T.LobbyRoom => {
+  const l = LOBBIES.find((x) => x.id === id) ?? LOBBIES[0];
+  return { id, title: l?.title ?? "Пати", ownerId: "h", mine: false, joined: true, pack: { name: l?.packName ?? "Avaloria", minecraft: "1.20.1", loader: "forge", logo: "", source: "curseforge", projectId: l?.packId ?? "", mods: 214 }, mode: "open", size: l?.slots ?? 7, tags: ["Выживание", "Приключения"], note: l?.note ?? "", voice: !!l?.voice,
+    members: [{ id: "h", nick: "kirill12342", avatar: "traveler", friend: false }, { id: "me", nick: "Tester", avatar: "traveler", friend: false }], messages: mockMsgs.slice() };
+};
 export const mockBridge: BridgeImpl = {
   async call(name, args) {
     const fn = (h as unknown as Record<string, (a: unknown) => unknown>)[name];

@@ -2,6 +2,8 @@
   // Страница сборки в библиотеке (ТЗ §4.3): Обзор · Содержимое · Машина времени · Настройки сборки · Обслуживание.
   import { onDestroy } from 'svelte';
   import BoostCard from '$lib/components/BoostCard.svelte';
+  import OptiFineCard from '$lib/components/OptiFineCard.svelte';
+  import OptiFineStrip from '$lib/components/OptiFineStrip.svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import Tabs from '$lib/components/Tabs.svelte';
   import Slider from '$lib/components/Slider.svelte';
@@ -30,6 +32,7 @@
   import { memHint, memMax, memRedFrom, memZone, MEM_MIN, MEM_STEP } from '$lib/logic/memory';
   import { sfx } from '$lib/sound/audio';
   import { onFileDrop, baseName } from '$lib/shell/fileDrop';
+  import LinkSwitch from '$lib/components/LinkSwitch.svelte';
 
   // Пока страница уходит (анимация смены раздела), маршрут уже другой — держим последнюю сборку, чтобы не мелькало «Сборки нет»
   let lastSlug = '';
@@ -56,6 +59,8 @@
   $effect(() => {
     if (tab === 'content' && slug && content === null) void call('instance_content', { slug }).then((c) => (content = c));
   });
+  // шейдеры есть, а Iris/Oculus нет — им нужен OptiFine (строка OptiFineStrip над списком)
+  const ofNeeded = $derived(!!content && content.some((c) => c.kind === 'shader') && !content.some((c) => c.kind === 'mod' && c.enabled && /^(iris|oculus)$/i.test(c.modId ?? '')));
   const shownContent = $derived((content ?? []).filter((c) => c.kind === kind && (!cq || c.name.toLowerCase().includes(cq.toLowerCase()))));
   const kindCount = (k: ContentKind) => (content ?? []).filter((c) => c.kind === k).length;
   // Вердикт совместимости: проверяем при открытии и после любых правок содержимого
@@ -71,6 +76,12 @@
     setLocalCover(i!.slug, c);
     await app.refreshLibrary();
   }
+  // OptiFine включили в каталоге (OptiFineHit) — моды (его jar, выключенные конфликты) поменялись: перечитать
+  $effect(() => {
+    const on = (e: Event) => { if ((e as CustomEvent).detail === slug) void changed(); };
+    addEventListener('vorda:optifine', on);
+    return () => removeEventListener('vorda:optifine', on);
+  });
   async function changed() {
     content = await call('instance_content', { slug });
     await app.verify(slug);
@@ -329,6 +340,7 @@
             </div>
           {:else}
             <button class="btn big primary fx" onclick={() => app.launch(i.slug)}><Icon name="play" />Играть</button>
+            <LinkSwitch slug={i.slug} />
           {/if}
           {#if i.state !== 'installing'}
             <button class="btn big fx" onclick={() => (ui.optimize = slug)} title="Больше FPS и меньше памяти — с откатом одной кнопкой"><Icon name="gauge" />Оптимизировать</button>
@@ -416,10 +428,11 @@
               <button class="btn primary fx" onclick={() => builder.open({ mode: 'add', slug, name: i.name })}><Icon name="packs" size={16} />Из каталога</button>
             </div>
             {#if verdict?.level !== 'ok'}<VerdictPanel {slug} {verdict} onfixed={changed} />{/if}
+            {#if kind !== 'resourcepack'}<OptiFineStrip {slug} needed={ofNeeded} tick={content?.length ?? 0} />{/if}
             {#if content === null}
               <p class="muted">Читаем папку сборки…</p>
             {:else if shownContent.length === 0}
-              <Empty icon="puzzle" title={cq ? 'Ничего не нашлось' : 'Здесь пусто'} text={kind === 'shader' ? 'Шейдеры работают с Oculus или Iris. Перетащи .zip шейдера в папку shaderpacks.' : undefined} action={{ label: 'Открыть папку', run: () => call('instance_open_folder', { slug, folder: 'mods' }) }} />
+              <Empty icon="puzzle" title={cq ? 'Ничего не нашлось' : 'Здесь пусто'} text={kind === 'shader' ? 'Шейдеры работают с Iris, Oculus или OptiFine. Перетащи .zip шейдера в папку shaderpacks.' : undefined} action={{ label: 'Открыть папку', run: () => call('instance_open_folder', { slug, folder: 'mods' }) }} />
             {:else}
               <div class="clist">
                 {#each shownContent as c (c.id + ':' + contentRev)}
@@ -499,6 +512,7 @@
                   </section>
                 {/if}
                 <BoostCard slug={i.slug} />
+                <OptiFineCard slug={i.slug} />
                 <section class="panel box">
                   <h2 class="lbl">Память для игры</h2>
                   <Switch checked={st.memoryMb === null} label="Подбирать автоматически" hint={!plan || rec === null ? 'Считаем, сколько памяти нужно сборке…' : plan.mode === 'auto' ? `Сколько нужно сборке, но не больше, чем можно дать игре: уйдёт ${gb(plan.heapMb)}` : `В авто было бы ${gb(rec)}`} onchange={(v) => saveSettings({ memoryMb: v ? null : mem })} />
@@ -522,7 +536,7 @@
                   <h2 class="lbl">Игра</h2>
                   <Switch checked={st.autoTune} label="Автонастройка игры" hint="Графика под твой ПК" onchange={(v) => saveSettings({ autoTune: v })} />
                   <Switch checked={st.lowPc} label="Для слабых ПК" hint="Дальность 8 чанков, симуляция 6, без теней — больше FPS" onchange={(v) => saveSettings({ lowPc: v })} />
-                  <Switch checked={st.link} label="VORDA Link" hint="Без VORDA+ — ты и 2 друга, с VORDA+ — ты и 6" onchange={(v) => saveSettings({ link: v })} />
+                  <Switch checked={st.link} label="VORDA Link" hint="Мир сам открывается друзьям, как только ты в него зайдёшь. Без VORDA+ — ты и 2 друга, с VORDA+ — ты и 6" onchange={(v) => (saveSettings({ link: v }), app.linkRev++)} />
                   <div class="gw">
                     <span class="gwt"><b>Окно игры</b><span>{st.fullscreen === 'default' ? `Как в общих настройках: ${prefs.v.gameFullscreen ? 'на весь экран' : `в окне ${prefs.v.gameWidth}×${prefs.v.gameHeight}`}` : st.fullscreen === 'on' ? 'Игра на весь экран' : 'Игра в окне — удобно переключаться'}</span></span>
                     <div class="seg" role="radiogroup" aria-label="Окно игры">

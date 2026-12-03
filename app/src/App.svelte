@@ -29,6 +29,10 @@
   import { loadVoiceDock } from './lib/voice/flag';
   import { inviteLink } from './lib/invite/invite.svelte';
   import { challenges } from './lib/state/challenges.svelte';
+  import { chatConcept } from './lib/state/chatConcept.svelte';
+  import { chat } from './lib/state/chat.svelte';
+  import ChatMini from './lib/components/ChatMini.svelte';
+  import FriendsDock from './lib/components/FriendsDock.svelte';
   import { season } from './lib/state/season.svelte';
   import { homeBg } from './lib/backgrounds/homeBg.svelte';
   import Snow from './lib/fx/Snow.svelte';
@@ -42,6 +46,8 @@
   let welcomed = false;
 
   onMount(() => {
+    // концепции быстрого чата: друзья и непрочитанные — только если концепция включена
+    if (chatConcept.mode) chatConcept.start();
     installKeys();
     // Только в vite dev: переходы из консоли для ручных проверок
     if (import.meta.env.DEV) Object.assign(window, { __vordaGo: router.go.bind(router), __vordaUi: ui, __vordaSleep: sleep, __vordaApp: app });
@@ -255,6 +261,17 @@
     {/each}
     {#if app.blocked}
       {#await import('./lib/shell/ModsBlocked.svelte') then M}<M.default slug={app.blocked.slug} summary={app.blocked.summary} />{/await}
+    {/if}
+    <!-- концепции быстрого чата (?chat=1|2|3, state/chatConcept): док друзей, мини-окно чата поверх экранов -->
+    {#if chatConcept.mode && app.account && router.route.name !== 'friends'}
+      {#if chatConcept.mode === '2'}<FriendsDock />{/if}
+      {#if chat.peer}<ChatMini side={chatConcept.mode === '2' ? 'dock' : 'right'} />{/if}
+    {/if}
+    {#if app.linkAsk}
+      {#await import('./lib/shell/LinkAsk.svelte') then M}<M.default />{/await}
+    {/if}
+    {#if app.friendSetup}
+      {#await import('./lib/shell/FriendSetup.svelte') then M}<M.default />{/await}
     {/if}
     {#if app.nexusAsk}
       {#await import('./lib/shell/NexusAsk.svelte') then M}<M.default />{/await}

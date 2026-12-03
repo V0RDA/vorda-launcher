@@ -135,6 +135,15 @@
         </div>
         <button class="btn primary fx" onclick={() => create('trial')}><Icon name="play" size={16} />Попробовать</button>
       </section>
+    {:else if trial && !trial.ok && trial.why && trial.why !== 'email'}
+      <!-- 29.11 (владелец: «почему нет испытательного сервера»): раньше карточка просто пропадала — теперь причина -->
+      <section class="trial panel dim">
+        <span class="tg"><Icon name="gift" size={22} /></span>
+        <div class="tt">
+          <b>Бесплатный пробный сервер уже использован</b>
+          <p class="muted small">{({ account: 'Его уже брали на этом аккаунте — пробник даётся один раз.', device: 'С этого компьютера его уже брали.', computer: 'С этого компьютера его уже брали — даже с другого аккаунта он не повторяется.', license: 'С этой лицензией Minecraft его уже брали на другом аккаунте.', address: 'С этого адреса его недавно уже брали.' } as Record<string, string>)[trial.why] ?? 'Пробник даётся один раз.'} Свой сервер — за ворды по часам, пока спит — бесплатно.</p>
+        </div>
+      </section>
     {:else if trial?.why === 'email'}
       <section class="trial panel dim">
         <span class="tg"><Icon name="gift" size={22} /></span>

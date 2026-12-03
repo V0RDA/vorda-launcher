@@ -72,7 +72,7 @@ export function parseRoute(s: string): Route {
     case 'pack':
       return { name: 'pack', id: arg };
     case 'friends':
-      return { name: 'friends', tab: (arg as 'requests') || 'friends' };
+      return { name: 'friends', tab: (arg as 'requests') || 'chats' };
     case 'settings':
       return { name: 'settings', group: (arg as 'game') || 'game' };
     case 'server':

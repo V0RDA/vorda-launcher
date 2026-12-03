@@ -42,6 +42,8 @@
   // Сборщик пересоздаётся на каждый запрос ({#key} в BuilderHost) — начальные значения берём один раз.
   const start = untrack(() => request);
   let slug = $state<string | null>(start.mode === 'add' ? start.slug : null);
+  /** новая сборка: OptiFine отмечен в поиске — включить сразу после создания (03.12) */
+  let ofPicked = $state(false);
   let packName = $state(start.mode === 'add' ? start.name : '');
   let verdict = $state<Verdict | null>(null);
   let failure = $state<string | null>(null);
@@ -138,6 +140,10 @@
           await (await contentApi()).rename(inst.slug, wanted).then(() => (packName = wanted)).catch(() => {});
         }
         await app.refreshLibrary();
+        if (ofPicked) {
+          progress = { ...progress!, current: 'OptiFine — скачиваем с optifine.net…' };
+          await call('optifine_set', { slug: inst.slug, on: true }).catch((e) => toasts.error('OptiFine не включился', `${(e as Error).message} Включить можно в настройках сборки.`));
+        }
       }
       if (!items.length) return finish();
       const api = await contentApi();
@@ -240,7 +246,7 @@
           <Tabs tabs={TABS.map((k) => ({ id: k, label: KIND_LABEL[k] }))} bind:value={tab} label="Что искать" />
           {#if target}
             {#key tab}
-              <ContentBrowser kind={tab} {target} picked={keys} action="Добавить" onaction={toggle} onopen={(h) => (opened = h)} compact />
+              <ContentBrowser kind={tab} {target} picked={keys} action="Добавить" onaction={toggle} onopen={(h) => (opened = h)} compact slug={request.mode === 'add' ? slug : null} optifinePicked={ofPicked} onoptifine={(on) => (ofPicked = on)} />
             {/key}
           {/if}
         </section>

@@ -201,7 +201,14 @@ async fn run(cache: &Path) -> Res<()> {
 pub fn start_installer(launch: bool) -> bool {
     let Some(path) = with(|i| i.installer.clone().filter(|p| p.is_file())) else { return false };
     let mut cmd = std::process::Command::new(&path);
+    // 30.11 (у владельца «Обновление не установилось: файл лаунчера ещё занят»): процесс наследует текущую папку
+    // родителя — а это app (ярлык «Рабочая папка»). Пока установщик «стоит» в app, Windows не даёт её переименовать.
+    cmd.current_dir(std::env::temp_dir());
     cmd.arg("--silent");
+    // 29.11: точная папка этой копии — установщик обновит её, а не ту, что записана в реестре (две копии у владельца).
+    if let Some(root) = install_root() {
+        cmd.arg("--root").arg(root);
+    }
     if launch {
         cmd.arg("--launch");
     }
@@ -221,6 +228,27 @@ pub fn start_installer(launch: bool) -> bool {
         });
     }
     started
+}
+
+/// Корень установки этой копии: `<корень>\app\VORDA.exe` → `<корень>` (только если exe лежит в папке `app`).
+pub fn install_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let app = exe.parent()?;
+    app.file_name().is_some_and(|n| n.eq_ignore_ascii_case("app")).then(|| app.parent().map(Path::to_path_buf)).flatten()
+}
+
+/// Итог прошлой тихой установки (`<корень>\update-result.json`, пишет установщик): отдаётся один раз и удаляется.
+/// Новая версия видит «обновлено до …», старая (установка не вышла) — причину, а не молчание (владелец 29.11).
+pub fn take_result() -> Option<Value> {
+    let path = install_root()?.join("update-result.json");
+    let bytes = std::fs::read(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let mut v: Value = serde_json::from_slice(util::strip_bom(&bytes)).ok()?;
+    let current = env!("CARGO_PKG_VERSION");
+    if let Some(o) = v.as_object_mut() {
+        o.insert("current".into(), Value::String(current.into()));
+    }
+    Some(v)
 }
 
 #[cfg(test)]

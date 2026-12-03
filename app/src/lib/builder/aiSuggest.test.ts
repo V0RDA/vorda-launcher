@@ -55,6 +55,8 @@ describe('L26: подсказки «Добавить ещё» в констру�
     ];
     const c = candidates(t('forge'), cart);
     expect(c[0]).toMatchObject({ slug: 'oculus', why: [{ label: 'Нужно для шейдеров' }] });
+    // Forge 1.12.2: Oculus нет — шейдеры через OptiFine (его включает ядро), с Modrinth не советуем ничего (03.12)
+    expect(candidates(t('forge', '1.12.2'), cart).map((x) => x.group)).not.toContain('shaders');
     expect(c.map((x) => x.group)).not.toContain('render');
     expect(c.map((x) => x.group)).not.toContain('map');
   });

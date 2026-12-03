@@ -49,7 +49,7 @@
 <Sheet title="Чат" onclose={close} width={420}>
   {#snippet head()}
     <div class="who">
-      <Avatar id={peer.avatar} size={36} ring={peer.presence === 'online' || peer.presence === 'playing' ? 'ok' : null} />
+      <Avatar id={peer.avatar} user={peer.id} size={36} ring={peer.presence === 'online' || peer.presence === 'playing' ? 'ok' : null} />
       <span><b>{peer.nick}</b><span class="st">{peer.activity ?? (peer.presence === 'offline' ? 'Не в сети' : 'В сети')}</span></span>
     </div>
   {/snippet}

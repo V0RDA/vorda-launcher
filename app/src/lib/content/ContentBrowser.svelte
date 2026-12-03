@@ -4,6 +4,9 @@
   import Icon from '../icons/Icon.svelte';
   import ContentCard from './ContentCard.svelte';
   import FeaturedMods from './FeaturedMods.svelte';
+  import OptiFineHit from './OptiFineHit.svelte';
+  import { app } from '../state/app.svelte';
+  import { integratedGpu } from '../logic/boost';
   import GenreChips from './GenreChips.svelte';
   import type { Snippet } from 'svelte';
   import { contentApi, type CatalogKind, type ContentHit, type ContentPage, type ContentQuery, type ContentTarget } from '../bridge/content';
@@ -24,6 +27,8 @@
     featured = false,
     slug = null,
     recommended = [],
+    optifinePicked = false,
+    onoptifine,
   }: {
     kind: CatalogKind;
     target?: ContentTarget | null;
@@ -45,6 +50,10 @@
     slug?: string | null;
     /** Жанры, которые подходят сборке (карты) — помечены в чипах */
     recommended?: string[];
+    /** конструктор: OptiFine отмечен (включится после создания сборки) */
+    optifinePicked?: boolean;
+    /** конструктор: отметить/снять OptiFine */
+    onoptifine?: (on: boolean) => void;
   } = $props();
 
   let text = $state('');
@@ -62,6 +71,10 @@
   const canBridge = $derived(!!target && ((target.loader === 'forge' && target.minecraft === '1.20.1') || (target.loader === 'neoforge' && target.minecraft === '1.21.1')) && kind === 'mod');
   const topics = $derived(TOPICS_FOR[kind] ?? []);
   const genres = $derived(GENRES_FOR[kind] ?? []);
+  // OptiFine нет на Modrinth и CurseForge — на запрос «optifine»/«оптифайн» своя карточка первой (03.12)
+  const showOptiFine = $derived((kind === 'mod' || kind === 'shader') && /optif|опти\s*фа|оптиф/i.test(text));
+  // Встроенная видеокарта: тяжёлые шейдеры роняют драйвер или Java (Natysik53, 03.12) — предупреждаем до установки
+  const weakGpu = $derived(kind === 'shader' ? integratedGpu(app.system) : null);
   const showFeatured = $derived(featured && kind === 'mod' && !text.trim() && !category);
 
   async function load(more = false) {
@@ -185,16 +198,20 @@
     <h3 class="lbl all">Все моды</h3>
   {/if}
 
+  {#if weakGpu}
+    <p class="gpuwarn" role="note"><Icon name="alert" size={15} /><span>Игра пойдёт на встроенной видеокарте ({weakGpu}). Тяжёлые шейдеры на ней часто роняют игру — бери лёгкие: <b>MakeUp Ultra Fast</b>, <b>Sildur's Vibrant Lite</b> или Complementary с профилем «Potato». Если игра всё же вылетит, лаунчер предложит выключить шейдеры.</span></p>
+  {/if}
   {#if error}
     <div class="empty" role="alert"><Icon name="alert" size={22} /><b>Каталог не ответил</b><span>{error}</span><button class="btn sm fx" onclick={() => load()}>Обновить</button></div>
   {:else if !items.length && loading}
     <div class="grid">{#each Array(compact ? 4 : 8) as _, i (i)}<div class="skel"></div>{/each}</div>
-  {:else if !items.length}
+  {:else if !items.length && !showOptiFine}
     <div class="empty"><Icon name="search" size={22} /><b>{page?.notice ?? 'Ничего не нашлось.'}</b>
       {#if target && only}<button class="btn sm fx" onclick={() => (only = false)}>Показать и неподходящие</button>{/if}
     </div>
   {:else}
     <div class="grid">
+      {#if showOptiFine}<OptiFineHit {target} {slug} picked={optifinePicked} onpick={onoptifine} />{/if}
       {#each items as h (h.key)}
         <ContentCard hit={h} added={picked.includes(h.key)} {action} {onaction} {onopen} {extra} />
       {/each}
@@ -330,5 +347,22 @@
   }
   .all {
     margin: 6px 0 -2px;
+  }
+  .gpuwarn {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    border-radius: var(--r2);
+    border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+    background: var(--glass-solid);
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .gpuwarn :global(svg) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--warn);
   }
 </style>

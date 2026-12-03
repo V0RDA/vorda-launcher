@@ -28,7 +28,11 @@ const PREFS_LIMIT: u64 = 256 * 1024;
 /// Как часто сообщать хозяину, что друг не поместился в мир.
 const FULL_EVERY_MS: u64 = 30_000;
 /// Пауза после входа в мир перед просьбой агенту открыть его (мир должен догрузиться).
-const OPEN_DELAY: Duration = Duration::from_millis(1500);
+/// Пауза после входа в мир перед «Открыть для сети» (29.11, краш хозяина пати: сервер пишет «logged in» раньше, чем у
+/// клиента появляется игрок, а publishServer сразу обращается к нему). Действует и на нажатие кнопки.
+const OPEN_DELAY: Duration = Duration::from_millis(3000);
+/// Сколько раз сам повторить, если агент ответил «мир ещё не готов».
+const NO_WORLD_RETRIES: u32 = 5;
 
 /// Имя сборки в link-prefs.json — как `SLUG` в Electron (`^[\w.-]{1,80}$`).
 fn pref_slug(slug: &str) -> bool {
@@ -169,13 +173,16 @@ pub struct View {
     nexus_offer: bool,
     /// Кроссплей: адрес для друзей с Bedrock («playvorda.ru:19132»), когда мир открыт и для них.
     bedrock: Option<String>,
+    /// Кто сейчас в мире хозяина (по строкам сервера «<ник> joined/left the game», 30.11 — обращение №5): пати
+    /// показывает «В мире» вместо вечного «Принял, заходит».
+    in_world: Vec<String>,
 }
 
 impl View {
     pub fn state(&self) -> Value {
         json!({"state":self.link_state,"address":self.link,"port":self.lan,"error":self.link_error,
             "reason":self.link_reason,"retryAt":self.link_retry_at,"full":self.link_full,
-            "guests":self.guests,"nexusOffer":self.nexus_offer,"bedrock":self.bedrock})
+            "guests":self.guests,"nexusOffer":self.nexus_offer,"bedrock":self.bedrock,"inWorld":self.in_world})
     }
 }
 
@@ -215,6 +222,8 @@ pub struct Host {
     full_signal: Arc<AtomicU8>,
     full: Option<Full>,
     log_thread: Option<GameThread>,
+    /// Игроки в мире хозяина (кроме него самого).
+    in_world: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +269,7 @@ impl Host {
             connecting: None,
             relay: None,
             problem: None,
+            in_world: Vec::new(),
             retry_at: None,
             retries: 0,
             full_signal: Arc::new(AtomicU8::new(u8::MAX)),
@@ -295,6 +305,7 @@ impl Host {
             nexus_offer: self.nexus_offer,
             link_own: own,
             bedrock: opened.and_then(|relay| relay.bedrock_address().map(str::to_owned)),
+            in_world: self.in_world.clone(),
         }
     }
 
@@ -304,6 +315,19 @@ impl Host {
         self.reset_relay();
         self.asked = false;
         clear_link_host(&self.game);
+    }
+
+    /// 01.12 («Поиск пати»): гостей стало больше (участник лобби вступил в пати), а мир уже открыт друзьям —
+    /// переписать link-host.json (мод VORDA Link перечитывает его раз в секунду). Мир не открыт — список напишет открытие.
+    pub fn refresh_friends(&self) {
+        let sharing = self.relay.is_some() || self.connecting.is_some() || self.opening.is_some();
+        if !self.offline_friends || self.world_since.is_none() || !sharing {
+            return;
+        }
+        let (game, account, nicks) = (self.game.clone(), Arc::clone(&self.account), [self.nickname.clone(), self.game_nick.clone()]);
+        let _ = std::thread::Builder::new().name("vorda-link-friends".into()).spawn(move || {
+            write_link_host(&game, &account.link_friends(), &[nicks[0].as_str(), nicks[1].as_str()], util::time_ms());
+        });
     }
 
     fn reset_relay(&mut self) {
@@ -324,6 +348,7 @@ impl Host {
         self.lan = None;
         self.lan_by_hand = false;
         self.server = None;
+        self.in_world.clear();
     }
 
     /// Мир открыт для сети на `port`. `by_hand` — игрок открыл сам (Esc → «Открыть для сети»),
@@ -382,20 +407,42 @@ impl Host {
         } else if self.eligible
             && is_server
             && self.server.is_none()
-            && message
-                .strip_prefix(&self.nickname)
-                .is_some_and(|rest| rest.starts_with('[') && rest.contains("] logged in with entity id "))
+            && self.is_host_login(message)
         {
             self.world_since.get_or_insert_with(Instant::now);
+        } else if is_server && self.world_since.is_some() && joined_or_left(message).is_some() {
+            let (nick, joined) = joined_or_left(message).unwrap_or_default();
+            if !nick.eq_ignore_ascii_case(&self.nickname) && !nick.eq_ignore_ascii_case(&self.game_nick) {
+                self.in_world.retain(|n| !n.eq_ignore_ascii_case(&nick));
+                if joined && self.in_world.len() < 24 {
+                    self.in_world.push(nick);
+                }
+            }
         } else if self.world_since.is_some() {
-            if let Some(port) = message
+            // 30.11: 26.x пишет «Published LAN server on port N»; строка мода/агента — «[VORDA] Started serving on N»
+            // (на 26.x она приходит через log4j как «[STDOUT]: [VORDA] …») — и то и другое тоже мир, открытый для сети.
+            let own = message.strip_prefix("[STDOUT]: ").unwrap_or(message);
+            let own = own.strip_prefix("[VORDA] ").unwrap_or(own);
+            if let Some(port) = own
                 .strip_prefix("Started serving on ")
-                .or_else(|| message.strip_prefix("Started on "))
+                .or_else(|| own.strip_prefix("Started on "))
+                .or_else(|| own.strip_prefix("Published LAN server on port "))
                 .and_then(port_number)
             {
                 self.set_lan(port, self.opening.is_none());
             }
         }
+    }
+
+    /// «Ник[local…] logged in with entity id» от сервера своего мира. 30.11: ник в игре — ник VORDA (без лицензии)
+    /// или ник аккаунта Microsoft/Ely.by (game_nick): раньше сверялся только ник VORDA, и у игроков с лицензией
+    /// лаунчер не замечал вход в мир — «Позвать друзей» навсегда отвечало «Зайди в мир», мир не открывался.
+    fn is_host_login(&self, message: &str) -> bool {
+        [self.nickname.as_str(), self.game_nick.as_str()].iter().filter(|n| !n.is_empty()).any(|nick| {
+            message.get(..nick.len()).is_some_and(|head| head.eq_ignore_ascii_case(nick))
+                && message[nick.len()..].starts_with('[')
+                && message.contains("] logged in with entity id ")
+        })
     }
 
     /// «Позвать друзей»: адрес сразу или `{"pending":true}` — дальше смотреть `progress()`.
@@ -416,8 +463,13 @@ impl Host {
         // Список друзей для Nexus 1.1.1 — до publishServer, т. е. до «Открыть для сети».
         if !self.requested {
             self.requested = true;
-            if self.offline_friends {
-                write_link_host(&self.game, &self.account.link_friends(), &[self.nickname.as_str(), self.game_nick.as_str()], util::time_ms());
+            // 30.11: список друзей — запрос к сайту (до 10 с); под блокировкой игры он вешал окно лаунчера. Мир ещё не
+            // открыт — список пишет задача открытия (tick, до publishServer); уже открыт — отдельный поток.
+            if self.offline_friends && self.lan.is_some() {
+                let (game, account, nicks) = (self.game.clone(), Arc::clone(&self.account), [self.nickname.clone(), self.game_nick.clone()]);
+                let _ = std::thread::Builder::new().name("vorda-link-friends".into()).spawn(move || {
+                    write_link_host(&game, &account.link_friends(), &[nicks[0].as_str(), nicks[1].as_str()], util::time_ms());
+                });
             }
         }
         if self.lan.is_none() && !self.agent {
@@ -449,8 +501,8 @@ impl Host {
     }
 
     /// Вызывается после чтения журнала. Сам ничего не ждёт: только забирает готовые результаты
-    /// фоновых задач и запускает следующие (`immediate` — не ждать догрузки мира).
-    pub fn tick(&mut self, allowed: bool, immediate: bool) {
+    /// фоновых задач и запускает следующие (`_immediate` — раньше «не ждать догрузки мира»; теперь пауза есть всегда).
+    pub fn tick(&mut self, allowed: bool, _immediate: bool) {
         // Разрешение VORDA Link для сборки само мир не открывает: нужно «Открыть друзьям» в этом мире
         // или автооткрытие, которое игрок включил сам (temporary).
         if !self.eligible || !((allowed && self.requested) || self.temporary) || self.world_since.is_none() {
@@ -469,6 +521,12 @@ impl Host {
                     Ok(LanReply::AlreadyOpen) => {
                         self.problem =
                             Some(("timeout", "Мир открыт, но его порт ещё неизвестен. Нажми «Повторить».".into()))
+                    }
+                    // Мир ещё догружается (игрока у клиента пока нет) — повторить самим через паузу, а не показывать ошибку.
+                    Ok(LanReply::NoWorld) if self.retries < NO_WORLD_RETRIES && self.world_since.is_some() => {
+                        self.retries += 1;
+                        self.asked = false;
+                        self.world_since = Some(Instant::now());
                     }
                     Ok(LanReply::NoWorld) => self.problem = Some(("world", JOIN_WORLD.into())),
                     Err(error) => self.problem = Some(error),
@@ -505,12 +563,12 @@ impl Host {
         } else if self.agent
             && !self.asked
             && self.opening.is_none()
-            && self.world_since.is_some_and(|since| immediate || since.elapsed() >= OPEN_DELAY)
+            && self.world_since.is_some_and(|since| since.elapsed() >= OPEN_DELAY)
         {
             self.asked = true;
             let (root, game) = (self.root.clone(), self.game.clone());
             // Автооткрытие (включил сам игрок) без нажатия: список друзей тоже до publishServer.
-            let friends = (self.offline_friends && !self.requested).then(|| Arc::clone(&self.account));
+            let friends = self.offline_friends.then(|| Arc::clone(&self.account));
             let host_nicks = [self.nickname.clone(), self.game_nick.clone()];
             match Work::start(move |cancel| {
                 if let Some(account) = friends {
@@ -595,6 +653,12 @@ impl Drop for Host {
     fn drop(&mut self) {
         clear_link_host(&self.game);
     }
+}
+
+/// «Steve joined the game» → (Steve, true), «Steve left the game» → (Steve, false). Только ники Minecraft.
+fn joined_or_left(message: &str) -> Option<(String, bool)> {
+    let (nick, joined) = message.strip_suffix(" joined the game").map(|n| (n, true)).or_else(|| message.strip_suffix(" left the game").map(|n| (n, false)))?;
+    ((3..=16).contains(&nick.len()) && nick.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then(|| (nick.to_string(), joined))
 }
 
 /// Убирает цветовые escape-последовательности (Forge/NeoForge красят консоль).
@@ -736,6 +800,35 @@ mod tests {
             None,
             false,
         )
+    }
+
+    /// 30.11 (владелец: «не открывается даже мир по кнопке»): вход под ником лицензии и строки 26.x — на настоящем логе.
+    #[test]
+    fn licensed_nick_and_26x_lines_are_seen() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut h1 = host(folder.path(), FakeAccount::new(None, true), true);
+        h1.game_nick = "Steve_MS".into();
+        h1.observe(r#"  <log4j:Event logger="net.minecraft.server.MinecraftServer" timestamp="1" level="INFO" thread="Server thread">"#);
+        h1.observe("    <log4j:Message><![CDATA[Steve_MS[local:E:ca72e476] logged in with entity id 24 at (6.5, 97.0, -6.5)]]></log4j:Message>");
+        assert!(h1.world_since.is_some(), "вход под ником лицензии — тоже свой мир");
+        h1.observe(r#"  <log4j:Event logger="net.minecraft.client.server.IntegratedServer" timestamp="2" level="INFO" thread="Render thread">"#);
+        h1.observe("    <log4j:Message><![CDATA[Published LAN server on port 60652]]></log4j:Message>");
+        assert_eq!(h1.lan, Some(60652));
+        let mut host2 = host_with(folder.path(), "[12:00:00] [Server thread/INFO]: NativeQA[local:E:1] logged in with entity id 1");
+        host2.observe(r#"  <log4j:Event logger="net.minecraft.server.LoggedPrintStream" timestamp="3" level="INFO" thread="Render thread">"#);
+        host2.observe("    <log4j:Message><![CDATA[[STDOUT]: [VORDA] Started serving on 60653]]></log4j:Message>");
+        assert_eq!(host2.lan, Some(60653));
+        // гость с IP — не хозяин, даже с похожим ником
+        let mut h3 = host(folder.path(), FakeAccount::new(None, true), true);
+        h3.observe("[12:00:00] [Server thread/INFO]: NativeQAx[/1.2.3.4:5] logged in with entity id 1");
+        assert!(h3.world_since.is_none());
+    }
+
+    fn host_with(root: &Path, line: &str) -> Host {
+        let mut h = host(root, FakeAccount::new(None, true), true);
+        h.observe(line);
+        assert!(h.world_since.is_some());
+        h
     }
 
     #[test]
@@ -998,6 +1091,14 @@ mod tests {
         std::fs::write(&path, b"{broken").unwrap();
         assert_eq!(Preferences::load(&path), Preferences::default());
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn players_joining_and_leaving_the_world_are_read_strictly() {
+        assert_eq!(joined_or_left("Roman4ik joined the game"), Some(("Roman4ik".into(), true)));
+        assert_eq!(joined_or_left("H0NEZ left the game"), Some(("H0NEZ".into(), false)));
+        assert_eq!(joined_or_left("<Bob> I joined the game"), None, "сообщение чата не считается");
+        assert_eq!(joined_or_left("ab joined the game"), None);
     }
 
     #[test]

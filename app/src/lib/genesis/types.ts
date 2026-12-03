@@ -41,12 +41,28 @@ export interface GSound { id: string; name: Name; preset?: string; recipe?: Reci
 export interface GAtmosphere { fog?: { color: string; density: number }; darkness?: number; ambient?: string[]; heartbeat?: boolean; scares?: { type: 'whisper' | 'footsteps' | 'shadow' | 'flicker' | 'jumpscare'; chance: number }[] }
 export interface GRecipe { type: string; result: { item: string; count?: number }; [k: string]: unknown }
 
+// 29.11: игровые механики (схема — docs/genesis/schema-v2.json; мод — mod/genesis content/Machines, Stats, Events, entity/GenesisVehicle)
+export interface GMachineOutcome { result?: string; count?: number; weight: number; label?: string; rarity?: string; lose?: boolean }
+export interface GMachine {
+  id: string; name: Name; lore?: string[]; kind: 'upgrader' | 'lootbox'; texture?: { pattern?: string; colors?: { primary?: string; accent?: string } };
+  cost?: { item: string; count: number }; spinSeconds?: number; sound?: string; winSound?: string;
+  entries: { input?: string; outcomes: GMachineOutcome[] }[];
+}
+export interface GVehicle {
+  id: string; name: Name; lore?: string[]; kind: 'car' | 'hover' | 'plane' | 'rocket'; speed?: number; health?: number; height?: number;
+  fuel?: { item: string; count: number }; model: CreatureModel; geometry?: Geometry; animations?: Record<string, Anim>; sound?: string; particle?: string;
+}
+export interface GStat { id: string; name: Name; color: string; max: number; start?: number; regenPerSec?: number; hud?: 'bar' | 'hidden'; onEmpty?: { type: string }[]; onFull?: { type: string }[] }
+export interface GScreen { id: string; title: string; text?: string; color?: string; buttons?: { label: string; action: { type: string; [k: string]: unknown } }[] }
+export interface GEvent { id: string; name: Name; trigger: { type: 'random' | 'night' | 'join' | 'use'; chancePerMinute?: number; cooldownSec?: number }; actions: { type: string; [k: string]: unknown }[] }
+
 export interface Project {
   format: 'vorda.genesis/2.0' | 'vorda.genesis/1.0';
   id: string; name: string; description?: string; revision: number; genre?: Genre;
   minecraft: '1.21.1'; loader: 'fabric'; profile?: 'single' | 'server';
   materials?: GMaterial[]; items?: GItem[]; weapons?: GWeapon[]; tools?: GTool[]; armor?: GArmor[]; blocks?: GBlock[]; recipes?: GRecipe[];
   potions?: GPotion[]; creatures?: GCreature[]; npcs?: GNpc[]; cutscenes?: GCutscene[]; sounds?: GSound[]; atmosphere?: GAtmosphere;
+  machines?: GMachine[]; vehicles?: GVehicle[]; stats?: GStat[]; screens?: GScreen[]; events?: GEvent[];
 }
 
 export interface Choice { id: string; label: string; hint?: string; icon?: string; color?: string }

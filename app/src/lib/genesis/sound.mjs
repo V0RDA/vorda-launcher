@@ -89,6 +89,120 @@ export const SOUND_PRESETS = Object.freeze({
     { wave: 'sine', f: [1760, 1700], at: 0, dur: 0.5, a: 0.001, gain: 0.3 },
     { wave: 'noise', at: 0, dur: 0.12, a: 0.001, gain: 0.6, bp: [3000, 1.5] },
   ] },
+  // 30.11 (владелец: «новые звуки прям все: появление и любые звуки»): боссы, атаки, существа, машины, награды.
+  boss_spawn: { len: 4.5, gain: 1, drive: 0.4, echo: { time: 0.37, feedback: 0.5, mix: 0.45 }, layers: [
+    { wave: 'pink', at: 0, dur: 2.6, a: 2.2, gain: 0.55, lp: 500 },
+    { wave: 'saw', f: [36, 55], at: 0, dur: 2.6, a: 2.0, gain: 0.5, lp: 300, curve: 'exp' },
+    { wave: 'noise', at: 2.55, dur: 0.6, a: 0.002, gain: 0.8, lp: 1400 },
+    { wave: 'sine', f: [70, 38], at: 2.55, dur: 1.2, a: 0.003, gain: 1, lp: 220 },
+    { wave: 'saw', f: [73.4, 73.4], at: 2.7, dur: 1.7, a: 0.15, gain: 0.5, lp: 900, vib: [5, 0.2] },
+    { wave: 'saw', f: [110, 110], at: 2.75, dur: 1.6, a: 0.2, gain: 0.4, lp: 1000 },
+  ] },
+  boss_death: { len: 5, gain: 1, drive: 0.5, echo: { time: 0.29, feedback: 0.5, mix: 0.45 }, layers: [
+    { wave: 'saw', f: [180, 40], at: 0, dur: 2.2, a: 0.05, gain: 0.8, trem: [17, 0.5], lp: 800 },
+    { wave: 'noise', at: 0.1, dur: 1.6, a: 0.05, gain: 0.5, bp: [420, 2] },
+    { wave: 'noise', at: 2.0, dur: 0.9, a: 0.002, gain: 0.9, lp: 1200 },
+    { wave: 'sine', f: [60, 30], at: 2.0, dur: 1.4, a: 0.003, gain: 1, lp: 180 },
+    { wave: 'sine', f: [1046, 1046], at: 3.2, dur: 1.6, a: 0.01, gain: 0.25 },
+    { wave: 'sine', f: [1568, 1568], at: 3.35, dur: 1.5, a: 0.01, gain: 0.2 },
+  ] },
+  boss_phase: { len: 2.6, gain: 1, drive: 0.4, echo: { time: 0.21, feedback: 0.45, mix: 0.4 }, layers: [
+    { wave: 'pink', at: 0, dur: 1.1, a: 1.0, gain: 0.5, bp: [700, 1.5] },
+    { wave: 'saw', f: [55, 110], at: 0, dur: 1.1, a: 1.0, gain: 0.4, lp: 600, curve: 'exp' },
+    { wave: 'noise', at: 1.1, dur: 0.35, a: 0.002, gain: 0.8, lp: 1800 },
+    { wave: 'sine', f: [90, 45], at: 1.1, dur: 0.9, a: 0.002, gain: 0.9, lp: 200 },
+    { wave: 'square', f: [220, 210], at: 1.15, dur: 1.2, a: 0.05, gain: 0.2, lp: 800, vib: [6, 0.4] },
+  ] },
+  shockwave: { len: 1.6, gain: 1, drive: 0.5, echo: { time: 0.15, feedback: 0.35, mix: 0.3 }, layers: [
+    { wave: 'sine', f: [110, 32], at: 0, dur: 0.9, a: 0.002, gain: 1, lp: 260 },
+    { wave: 'noise', at: 0, dur: 0.7, a: 0.002, gain: 0.7, lp: 900 },
+    { wave: 'pink', at: 0.05, dur: 1.2, a: 0.05, gain: 0.35, bp: [300, 1] },
+  ] },
+  laser: { len: 1.2, gain: 0.6, drive: 0.3, layers: [
+    { wave: 'saw', f: [2400, 600], at: 0, dur: 0.35, a: 0.002, gain: 0.5, curve: 'exp', lp: 5000 },
+    { wave: 'square', f: [180, 180], at: 0.1, dur: 1.0, a: 0.05, gain: 0.35, trem: [40, 0.5], lp: 2400 },
+    { wave: 'sine', f: [1200, 1260], at: 0.1, dur: 1.0, a: 0.05, gain: 0.25, vib: [30, 0.5] },
+  ] },
+  thunder: { len: 4, gain: 1, echo: { time: 0.43, feedback: 0.55, mix: 0.5 }, layers: [
+    { wave: 'noise', at: 0, dur: 0.25, a: 0.001, gain: 1, hp: 1200 },
+    { wave: 'noise', at: 0.05, dur: 3.2, a: 0.05, gain: 0.8, lp: 320, trem: [3, 0.6] },
+    { wave: 'sine', f: [55, 30], at: 0.05, dur: 3.0, a: 0.1, gain: 0.7, lp: 150 },
+  ] },
+  portal: { len: 3, gain: 0.7, echo: { time: 0.19, feedback: 0.45, mix: 0.4 }, layers: [
+    { wave: 'sine', f: [200, 900], at: 0, dur: 2.6, a: 0.6, gain: 0.45, vib: [7, 1.2], curve: 'exp' },
+    { wave: 'tri', f: [300, 1350], at: 0.1, dur: 2.5, a: 0.6, gain: 0.25, vib: [5, 0.8], curve: 'exp' },
+    { wave: 'pink', at: 0, dur: 2.8, a: 0.8, gain: 0.3, bp: [1800, 2], trem: [6, 0.5] },
+  ] },
+  spawn_poof: { len: 0.7, gain: 0.55, layers: [
+    { wave: 'noise', at: 0, dur: 0.35, a: 0.01, gain: 0.6, bp: [900, 1.2] },
+    { wave: 'sine', f: [300, 700], at: 0, dur: 0.2, a: 0.005, gain: 0.4, curve: 'exp' },
+  ] },
+  summon: { len: 2.4, gain: 0.8, drive: 0.3, echo: { time: 0.27, feedback: 0.45, mix: 0.4 }, layers: [
+    { wave: 'saw', f: [55, 55], at: 0, dur: 2.2, a: 0.5, gain: 0.4, lp: 500 },
+    { wave: 'saw', f: [65.4, 65.4], at: 0.15, dur: 2.0, a: 0.5, gain: 0.35, lp: 500 },
+    { wave: 'saw', f: [77.8, 77.8], at: 0.3, dur: 1.9, a: 0.5, gain: 0.3, lp: 500 },
+    { wave: 'noise', at: 1.6, dur: 0.6, a: 0.01, gain: 0.5, bp: [600, 2] },
+  ] },
+  machine_hum: { len: 4, gain: 0.5, layers: [
+    { wave: 'square', f: [60, 60], at: 0, dur: 4, a: 0.3, gain: 0.35, lp: 400, trem: [8, 0.3] },
+    { wave: 'saw', f: [120, 120], at: 0, dur: 4, a: 0.3, gain: 0.2, lp: 700 },
+    { wave: 'noise', at: 0.5, dur: 0.06, a: 0.001, gain: 0.4, bp: [2500, 3] },
+    { wave: 'noise', at: 1.5, dur: 0.06, a: 0.001, gain: 0.4, bp: [2500, 3] },
+    { wave: 'noise', at: 2.5, dur: 0.06, a: 0.001, gain: 0.4, bp: [2500, 3] },
+    { wave: 'noise', at: 3.5, dur: 0.06, a: 0.001, gain: 0.4, bp: [2500, 3] },
+  ] },
+  steam: { len: 1.6, gain: 0.5, layers: [
+    { wave: 'noise', at: 0, dur: 1.5, a: 0.02, gain: 0.7, hp: 3000 },
+    { wave: 'noise', at: 0, dur: 0.4, a: 0.005, gain: 0.4, bp: [1500, 2] },
+  ] },
+  electric_zap: { len: 0.8, gain: 0.6, drive: 0.6, layers: [
+    { wave: 'square', f: [1800, 300], at: 0, dur: 0.12, a: 0.001, gain: 0.5 },
+    { wave: 'square', f: [2200, 400], at: 0.15, dur: 0.1, a: 0.001, gain: 0.45 },
+    { wave: 'noise', at: 0, dur: 0.5, a: 0.001, gain: 0.4, hp: 4000, trem: [50, 0.8] },
+  ] },
+  victory: { len: 2.4, gain: 0.7, echo: { time: 0.17, feedback: 0.35, mix: 0.3 }, layers: [
+    { wave: 'tri', f: [523, 523], at: 0, dur: 0.22, a: 0.005, gain: 0.5 },
+    { wave: 'tri', f: [659, 659], at: 0.18, dur: 0.22, a: 0.005, gain: 0.5 },
+    { wave: 'tri', f: [784, 784], at: 0.36, dur: 0.22, a: 0.005, gain: 0.5 },
+    { wave: 'tri', f: [1046, 1046], at: 0.54, dur: 1.4, a: 0.005, gain: 0.55 },
+    { wave: 'sine', f: [1568, 1568], at: 0.54, dur: 1.2, a: 0.005, gain: 0.2 },
+    { wave: 'saw', f: [261, 261], at: 0.54, dur: 1.4, a: 0.05, gain: 0.15, lp: 1200 },
+  ] },
+  coin: { len: 0.6, gain: 0.5, layers: [
+    { wave: 'square', f: [988, 988], at: 0, dur: 0.08, a: 0.002, gain: 0.35, lp: 4000 },
+    { wave: 'square', f: [1319, 1319], at: 0.08, dur: 0.4, a: 0.002, gain: 0.35, lp: 4000 },
+  ] },
+  ice_crack: { len: 1, gain: 0.6, layers: [
+    { wave: 'noise', at: 0, dur: 0.05, a: 0.001, gain: 0.8, hp: 3000 },
+    { wave: 'noise', at: 0.09, dur: 0.04, a: 0.001, gain: 0.6, hp: 3500 },
+    { wave: 'sine', f: [3200, 2900], at: 0, dur: 0.6, a: 0.001, gain: 0.3 },
+    { wave: 'sine', f: [4700, 4500], at: 0.05, dur: 0.4, a: 0.001, gain: 0.2 },
+  ] },
+  fire_whoosh: { len: 1.4, gain: 0.7, layers: [
+    { wave: 'noise', at: 0, dur: 1.2, a: 0.15, gain: 0.7, bp: [600, 1.2], trem: [9, 0.4] },
+    { wave: 'pink', at: 0, dur: 1.3, a: 0.2, gain: 0.4, lp: 900 },
+  ] },
+  wings_flap: { len: 1, gain: 0.6, layers: [
+    { wave: 'noise', at: 0, dur: 0.18, a: 0.03, gain: 0.7, lp: 700 },
+    { wave: 'noise', at: 0.33, dur: 0.18, a: 0.03, gain: 0.65, lp: 700 },
+    { wave: 'noise', at: 0.66, dur: 0.18, a: 0.03, gain: 0.6, lp: 700 },
+  ] },
+  slime_squish: { len: 0.6, gain: 0.6, layers: [
+    { wave: 'sine', f: [240, 90], at: 0, dur: 0.25, a: 0.005, gain: 0.7, vib: [20, 2] },
+    { wave: 'noise', at: 0, dur: 0.2, a: 0.01, gain: 0.3, lp: 600 },
+  ] },
+  ghost_wail: { len: 3.5, gain: 0.55, echo: { time: 0.33, feedback: 0.55, mix: 0.5 }, layers: [
+    { wave: 'sine', f: [520, 380], at: 0, dur: 3.2, a: 0.8, gain: 0.5, vib: [5, 1.5] },
+    { wave: 'sine', f: [780, 570], at: 0.2, dur: 3.0, a: 0.9, gain: 0.2, vib: [4, 1.2] },
+    { wave: 'noise', at: 0, dur: 3.2, a: 1, gain: 0.2, bp: [2000, 8], trem: [4, 0.6] },
+  ] },
+  bell_toll: { len: 5, gain: 0.7, echo: { time: 0.47, feedback: 0.5, mix: 0.45 }, layers: [
+    { wave: 'sine', f: [196, 196], at: 0, dur: 4.6, a: 0.002, gain: 0.6 },
+    { wave: 'sine', f: [392.5, 392.5], at: 0, dur: 3.5, a: 0.002, gain: 0.35 },
+    { wave: 'sine', f: [466, 466], at: 0, dur: 2.4, a: 0.002, gain: 0.2 },
+    { wave: 'sine', f: [587, 587], at: 0, dur: 1.8, a: 0.002, gain: 0.15 },
+    { wave: 'noise', at: 0, dur: 0.04, a: 0.001, gain: 0.4, bp: [2500, 2] },
+  ] },
 });
 export const SOUND_IDS = Object.freeze(Object.keys(SOUND_PRESETS));
 

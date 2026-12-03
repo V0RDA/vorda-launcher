@@ -276,7 +276,12 @@
               <small class="mono">{c.players > 1 ? `${c.players} игрока · ` : ''}{c.record?.timeMs ? `рекорд недели ${mmss(c.record.timeMs)}${c.record.nickname ? ` (${c.record.nickname})` : ''}` : 'рекорда ещё нет'}{c.best?.timeMs ? ` · твой ${mmss(c.best.timeMs)}` : ''}</small>
               <span class="scb">
                 <button class="lnk fx tight" aria-expanded={openBoard === c.id} onclick={() => (openBoard = openBoard === c.id ? null : c.id)}><Icon name="list" size={13} />Таблица</button>
-                <button class="go fx tight" disabled={!board.enabled || challenges.busy} onclick={() => startChallenge(c)}><Icon name="play" size={13} />Начать</button>
+                {#if challenges.busy && challenges.run?.c.id === c.id && challenges.run.phase !== 'checking'}
+                  <!-- идущая попытка: отменить и освободить «Начать» (01.12: после «Закрыть Minecraft» все кнопки серели) -->
+                  <button class="lnk fx tight" onclick={() => void challenges.cancel()}><Icon name="x" size={13} />Отменить</button>
+                {:else}
+                  <button class="go fx tight" disabled={!board.enabled || challenges.busy} onclick={() => startChallenge(c)}><Icon name="play" size={13} />Начать</button>
+                {/if}
               </span>
             </span>
             <span class="scr">

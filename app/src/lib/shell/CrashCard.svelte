@@ -40,6 +40,21 @@
     st[a.id] = { s: 'undone', msg: r.message };
     sfx('back');
   }
+  // «Отправить команде»: журнал и разбор уходят в поддержку — команда видит вылеты 2.0 и отвечает в «Поддержке».
+  let sent = $state<'idle' | 'busy' | 'done' | 'error'>('idle');
+  let sentMsg = $state('');
+  async function send() {
+    sent = 'busy';
+    try {
+      await call('crash_report_send', { slug: crash.slug });
+      sent = 'done';
+      sentMsg = 'Отправлено. Ответ придёт в «Поддержку».';
+      sfx('ready');
+    } catch (e) {
+      sent = 'error';
+      sentMsg = (e as Error).message || 'Не получилось отправить.';
+    }
+  }
   function retry() {
     onclose?.();
     void app.launch(crash.slug);
@@ -71,6 +86,11 @@
     {/if}
     {#if rest.length}<button class="lnk fx tight" aria-expanded={more} onclick={() => (more = !more)}>{more ? 'Скрыть' : `Ещё способы · ${rest.length}`}</button>{/if}
     {#if floating && main}<button class="lnk fx tight" onclick={() => (onclose?.(), (ui.fix = { slug: crash.slug, fromCrash: true }))}><Icon name="wand" size={14} />Исправить с VORDA AI</button>{/if}
+    {#if sent === 'idle'}<button class="lnk fx tight" onclick={send} title="Журнал и разбор вылета уйдут команде VORDA"><Icon name="send" size={14} />Отправить команде</button>
+    {:else if sent === 'busy'}<span class="muted">Отправляем…</span>
+    {:else}<span class="res {sent === 'done' ? 'done' : 'error'}"><Icon name={sent === 'done' ? 'check' : 'alert'} size={14} />{sentMsg}</span>
+      {#if sent === 'error'}<button class="lnk fx tight" onclick={send}>Ещё раз</button>{/if}
+    {/if}
   </div>
   {#if more}
     <div class="rest">{#each rest as a (a.id)}{@render action(a, false)}{/each}</div>

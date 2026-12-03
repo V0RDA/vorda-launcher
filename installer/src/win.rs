@@ -286,6 +286,44 @@ pub fn processes_in(dir: &Path) -> Vec<u32> {
     out
 }
 
+/// Путь exe родительского процесса (кто нас запустил) — пока он ещё жив. 29.11: лаунчер 2.0.1 зовёт обновление без
+/// --root; по его пути установщик находит ту самую копию, а не ту, что записана в реестре (у кого их две).
+pub fn parent_exe() -> Option<PathBuf> {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    let me = std::process::id();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap.is_null() || snap as isize == -1 {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut parent = 0u32;
+        let mut more = Process32FirstW(snap, &mut entry) != 0;
+        while more {
+            if entry.th32ProcessID == me {
+                parent = entry.th32ParentProcessID;
+                break;
+            }
+            more = Process32NextW(snap, &mut entry) != 0;
+        }
+        CloseHandle(snap);
+        if parent == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, parent);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len) != 0;
+        CloseHandle(handle);
+        ok.then(|| PathBuf::from(from_wide(&buf[..len as usize])))
+    }
+}
+
 /// Просит процессы закрыться (WM_CLOSE окнам), ждёт до `grace`, затем завершает принудительно.
 pub fn close_processes(pids: &[u32], grace: std::time::Duration) {
     use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_TERMINATE, PROCESS_SYNCHRONIZE};

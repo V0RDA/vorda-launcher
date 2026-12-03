@@ -3,9 +3,11 @@
 // результатом сайта (время, место, награда и её статус). Если итог пришёл без результата (у сайта ещё нет маршрута
 // попытки или игрок вышел раньше) — запасной путь: перечитать испытания и таблицу недели и сравнить с тем, что было
 // до старта. Награду начисляет только сайт.
+import { untrack } from 'svelte';
 import { call, on, type ChallengeItem, type ChallengeRunState, type ChallengesBoard } from '../bridge';
 import { sfx } from '../sound/audio';
 import { wallet } from './wallet.svelte';
+import { app } from './app.svelte';
 
 export interface ChallengeResult {
   /** improved — новый личный рекорд недели; same — лучший результат не изменился (не уложился или медленнее) */
@@ -57,6 +59,7 @@ class Challenges {
   board = $state.raw<ChallengesBoard | null>(null);
   run = $state.raw<ChallengeRun | null>(null);
   #off: (() => void) | null = null;
+  #unwatch: (() => void) | null = null;
 
   async load() {
     this.board = await call('challenges_list').catch(() => this.board);
@@ -64,6 +67,8 @@ class Challenges {
   }
 
   #stop() {
+    this.#unwatch?.();
+    this.#unwatch = null;
     const off = this.#off;
     this.#off = null;
     off?.();
@@ -78,6 +83,7 @@ class Challenges {
     this.run = { phase: 'starting', c };
     sfx('launch');
     this.#stop();
+    this.#watchGame(c);
     // события ядра по этому испытанию: подготовка → игра → итог
     void on('challenge', (ev) => this.#event(c, ev)).then((off) => {
       // итог мог прийти раньше, чем подписка вернулась — тогда сразу отписаться
@@ -103,6 +109,47 @@ class Challenges {
       if (ev.result) void this.#finish(c, ev.result);
       else void this.#check(c);
     }
+  }
+
+  // 01.12 (владелец: все «Начать» серые): запуск отменили («Закрыть Minecraft») или игра закрылась, а итог от ядра
+  // не пришёл — попытка навсегда оставалась «идёт». Страховка: игра была (подготовка/запуск) и стала idle/упала —
+  // через 3 с без события ядра: шла игра — сверить результат с сайтом, не дошла до сервера — «запуск отменён».
+  #watchGame(c: ChallengeItem) {
+    let seen = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    this.#unwatch = $effect.root(() => {
+      $effect(() => {
+        const st = app.game.state;
+        if (st === 'preparing' || st === 'running') {
+          seen = true;
+          clearTimeout(timer);
+          return;
+        }
+        if (!seen) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => untrack(() => this.#gameGone(c)), 3000);
+      });
+      return () => clearTimeout(timer);
+    });
+  }
+
+  #gameGone(c: ChallengeItem) {
+    if (!this.busy || this.run?.c.id !== c.id) return;
+    const phase = this.run.phase;
+    this.#stop();
+    if (phase === 'playing') void this.#check(c);
+    else if (phase === 'starting') this.run = { phase: 'error', c, text: 'Запуск отменён — можно начать снова.' };
+  }
+
+  /** Кнопка «Отменить» у идущей попытки: закрыть игру и освободить «Начать» */
+  async cancel() {
+    const r = this.run;
+    if (!r || !this.busy) return;
+    await call('game_stop').catch(() => undefined);
+    if (this.run !== r) return;
+    this.#stop();
+    if (r.phase === 'playing') void this.#check(r.c);
+    else this.run = { phase: 'error', c: r.c, text: 'Запуск отменён — можно начать снова.' };
   }
 
   async #finish(before: ChallengeItem, r: NonNullable<ChallengeRunState['result']>) {

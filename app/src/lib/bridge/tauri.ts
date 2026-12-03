@@ -3,12 +3,16 @@
 // отклоняется русским текстом — интерфейс покажет его в тосте или пустом состоянии.
 import { clampUiScale } from '../logic/uiScale';
 import { catalogRef, parseSharedPack, shareItemRefs } from '../logic/sharedPack';
+import { friendPacks as rememberedFriendPacks, pickFriendPack, rememberFriendPack, type PackIdentity } from '../logic/friendPack';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { BridgeImpl } from './index';
 import type * as T from './types';
 import { shopTauri } from './shop-tauri';
-import { friendItems, invitesOf, lobbyOf, presenceOf } from './friends';
+import { asksOf, feedOf, friendItems, invitesOf, lobbyOf, lobbyRoomOf, mineOf, presenceOf, reactionsOf } from './friends';
+// 04.12: слушатели «Попросить приглашение» — их кормит опрос GET invites (подписка 'invite')
+const askListeners = new Set<(a: T.InviteAsk) => void>();
+const seenAsks = new Set<string>();
 import { watchTauri } from './watch-tauri';
 import { monetizeTauri } from './monetize-tauri';
 import { pulseTauri, pulseFromGame } from './pulse-tauri';
@@ -23,6 +27,9 @@ import { msStart, type MsPending } from '../logic/gameAuth';
 import { pickGenres, rankPicks, themesFromNote } from '../logic/aiPick';
 import { plural } from '../logic/text';
 import { genesisTauri } from './genesis';
+import { rememberAvatar } from '../state/avatars.svelte';
+/** Ссылка на загруженную аватарку из ответа сайта (только наш /api/avatars/<hash>.png) */
+const avatarUrlOf = (x: Record<string, unknown>) => (typeof x.avatarUrl === 'string' && /^\/api\/avatars\/[0-9a-f]{32}\.png$/.test(x.avatarUrl) ? 'https://playvorda.ru' + x.avatarUrl : null);
 
 /* ---------- Типы ядра (BRIDGE.md), только нужные поля ---------- */
 type BLoader = 'vanilla' | 'fabric' | 'forge' | 'neoforge' | 'quilt';
@@ -122,7 +129,7 @@ interface BGameEvent {
   pulse?: { lagSeconds: number; top: T.PulseModShare | null };
   since?: number;
 }
-type BFix = { type: 'set-memory'; mb: number } | { type: 'disable-mod'; file: string } | { type: 'install-dependency'; modId: string } | { type: 'reinstall-java' } | { type: 'repair' } | { type: 'open-logs' } | { type: 'tuning'; profile: 'weak' | 'auto' } | { type: 'reset-config'; path: string };
+type BFix = { type: 'set-memory'; mb: number } | { type: 'disable-mod'; file: string } | { type: 'install-dependency'; modId: string } | { type: 'reinstall-java' } | { type: 'repair' } | { type: 'open-logs' } | { type: 'tuning'; profile: 'weak' | 'auto' } | { type: 'reset-config'; path: string } | { type: 'disable-shaders' };
 interface BCrash {
   slug: string;
   at: string;
@@ -131,6 +138,49 @@ interface BCrash {
 }
 
 const call = <R>(cmd: string, args?: Record<string, unknown>) => invoke<R>(cmd, args);
+/** Рецепт своей сборки для присутствия (30.11): считается долго (Modrinth) — держим 10 минут на сборку. */
+const recipeCache = new Map<string, { at: number; recipe: Promise<Record<string, unknown> | null> }>();
+function presenceRecipe(slug: string): Promise<Record<string, unknown> | null> {
+  const hit = recipeCache.get(slug);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.recipe;
+  const recipe = call<Record<string, unknown> | null>('pack_invite_recipe', { slug }).catch(() => null);
+  recipeCache.set(slug, { at: Date.now(), recipe });
+  // 30.11: сбой (сеть до Modrinth и т. п.) не запоминаем на 10 минут — иначе друзья всё это время видят «нет сборки»
+  void recipe.then((r) => r || recipeCache.delete(slug));
+  return recipe;
+}
+/**
+ * 30.11 (скрин владельца: «У тебя нет сборки друга «Minecraft 1.21.1 · Forge»…» — «сборка сама должна ставиться»): у хозяина
+ * нет рецепта (старый лаунчер, сбой подсчёта) — но в «паспорте» сборки всегда есть версия Minecraft и загрузчик. Из них —
+ * такая же сборка без модов: для «Minecraft 1.21.1 · Forge» это и есть сборка друга.
+ */
+/** «forge-52.1.20» → «52.1.20»: гостю тот же загрузчик, что у хозяина (без версии ядро берёт свежий) */
+function loaderVersionOf(recipe: Record<string, unknown> | null | undefined): string | undefined {
+  const l = typeof recipe?.loader === 'string' ? recipe.loader : '';
+  const v = l.includes('-') ? l.slice(l.indexOf('-') + 1) : '';
+  return /^[\w.+-]{1,60}$/.test(v) ? v : undefined;
+}
+/** Сборка с тем же загрузчиком, что у хозяина; такой версии загрузчика нет (или нет связи) — свежий */
+async function createLike(name: string, minecraft: string, loader: BLoader, loaderVersion: string | undefined): Promise<BInstance> {
+  if (loaderVersion && loader !== 'vanilla') {
+    const exact = await call<BInstance>('library_create', { name, minecraft, loader, loaderVersion }).catch(() => null);
+    if (exact) return exact;
+  }
+  return call<BInstance>('library_create', { name, minecraft, loader });
+}
+/** Хозяин без «паспорта» (совсем старый лаунчер): «minecraft-1.21.1-forge-2» → Minecraft 1.21.1, Forge */
+export function identityFromSlug(slug: unknown): Record<string, unknown> | null {
+  const m = typeof slug === 'string' ? /^minecraft-(\d+\.\d+(?:\.\d+)?)(?:-(forge|fabric|neoforge|quilt))?(?:-\d+)?$/.exec(slug) : null;
+  return m ? { minecraft: m[1], loader: m[2] ?? 'vanilla' } : null;
+}
+export function recipeFromIdentity(identity: unknown): Record<string, unknown> | null {
+  const id = identity && typeof identity === 'object' ? (identity as Record<string, unknown>) : null;
+  const mc = typeof id?.minecraft === 'string' ? id.minecraft : '';
+  if (!/^(?:1\.\d{1,2}|2\d\.\d{1,2})(?:\.\d{1,2})?$/.test(mc)) return null;
+  const loader = typeof id?.loader === 'string' && /^(vanilla|(forge|fabric|neoforge|quilt)(-[\w.+-]{1,60})?)$/.test(id.loader) ? id.loader : 'vanilla';
+  const name = (typeof id?.name === 'string' && id.name.trim()) || `Minecraft ${mc}`;
+  return { name: name.slice(0, 80), minecraft: mc, loader, files: [] };
+}
 const api = <R>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', route: string, body?: object) => call<{ status: number; data: R }>('vorda_api', { method, route, body });
 const notYet = (what: string) => Promise.reject(`${what} появится в следующей версии ядра лаунчера.`);
 /* ---------- 1.5: «Исправить с VORDA AI» ----------
@@ -471,6 +521,9 @@ function fixToAction(f: BFix, slug: string): T.AiAction {
       return f.profile === 'auto'
         ? { id, kind: 'repair', title: 'Включить автонастройку', detail: 'Настройки графики под этот ПК, бэкап настроек', undoable: true, payload: { slug, fix: f } }
         : { id, kind: 'repair', title: 'Включить «Для слабых ПК»', detail: 'Дальность 8, симуляция 6, бэкап настроек', undoable: true, payload: { slug, fix: f } };
+    case 'disable-shaders':
+      // Natysik53 (03.12): игра падала при включении шейдерпака на встроенной видеокарте
+      return { id, kind: 'repair', title: 'Выключить шейдеры', detail: 'Шейдерпак останется — включить обратно можно в игре', undoable: true, payload: { slug, fix: f } };
     case 'reset-config': {
       // жалоба игрока (22.11): испорченный конфиг мода — сброс с копией <файл>.vorda-bak рядом, отменяется
       const file = f.path ? f.path.split('/').pop() : '';
@@ -790,6 +843,17 @@ const h: H = {
     const r = await call<{ name?: string }>('pack_duplicate', { slug });
     return { name: String(r?.name ?? 'Копия') };
   },
+  // 30.11: «VORDA Link» у кнопки «Играть» — настройка сборки link (on — мир сам открывается друзьям при входе)
+  async link_pack_get({ slug }) {
+    const s = await call<{ link?: string }>('library_settings', { slug });
+    return s.link === 'on' || s.link === 'off' ? s.link : 'inherit';
+  },
+  async link_pack_set({ slug, on }) {
+    await call('library_save_settings', { slug, patch: { link: on ? 'on' : 'off' } });
+    // игра этой сборки уже идёт — сразу: включили — мир откроется сам, выключили — друзья больше не войдут
+    const g = await call<{ running?: { slug?: string } | null }>('game_state').catch(() => null);
+    if (g?.running?.slug === slug) await call('link_auto_open', { on }).catch(() => null);
+  },
   async instance_settings({ slug }) {
     const s = await call<{ memoryMode: string; memoryMb: number; javaPath: string; jvmArgs: string; gameTuning: string; link: string; effect: T.Effect | 'catalog'; gameWindow?: 'inherit' | 'window' | 'fullscreen'; gameWidth?: number; gameHeight?: number }>('library_settings', { slug });
     const inst = await call<BInstance>('library_get', { slug }).catch(() => null);
@@ -799,7 +863,8 @@ const h: H = {
       jvmArgs: s.jvmArgs,
       autoTune: s.gameTuning !== 'off',
       lowPc: s.gameTuning === 'weak',
-      link: s.link !== 'off',
+      // 30.11: включён только явно (on); inherit — ещё не спрашивали (спросит окно перед первым запуском)
+      link: s.link === 'on',
       effect: s.effect === 'catalog' ? (inst?.effect ?? 'none') : s.effect,
       fullscreen: s.gameWindow === 'fullscreen' ? 'on' : s.gameWindow === 'window' ? 'off' : 'default',
       gameWidth: s.gameWidth ?? 0,
@@ -807,6 +872,8 @@ const h: H = {
     };
   },
   async instance_settings_save({ slug, settings: s }) {
+    // VORDA Link: «не спрашивали» не превращаем в «выключен» при сохранении других настроек
+    const curLink = await call<{ link?: string }>('library_settings', { slug }).then((x) => x.link).catch(() => undefined);
     await call('library_save_settings', {
       slug,
       patch: {
@@ -815,7 +882,7 @@ const h: H = {
         javaPath: s.javaPath ?? '',
         jvmArgs: s.jvmArgs,
         gameTuning: s.lowPc ? 'weak' : s.autoTune ? 'auto' : 'off',
-        link: s.link ? 'on' : 'off',
+        link: s.link ? 'on' : curLink === 'inherit' ? undefined : 'off',
         effect: s.effect,
         gameWindow: s.fullscreen === 'on' ? 'fullscreen' : s.fullscreen === 'off' ? 'window' : 'inherit',
         gameWidth: s.gameWidth,
@@ -852,7 +919,11 @@ const h: H = {
   },
   nexus_enable: ({ slug }) => call('nexus_enable', { slug }),
   nexus_choice: ({ slug, mode }) => call('nexus_choice', { slug, mode: mode ?? null }),
+  optifine_versions: ({ minecraft }) => call('optifine_versions', { minecraft }),
+  optifine_info: ({ slug }) => call('optifine_info', { slug }),
+  optifine_set: ({ slug, on, disableConflicts }) => call('optifine_set', { slug, on, disableConflicts: disableConflicts ?? false }),
   pack_identity: ({ slug }) => call('pack_identity', { slug }),
+  pack_ref: ({ slug }) => call('pack_ref', { slug }),
   boost_status: ({ slug }) => call('boost_status', { slug }),
   boost_set: ({ slug, on }) => call('boost_set', { slug: slug ?? null, on: on ?? null }),
   boost_report: ({ slug }) => call('boost_report', { slug }),
@@ -863,7 +934,9 @@ const h: H = {
     let w: unknown = world === undefined ? undefined : null;
     if (world) {
       const identity = await call<Record<string, unknown> | null>('pack_identity', { slug: world.slug }).catch(() => null);
-      w = { server: world.server, slug: world.slug, identity: identity ?? undefined };
+      // 30.11: и рецепт — друг без этой сборки по «Присоединиться» соберёт её сам (рецепт кэшируется: он ходит в Modrinth)
+      const recipe = await presenceRecipe(world.slug);
+      w = { server: world.server, slug: world.slug, identity: identity ?? undefined, ...(recipe ? { recipe } : {}) };
     }
     await api('POST', 'presence', { activity, linkGuests: linkGuests ?? null, world: w });
   },
@@ -902,8 +975,11 @@ const h: H = {
     // Своя сборка друга: такая же версия и загрузчик, моды — одним планом ядра (зависимости, проверка совместимости,
     // параллельная загрузка). Раньше — content_install по одному без зависимостей, ошибки молча пропускались.
     if (!p.minecraft || !p.loader) throw new Error('В ссылке нет версии Minecraft — попроси у друга новую ссылку.');
-    const inst = await call<BInstance>('library_create', { name: p.name, minecraft: p.minecraft, loader: fromLoader(p.loader) });
-    const jobId = await call<string>('catalog_build', { slug: inst.id, items: shareItemRefs(p.items) });
+    // 30.11 (как в 1.x): в ссылке состав с SHA-1 файлов — ставим ровно эти файлы (pack_replicate), не свежие версии проектов
+    const raw = await api<{ pack?: { kind?: string; recipe?: Record<string, unknown> } }>('GET', `pack-links/${code}`).catch(() => null);
+    const recipe = raw?.data?.pack?.kind === 'recipe' && Array.isArray(raw.data.pack.recipe?.files) && (raw.data.pack.recipe.files as unknown[]).length ? raw.data.pack.recipe : null;
+    const inst = recipe ? await createLike(p.name, p.minecraft, fromLoader(p.loader), loaderVersionOf(recipe)) : await call<BInstance>('library_create', { name: p.name, minecraft: p.minecraft, loader: fromLoader(p.loader) });
+    const jobId = recipe ? await call<string>('pack_replicate', { slug: inst.id, recipe }) : await call<string>('catalog_build', { slug: inst.id, items: shareItemRefs(p.items) });
     return { slug: inst.id, jobId, via: 'build' as const };
   },
   async instance_open_folder({ slug, folder }) {
@@ -945,6 +1021,9 @@ const h: H = {
   async instance_memory_plan({ slug }) {
     const p = await call<T.MemPlan>('memory_plan', { slug });
     return { mode: p.mode, heapMb: p.heapMb, needMb: p.needMb, maxHeapMb: p.maxHeapMb, warning: p.warning, minMb: p.minMb ?? null, source: p.source ?? 'mods' };
+  },
+  async app_update_result() {
+    return await call<T.Commands['app_update_result'][1]>('app_update_result').catch(() => null);
   },
   async app_update_restart() {
     await call('app_update_restart');
@@ -1026,7 +1105,10 @@ const h: H = {
   async friends_list() {
     // Сайт (lib/service.mjs, GET friends) отдаёт {items:[…]} — принятые и заявки вместе (status accepted / pending).
     // Раньше здесь ждали массив или {friends} — и на странице «Друзья» было пусто, хотя в профиле друзья есть (27.11).
-    const list = friendItems(await api<unknown>('GET', 'friends')).filter((f) => !f.status || f.status === 'accepted');
+    const all = friendItems(await api<unknown>('GET', 'friends'));
+    // 01.12: аватарки всех из списка (и заявок) — в общий справочник: чат, пати, приглашения берут их оттуда
+    for (const f of all) rememberAvatar(String(f.id), avatarUrlOf(f));
+    const list = all.filter((f) => !f.status || f.status === 'accepted');
     const out = list.map((f): T.Friend => {
       const pack = (f.packId ?? f.pack ?? null) as string | null;
       const presence = presenceOf(f);
@@ -1053,7 +1135,9 @@ const h: H = {
   async friend_requests() {
     // Заявки — те же items со status 'pending'; входящая — если заявку отправил он (requestedBy = его id)
     const r = await api<unknown>('GET', 'friends').catch(() => ({ status: 0, data: null }));
-    return friendItems(r)
+    const items = friendItems(r);
+    for (const x of items) rememberAvatar(String(x.id), avatarUrlOf(x));
+    return items
       .filter((x) => x.status === 'pending')
       .map((x) => ({
         id: String(x.id),
@@ -1093,17 +1177,95 @@ const h: H = {
       requestedByMe: x.requestedByMe === true,
     }));
   },
+  // 29.11: раньше уходило {to, identity} — сайт ждёт userId, адрес мира и packIdentity, приглашение отклонялось (400),
+  // а лаунчер всё равно писал «Позвали». Теперь — адрес открытого мира VORDA Link и рецепт сборки: друг без неё соберёт такую же.
   async friend_invite({ friendId, slug }) {
-    const identity = await call('pack_identity', { slug }).catch(() => null);
-    await api('POST', 'invites', { to: friendId, identity });
+    const [identity, link, recipe] = await Promise.all([
+      call<Record<string, unknown> | null>('pack_identity', { slug }).catch(() => null),
+      call<{ running: { slug: string } | null; state: { address?: string | null } }>('link_state').catch(() => null),
+      call<Record<string, unknown> | null>('pack_invite_recipe', { slug }).catch(() => null),
+    ]);
+    let address = link?.running?.slug === slug ? (link.state.address ?? null) : null;
+    // 29.11: мир ещё не открыт, но игра этой сборки идёт — откроем его друзьям сами (как кнопка «Открыть мир друзьям»)
+    if (!address && link?.running?.slug === slug) {
+      const o = await call<{ ok?: true; address?: string; error?: string }>('link_open_world', { confirm: true }).catch(() => null);
+      address = o?.ok && o.address ? o.address : null;
+      if (!address) throw new Error(o?.error ?? 'Не получилось открыть мир друзьям — зайди в одиночный мир и попробуй ещё раз.');
+    }
+    if (!address) throw new Error('Запусти эту сборку и зайди в мир — лаунчер откроет его друзьям и позовёт их.');
+    const r = await api<{ error?: string }>('POST', 'invites', { userId: friendId, address, ...(identity ? { packIdentity: identity } : {}), ...(identity && recipe ? { recipe } : {}) });
+    if (r.status >= 300) throw new Error(r.data?.error ?? 'Сайт VORDA не принял приглашение. Попробуй ещё раз.');
   },
-  async friend_join({ friendId }) {
-    const r = await api<{ server?: string; slug?: string; identity?: unknown }>('GET', `presence/${friendId}`);
-    if (!r.data?.server || !r.data.slug) throw 'Друг сейчас не в открытом мире.';
-    // 1.6: linkHost — id хозяина мира; ядро берёт гостевой тикет VORDA Link до запуска игры.
-    // «Друг уже закрыл мир», «зайти можно только в мир друга», лимит — приходят обычной ошибкой запуска.
-    await call('game_launch', { slug: r.data.slug, options: { server: r.data.server, linkHost: friendId, expectedIdentity: r.data.identity ?? undefined } });
-    return { slug: r.data.slug };
+  async invite_pack_install({ packId, recipe, name, identity, slug }) {
+    // 30.11: своя копия этого друга уже есть — досинхронизировать её с его сборкой (лишнее убрать, недостающее докачать)
+    if (slug && recipe && Array.isArray((recipe as { files?: unknown }).files)) {
+      if (!((recipe as { files: unknown[] }).files.length)) return { jobId: null, slug };
+      return { jobId: await call<string>('pack_replicate', { slug, recipe, prune: true }), slug };
+    }
+    // Сборка из каталога VORDA — по id; CurseForge/Modrinth — тот же файл; своя — моды по рецепту одним планом ядра.
+    if (packId && !/^(local|cf|mr)-/.test(packId)) {
+      return { jobId: await call<string>('install_pack', { source: { kind: 'catalog', id: packId } }), slug: null };
+    }
+    const recipe2 = recipe ?? (packId && !/^(local|cf|mr)-/.test(packId) ? null : recipeFromIdentity(identity));
+    const shared = recipe2 ? parseSharedPack('invite', { kind: 'recipe', name, recipe: recipe2 }) : null;
+    const cf = /^(cf|mr)-([a-z0-9]{1,20})$/i.exec(packId);
+    const cat = shared?.catalog ?? (cf ? { source: cf[1] === 'cf' ? 'curseforge' : 'modrinth', projectId: cf[2], fileId: null } : null);
+    if (cat && !shared?.items.length) {
+      const source = cat.source === 'curseforge' ? { kind: 'curseforge', projectId: Number(cat.projectId), fileId: cat.fileId ? Number(cat.fileId) : null } : { kind: 'modrinth', projectId: cat.projectId, versionId: cat.fileId };
+      return { jobId: await call<string>('install_pack', { source }), slug: null };
+    }
+    // 30.11: сборка друга без модов (только версия и загрузчик) — просто создаём такую же, собирать нечего
+    if (shared && !shared.items.length && !shared.manual && !shared.catalog && shared.minecraft && shared.loader) {
+      const inst = await createLike(shared.name, shared.minecraft, fromLoader(shared.loader), loaderVersionOf(recipe2));
+      const hostCatalog0 = typeof identity?.catalogId === 'string' ? identity.catalogId : '';
+      if (hostCatalog0) rememberFriendPack(hostCatalog0, inst.id);
+      return { jobId: null, slug: inst.id };
+    }
+    if (!shared || (!shared.items.length && !shared.manual)) throw new Error('Друг прислал приглашение без состава сборки. Попроси его нажать «Поделиться сборкой» и открой ссылку — лаунчер соберёт её сам.');
+    if (!shared.minecraft || !shared.loader) throw new Error('В приглашении нет версии Minecraft — попроси друга позвать ещё раз.');
+    const inst = await createLike(shared.name, shared.minecraft, fromLoader(shared.loader), loaderVersionOf(recipe2));
+    // 30.11 (как в 1.x, владелец: «сделай, чтобы работало так же, как в первом»): ровно файлы хозяина — по SHA-1 с Modrinth
+    // и по отпечатку с CurseForge (ядро: pack_replicate), а не «те же проекты свежих версий» (там Forge не пускал: mod mismatch)
+    const jobId = await call<string>('pack_replicate', { slug: inst.id, recipe: recipe2 });
+    const hostCatalog = typeof identity?.catalogId === 'string' ? identity.catalogId : '';
+    if (hostCatalog) rememberFriendPack(hostCatalog, inst.id);
+    return { jobId, slug: inst.id };
+  },
+  async friend_join({ friendId, invite }) {
+    const p = await api<{ server?: string; slug?: string; identity?: unknown; recipe?: unknown }>('GET', `presence/${friendId}`).catch(() => ({ status: 0, data: null }));
+    // 30.11 (владелец: «в старом лаунчере всё работало — посмотри»): 1.x заходил по самому приглашению — адрес мира, паспорт и
+    // рецепт сборки лежат в нём. Присутствие на сайте могло опоздать или пустовать — тогда «нет сборки» / «друг не открыл мир»,
+    // хотя приглашение полное. Теперь: адрес — из присутствия (свежий порт) или из приглашения; паспорт и рецепт — так же.
+    const pd = (p?.data ?? {}) as { server?: string; slug?: string; identity?: unknown; recipe?: unknown };
+    const r = { data: { server: pd.server || invite?.address || undefined, slug: pd.slug || '', identity: pd.identity ?? invite?.identity ?? undefined, recipe: pd.recipe ?? invite?.recipe ?? undefined } };
+    // 29.11 (владелец: «Друг сейчас не в открытом мире» — «должно быть всё автоматически»): мира нет — просим друга
+    // позвать: ему приходит сообщение, он жмёт «Позвать друзей» (мир откроется сам), у нас всплывает приглашение.
+    if (!r.data.server) {
+      const asked = await api('POST', 'messages', { to: friendId, text: 'Хочу к тебе в мир! Нажми «Позвать друзей» в лаунчере — мир откроется сам, и я сразу зайду.' }).then((x) => x.status < 300).catch(() => false);
+      throw asked ? 'Друг пока не открыл мир — попросили его позвать тебя. Как позовёт, нажми «Принять» — зайдёшь сразу.' : 'Друг сейчас не в открытом мире. Попроси его нажать «Позвать друзей» в лаунчере.';
+    }
+    // 29.11: своя сборка гостя ищется по «паспорту» (logic/friendPack.ts), а не по имени папки хозяина.
+    const want = r.data.identity && typeof r.data.identity === 'object' ? (r.data.identity as PackIdentity) : null;
+    // 30.11 (обращение №5, «r.map is not a function» у гостя): ядро отдаёт {instances: […]}, а не массив — вход к другу
+    // (по приглашению и «Присоединиться») падал здесь всегда, игра даже не запускалась.
+    const lib = await call<{ instances?: BInstance[] }>('library_list').then((s) => (Array.isArray(s?.instances) ? s.instances : [])).catch(() => [] as BInstance[]);
+    const pick = await pickFriendPack(want, r.data.slug, lib.map((i) => ({ slug: i.id, minecraft: i.minecraft, name: i.name })), (slug) => call<PackIdentity | null>('pack_identity', { slug }), rememberedFriendPacks(), (slug) => call<string[]>('pack_mods', { slug }), r.data.recipe ?? null, invite?.trust ?? null);
+    // своя копия этого друга есть, но его моды поменялись — досинхронизировать её (interface → invite_pack_install со slug)
+    if (pick?.sync) throw Object.assign(new Error('Обновляем сборку друга до его версии…'), { code: 'no_pack', pack: { identity: want, recipe: r.data.recipe ?? null, name: want?.name ?? null, slug: pick.slug } });
+    // 30.11: сборки нет — вместе с отказом отдаём, из чего её собрать (рецепт хозяина из присутствия): интерфейс соберёт и зайдёт
+    if (!pick) throw Object.assign(new Error(`У тебя нет сборки друга${want?.name ? ` «${want.name}»` : ''}. Попроси его позвать тебя — лаунчер соберёт её сам — или нажать «Поделиться сборкой».`), { code: 'no_pack', pack: { identity: want, recipe: r.data.recipe ?? recipeFromIdentity(want) ?? recipeFromIdentity(identityFromSlug(r.data.slug)), name: want?.name ?? null } });
+    // 03.12 (пати, B4): у меня уже идёт Minecraft. Та же сборка — ядро берёт гостевой тикет и просит мод VORDA Link 1.0.4+
+    // зайти без перезапуска (игрок не в мире). Другая сборка, игрок в мире, старый мод, нет ответа — `game_running`:
+    // интерфейс закрывает игру и зовёт friend_join снова (обычный запуск с входом).
+    const g = await call<{ running?: { slug?: string } | null; preparing?: unknown } | null>('game_state').catch(() => null);
+    if (g?.running || g?.preparing) {
+      const same = !g.preparing && g.running?.slug === pick.slug && !!r.data.server;
+      if (same && (await call<boolean>('game_join_running', { slug: pick.slug, server: r.data.server, linkHost: friendId }))) return { slug: pick.slug, live: true };
+      throw Object.assign(new Error('Чтобы зайти к другу, Minecraft нужно перезапустить.'), { code: 'game_running' });
+    }
+    // 1.6: linkHost — id хозяина мира; ядро берёт гостевой тикет VORDA Link до запуска игры. Строгая сверка — только у точной.
+    await call('game_launch', { slug: pick.slug, options: { server: r.data.server, linkHost: friendId, expectedIdentity: pick.exact ? want ?? undefined : undefined } });
+    return { slug: pick.slug };
   },
   async friend_report({ friendId, reason }) {
     await api('POST', 'safety/reports', { userId: friendId, reason });
@@ -1120,6 +1282,46 @@ const h: H = {
   },
   // 28.11 (проверка прода, site-release): сайт принимает ответ на приглашение как PUT invites {id, action}
   // (site/lib/service.mjs, так же game_bridge.rs). Прежний POST invites/<id> ядро отклоняло белым списком — кнопки молчали.
+  async world_guests() {
+    const l = await call<{ state?: { inWorld?: unknown } } | null>('link_state').catch(() => null);
+    return Array.isArray(l?.state?.inWorld) ? (l.state.inWorld as unknown[]).filter((n): n is string => typeof n === 'string') : [];
+  },
+  // 04.12 (friends-v2): лента друзей и «Попросить приглашение» — site/lib/friends-feed.mjs
+  async friends_feed({ before, kind, limit }) {
+    const qs = new URLSearchParams({ limit: String(Math.max(1, Math.min(30, limit ?? 20))), ...(kind && kind !== 'all' ? { kind } : {}), ...(before ? { before } : {}) });
+    const r = await api<unknown>('GET', `feed?${qs.toString()}`);
+    if (r.status >= 300) throw new Error('Лента друзей сейчас недоступна.');
+    return feedOf(r);
+  },
+  async feed_react({ id, kind, on }) {
+    const r = await api<{ reactions?: unknown; mine?: unknown; error?: string }>('POST', 'feed/react', { id, kind, on });
+    if (r.status >= 300) throw new Error((typeof r.data?.error === 'string' && r.data.error) || 'Реакция не сохранилась.');
+    return { reactions: reactionsOf(r.data?.reactions), mine: mineOf(r.data?.mine) };
+  },
+  async invite_ask({ friendId }) {
+    const r = await api<{ error?: string }>('POST', 'invites/ask', { userId: friendId }).catch(() => ({ status: 0, data: null as { error?: string } | null }));
+    if (r.status > 0 && r.status < 300) return { ok: true as const };
+    // старый сайт без invites/ask (до выкладки) — просьба уходит сообщением, как раньше в friend_join
+    if (r.status === 404 && !r.data?.error?.includes('друг')) {
+      const sent = await api('POST', 'messages', { to: friendId, text: 'Позови меня к себе в мир! Нажми «Позвать» у моего ника в «Друзьях» — приглашение придёт сразу.' }).then((x) => x.status < 300).catch(() => false);
+      if (sent) return { ok: true as const };
+    }
+    return { ok: false as const, message: (typeof r.data?.error === 'string' && r.data.error) || (r.status === 0 ? 'Нет связи с сайтом VORDA — попробуй через минуту.' : 'Не получилось попросить приглашение.') };
+  },
+  async invite_ask_dismiss({ friendId }) {
+    await api('DELETE', 'invites/ask', { userId: friendId }).catch(() => null);
+  },
+  async invites_outgoing() {
+    const r = await api<{ outgoing?: Record<string, unknown>[] }>('GET', 'invites').catch(() => null);
+    const list = Array.isArray(r?.data?.outgoing) ? r.data.outgoing : [];
+    const ok = ['pending', 'accepted', 'declined', 'expired', 'failed'] as const;
+    return list
+      .map((x) => ({ to: String(x.toUser ?? x.to_user ?? ''), status: (ok as readonly string[]).includes(String(x.status)) ? (x.status as (typeof ok)[number]) : 'expired', at: Date.parse(String(x.createdAt ?? x.created_at ?? '')) || 0 }))
+      .filter((x) => x.to && x.at);
+  },
+  async invite_fail({ id }) {
+    await api('PUT', 'invites', { id, action: 'fail' }).catch(() => null);
+  },
   async invite_answer({ id, accept }) {
     // истёкшее (410) или уже обработанное (409) приглашение не мешает зайти к другу — вход идёт через VORDA Link
     await api('PUT', 'invites', { id, action: accept ? 'accept' : 'decline' }).catch(() => null);
@@ -1132,7 +1334,25 @@ const h: H = {
     return raw.map(lobbyOf).filter((l): l is T.Lobby => !!l);
   },
   async party_join({ id }) {
-    await api('POST', `lobbies/${id}/join`);
+    const r = await api<{ error?: string }>('POST', `lobbies/${id}/join`);
+    if (r.status >= 300) throw new Error(r.data?.error ?? 'Не получилось вступить в пати.');
+  },
+  async party_lobby_mine() {
+    const r = await api<{ mine?: string | null }>('GET', 'lobbies');
+    return r.status < 300 ? (r.data?.mine ?? null) : null;
+  },
+  async party_lobby_get({ id }) {
+    const r = await api<{ lobby?: Record<string, unknown>; error?: string }>('GET', `lobbies/${encodeURIComponent(id)}`);
+    if (r.status >= 300 || !r.data?.lobby) throw new Error(r.data?.error ?? 'Пати уже закрыто.');
+    return lobbyRoomOf(r.data.lobby);
+  },
+  async party_lobby_say({ id, text }) {
+    const r = await api<{ lobby?: Record<string, unknown>; error?: string }>('POST', `lobbies/${encodeURIComponent(id)}/message`, { text });
+    if (r.status >= 300 || !r.data?.lobby) throw new Error(r.data?.error ?? 'Сообщение не отправилось.');
+    return lobbyRoomOf(r.data.lobby);
+  },
+  async party_lobby_leave({ id }) {
+    await api('POST', `lobbies/${encodeURIComponent(id)}/leave`, {});
   },
 
   async profile_get() {
@@ -1258,6 +1478,13 @@ const h: H = {
     const inst = await call<BInstance>('library_get', { slug: c.slug }).catch(() => null);
     return { slug: c.slug, packName: inst?.name ?? c.slug, title: d?.title ?? c.title, at: ts(c.at) ?? Date.now(), summary: c.title, cause: d?.explain ?? 'В журнале нет строки с явной ошибкой. «Исправить с VORDA AI» прочитает журнал целиком и предложит шаги.', fixes: (d?.actions ?? []).map((f) => fixToAction(f, c.slug)) };
   },
+  async crash_report_send({ slug }) {
+    // 29.11: до этого 2.0 не присылал команде ни одного отчёта о вылете (crash_send.rs)
+    const body = await call<Record<string, unknown> | null>('crash_report_payload', { slug });
+    if (!body) throw new Error('Отчёт о вылете уже устарел — запусти сборку и, если она снова упадёт, отправь сразу.');
+    const r = await api<{ id?: string; queued?: boolean }>('POST', 'support/crash-report', body);
+    return { id: String(r.data?.id ?? '—'), queued: !!r.data?.queued };
+  },
   async support_ticket({ subject, text, attachLogs, slug }) {
     // Сборку и хвост логов прикладываем сами — чтобы поддержке не спрашивать «какая сборка?»
     const inst = slug ? await call<BInstance>('library_get', { slug }).catch(() => null) : null;
@@ -1325,7 +1552,23 @@ const h: H = {
   party_current: () => wave3<T.Party | null>('party_current', {}, 'Пати').then(partyView).catch(() => null),
   party_create: (a) => wave3<T.Party>('party_create', a, 'Пати с друзьями').then((p) => partyView(p)!),
   party_invite: (a) => wave3<T.Party>('party_invite', a, 'Пати с друзьями').then((p) => partyView(p)!),
+  party_add_members: (a) => wave3<T.Party>('party_add_members', a, 'Пати с друзьями').then((p) => partyView(p)!),
   party_start: (a) => wave3('party_start', a, 'Пати с друзьями'),
+  // 01.12 («Поиск пати»: своё пати не видно): пати публикуется лобби сайта — ответ {lobby} в форме комнаты
+  async lobby_create(a) {
+    const r = await api<{ lobby?: Record<string, unknown>; error?: string }>('POST', 'lobbies', a);
+    if (r.status >= 300 || !r.data?.lobby) throw new Error(r.data?.error ?? 'Не получилось показать пати в «Поиске пати».');
+    return lobbyRoomOf(r.data.lobby);
+  },
+  async lobby_beat({ id, status }) {
+    const r = await api<{ lobby?: Record<string, unknown>; error?: string }>('POST', `lobbies/${encodeURIComponent(id)}/beat`, { status });
+    if (r.status === 404 || r.status === 403) return null;
+    if (r.status >= 300 || !r.data?.lobby) throw new Error(r.data?.error ?? 'Сайт VORDA не ответил.');
+    return lobbyRoomOf(r.data.lobby);
+  },
+  async lobby_close({ id }) {
+    await api('POST', `lobbies/${encodeURIComponent(id)}/leave`, {}).catch(() => null);
+  },
   party_leave: (a) => wave3('party_leave', a, 'Пати с друзьями'),
   async set_window_size({ size }) {
     await call('set_window_size', { size });
@@ -1437,18 +1680,28 @@ const ev: EvMap = {
       : () => {},
   // Приглашения от друзей (сверка с 1.x, 29.11): раньше подписка была пустой — «Позвать» доходило только в игру через Nexus.
   // Приглашение живёт 30 с (site/lib/service.mjs), поэтому опрос GET invites раз в 8 с; каждое показываем один раз.
-  // Окно скрыто (игра идёт) — не опрашиваем: там приглашение покажет Nexus.
+  // 30.11 (обращение №5): опрашиваем и при скрытом окне (игра идёт, лаунчер в трее) — раньше здесь стоял пропуск «покажет
+  // Nexus», а Nexus теперь не у всех. Скрыто — ядро мигает в панели задач и пишет приглашение в чат игры (мод VORDA Link).
   invite: async (cb) => {
     const seen = new Set<string>();
     let busy = false;
     const tick = async () => {
-      if (busy || document.hidden) return;
+      if (busy) return;
       busy = true;
       try {
-        for (const i of invitesOf(await api<unknown>('GET', 'invites').catch(() => null))) {
+        const raw = await api<unknown>('GET', 'invites').catch(() => null);
+        // 04.12: просьбы друзей позвать их (asks) — из того же ответа, без второго запроса
+        for (const a of asksOf(raw)) {
+          const k = a.from.id + ':' + a.at;
+          if (seenAsks.has(k)) continue;
+          seenAsks.add(k);
+          for (const l of askListeners) l(a);
+        }
+        for (const i of invitesOf(raw)) {
           if (seen.has(i.id)) continue;
           seen.add(i.id);
           cb(i);
+          if (document.hidden) void call('invite_notify', { nick: i.from.nick, pack: i.packName ?? null }).catch(() => null);
         }
       } finally {
         busy = false;
@@ -1457,6 +1710,10 @@ const ev: EvMap = {
     const t = setInterval(() => void tick(), 8000);
     void tick();
     return () => clearInterval(t);
+  },
+  'invite-ask': async (cb) => {
+    askListeners.add(cb);
+    return () => void askListeners.delete(cb);
   },
   notification: async () => () => {},
   'library-changed': async (cb) => listen('vorda:library-changed', () => void libraryList().then(cb)),
@@ -1494,8 +1751,11 @@ export const tauriBridge: BridgeImpl = {
     try {
       return await fn(args);
     } catch (e) {
-      // Ядро отклоняет строкой на русском — пробрасываем как есть
-      throw new Error(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e));
+      // Ядро отклоняет строкой на русском — пробрасываем как есть. 30.11 (обращение №5): и код ошибки — без него
+      // «no_pack» терялся, и гость без сборки друга получал отказ вместо сборки по рецепту из приглашения.
+      const code = e && typeof e === 'object' && typeof (e as { code?: unknown }).code === 'string' ? (e as { code: string }).code : undefined;
+      const pack = e && typeof e === 'object' && (e as { pack?: unknown }).pack ? { pack: (e as { pack: unknown }).pack } : {};
+      throw Object.assign(new Error(typeof e === 'string' ? e : e instanceof Error ? e.message : String(e)), code ? { code } : {}, pack);
     }
   },
   on: (event, cb) => (ev as unknown as Record<string, (c: (p: unknown) => void) => Promise<() => void>>)[event]?.(cb) ?? Promise.resolve(() => {}),

@@ -22,6 +22,11 @@
   import { clock } from '../logic/text';
   import { call, isTauri } from '../bridge';
   import { season } from '../state/season.svelte';
+  import { chat } from '../state/chat.svelte';
+  import { chatConcept } from '../state/chatConcept.svelte';
+  import ChatInbox from '../components/ChatInbox.svelte';
+  let inbox = $state(false);
+  let inboxBtn = $state<HTMLElement>();
 
   let { balance = null, questsLeft = 0, questsReady = 0 }: { balance?: number | null; questsLeft?: number; questsReady?: number } = $props();
 
@@ -168,6 +173,16 @@
 
   <!-- 1. Задания и уведомления — одна капсула (поиск убран по решению владельца) -->
   <div class="cap" role="group" aria-label="Быстрые действия">
+    <!-- концепция 1 (пожелание из TG): «Сообщения» — переписки с друзьями из любого экрана -->
+    {#if chatConcept.mode === '1'}
+      <span class="msgw">
+        <button bind:this={inboxBtn} class="cb fx tight" class:on={inbox} onclick={() => (inbox = !inbox)} title="Сообщения" aria-label="Сообщения" aria-expanded={inbox}>
+          <Icon name="message" size={18} />
+          {#if chat.total}<span class="badge mono">{chat.total}</span>{/if}
+        </button>
+        {#if inbox}<ChatInbox onclose={() => (inbox = false)} opener={inboxBtn} />{/if}
+      </span>
+    {/if}
     <button class="cb fx tight" class:on={ui.overlay === 'quests'} onclick={() => ui.open('quests')} title={questTitle} aria-label={questTitle}>
       <Icon name="quest" size={18} />
       {#if questsReady}<span class="badge mono gift">{questsReady}</span>{:else if questsLeft}<span class="badge mono">{questsLeft}</span>{/if}
@@ -178,6 +193,12 @@
     </button>
   </div>
 
+  <!-- Обновление скачано (владелец 29.11: «показывать на главном экране или на панели… кнопка перезапустить») -->
+  {#if app.update?.ready}
+    <button class="upd fx tight" onclick={() => app.restartForUpdate()} title="Готова версия {app.update.latest} — лаунчер перезапустится за пару секунд, сборки и миры не трогаются" aria-label="Обновить лаунчер до {app.update.latest}">
+      <Icon name="download" size={16} /><span><b>Обновление {app.update.latest}</b><em>{app.updating ? 'Ставим…' : 'Перезапустить'}</em></span>
+    </button>
+  {/if}
   <!-- 2. Ворды и помощник -->
   {#if balance !== null}
     <VordBalance {balance} onopen={() => (walletView = 'topup')} ontopup={() => (walletView = 'topup')} />
@@ -352,6 +373,10 @@
   }
 
   /* ---------- 1. Капсула быстрых действий ---------- */
+  .msgw {
+    position: relative;
+    display: inline-flex;
+  }
   .cap {
     display: flex;
     align-items: center;
@@ -424,6 +449,13 @@
   }
 
   /* ---------- 2. Ворды, VORDA+ и VORDA AI ---------- */
+  .upd { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 11px; border: 1px solid color-mix(in srgb, #5df09a 55%, transparent); background: linear-gradient(180deg, color-mix(in srgb, #5df09a 22%, transparent), color-mix(in srgb, #5df09a 8%, transparent)); color: #d9ffe8; cursor: pointer; animation: updGlow 2.4s ease-in-out infinite; }
+  .upd span { display: grid; line-height: 1.1; text-align: left; }
+  .upd b { font-size: 12px; }
+  .upd em { font-style: normal; font-size: 11px; color: #8ff5bb; }
+  .upd:hover { background: color-mix(in srgb, #5df09a 28%, transparent); }
+  @keyframes updGlow { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, #5df09a 0%, transparent); } 50% { box-shadow: 0 0 18px -2px color-mix(in srgb, #5df09a 55%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { .upd { animation: none; } }
   .vp {
     position: relative;
     display: inline-flex;

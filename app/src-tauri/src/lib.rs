@@ -7,6 +7,8 @@ pub mod compat;
 pub mod content;
 pub mod content_catalog;
 pub mod crash;
+pub mod crash_send;
+pub mod hotkey;
 pub mod fixcheck;
 pub mod credential_store;
 pub mod game;
@@ -26,6 +28,7 @@ pub mod modinstall;
 pub mod museum;
 pub mod museum_schem;
 pub mod net;
+pub mod optifine;
 pub mod packtools;
 pub mod party;
 pub mod challenge;
@@ -36,6 +39,7 @@ pub mod platform;
 pub mod prefs;
 pub mod pulse;
 pub mod redact;
+pub mod replicate;
 pub mod rights;
 pub mod runtime;
 pub mod sleep;
@@ -496,6 +500,11 @@ async fn genesis_install(core: Core_<'_>, id: String, revision: Option<u64>) -> 
         }
     };
     genesis::install(&dir, &pkg)?;
+    // Сразу докачать Runtime и Fabric API, чтобы «Играть» не ждал; не вышло — повторит запуск (game.rs) и объяснит.
+    let (root, game_dir) = (layout.root.clone(), dir.clone());
+    if let Err(e) = blocking(move || genesis::prepare_for_launch(&root, &game_dir, &Cancel::new())).await {
+        eprintln!("[VORDA] Genesis: {e}");
+    }
     core.emit("vorda:library-changed", json!({"slug": slug}));
     Ok(json!({"instance": slug, "name": format!("Genesis · {}", pkg.name), "revision": pkg.revision}))
 }
@@ -813,10 +822,12 @@ fn game_deps(core: &Arc<Core>) -> Res<game::Deps> {
         launch_id: String::new(),
         emit: Arc::new(move |e| emitter.emit("vorda:game", e.clone())),
         on_launch: Arc::new(move || {
+            hotkey::arm(true);
             on_launch.sleep.set_game(true);
             on_launch.sleep.sleep_now(sleep::Reason::Game);
         }),
         on_crash: Arc::new(move || {
+            hotkey::arm(false);
             on_crash.sleep.set_game(false);
             if let Some(w) = on_crash.window() {
                 let _ = w.unminimize();
@@ -824,7 +835,13 @@ fn game_deps(core: &Arc<Core>) -> Res<game::Deps> {
                 let _ = w.set_focus();
             }
         }),
-        on_exit: Arc::new(move || on_exit.sleep.set_game(false)),
+        on_exit: Arc::new(move || {
+            hotkey::arm(false);
+            on_exit.sleep.set_game(false);
+            if let Some(w) = on_exit.window() {
+                let _ = w.set_always_on_top(false);
+            }
+        }),
     })
 }
 
@@ -844,19 +861,34 @@ async fn game_launch(core: Core_<'_>, slug: String, options: Option<game::Launch
     Ok(())
 }
 
+// 30.11 (владелец: «кликаю «В игре» — лаунчер зависает, пока не выключу Minecraft»): команды, что берут слот игры,
+// — не в главном потоке окна. Поток журнала игры держит этот слот на каждой строке; синхронная команда ждала его
+// в UI-потоке, и всё окно стояло. Теперь ждёт фоновый поток, окно живое.
 #[tauri::command]
-fn game_cancel(core: Core_<'_>) -> bool {
-    core.game.cancel()
+async fn game_cancel(core: Core_<'_>) -> Res<bool> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.game.cancel())).await
 }
 
 #[tauri::command]
-fn game_stop(core: Core_<'_>) -> Res<bool> {
-    core.game.stop()
+async fn game_stop(core: Core_<'_>) -> Res<bool> {
+    let core = core.inner().clone();
+    blocking(move || core.game.stop()).await
+}
+
+/// 03.12 (пати, B4): гость с уже идущей сборкой друга — вход без перезапуска (гостевой тикет + мод VORDA Link 1.0.4+).
+/// false — нельзя так (другая сборка, старый мод, игрок в мире, нет ответа): интерфейс закрывает игру и запускает с входом.
+#[tauri::command]
+async fn game_join_running(core: Core_<'_>, slug: String, server: String, link_host: Option<String>) -> Res<bool> {
+    let core = core.inner().clone();
+    let root = core.layout()?.root;
+    core.game.join_running(&core.accounts, &root, &slug, &server, link_host.as_deref()).await
 }
 
 #[tauri::command]
-fn game_state(core: Core_<'_>) -> Value {
-    core.game.state()
+async fn game_state(core: Core_<'_>) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.game.state())).await
 }
 
 #[tauri::command]
@@ -886,6 +918,12 @@ fn memory_preview(core: Core_<'_>, mod_count: usize, catalog_id: Option<String>)
 async fn app_check_update(core: Core_<'_>) -> Res<updater::Status> {
     let cache = core.layout()?.root.join("cache");
     Ok(updater::check(&cache, true).await)
+}
+
+/// Итог прошлого автообновления (один раз): {ok, version, error, current} или null.
+#[tauri::command]
+fn app_update_result() -> Option<serde_json::Value> {
+    updater::take_result()
 }
 
 /// «Перезапустить»: запустить скачанный установщик (он дождётся выхода лаунчера и откроет новую версию) и выйти.
@@ -1270,8 +1308,9 @@ async fn content_install(core: Core_<'_>, slug: String, source: modinstall::ModS
 // ---------- 10. Краш-доктор ----------
 
 #[tauri::command]
-fn crash_last(core: Core_<'_>, slug: Option<String>) -> Option<Value> {
-    core.game.last_crash(slug.as_deref())
+async fn crash_last(core: Core_<'_>, slug: Option<String>) -> Res<Option<Value>> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.game.last_crash(slug.as_deref()))).await
 }
 
 /// Окно лаунчера: полный экран вкл/выкл (F11 и кнопка в интерфейсе).
@@ -1280,6 +1319,17 @@ fn set_fullscreen(window: WebviewWindow, on: Option<bool>) -> Res<bool> {
     let next = on.unwrap_or(!window.is_fullscreen().unwrap_or(false));
     window.set_fullscreen(next).map_err(|_| "Не удалось переключить полный экран.")?;
     Ok(next)
+}
+
+/// «Отправить команде» в карточке вылета: тело `support/crash-report` (crash_send.rs); шлёт интерфейс по кнопке игрока.
+#[tauri::command]
+async fn crash_report_payload(core: Core_<'_>, slug: String) -> Res<Option<Value>> {
+    let core = core.inner().clone();
+    blocking(move || {
+        let dir = library::instance_dir(&core.layout()?, &slug)?;
+        Ok(crash_send::payload(&dir, &slug, env!("CARGO_PKG_VERSION")))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1476,8 +1526,9 @@ fn game_account_remove(core: Core_<'_>, id: String) -> Res<game_accounts::View> 
 // ---------- 13. VORDA Link, Nexus, ссылки ----------
 
 #[tauri::command]
-fn link_state(core: Core_<'_>) -> Value {
-    core.game.link_state()
+async fn link_state(core: Core_<'_>) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.game.link_state())).await
 }
 
 #[tauri::command]
@@ -1493,29 +1544,69 @@ async fn link_open_world(core: Core_<'_>, confirm: bool) -> Res<Value> {
 }
 
 #[tauri::command]
-fn link_set_default(core: Core_<'_>, on: bool) -> Res<Value> {
-    let state = core.game.link_change(None, Some(on))?;
-    core.emit("vorda:link", state.clone());
-    Ok(state)
+async fn link_set_default(core: Core_<'_>, on: bool) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || {
+        let state = core.game.link_change(None, Some(on))?;
+        core.emit("vorda:link", state.clone());
+        Ok(state)
+    })
+    .await
 }
 
 #[tauri::command]
-fn link_set_pack(core: Core_<'_>, slug: String, on: Option<bool>) -> Res<Value> {
-    library::instance_dir(&core.layout()?, &slug)?;
-    let state = core.game.link_change(Some((&slug, on)), None)?;
-    core.emit("vorda:link", state.clone());
-    Ok(state)
+async fn link_set_pack(core: Core_<'_>, slug: String, on: Option<bool>) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || {
+        library::instance_dir(&core.layout()?, &slug)?;
+        let state = core.game.link_change(Some((&slug, on)), None)?;
+        core.emit("vorda:link", state.clone());
+        Ok(state)
+    })
+    .await
 }
 
 #[tauri::command]
-fn link_auto_open(core: Core_<'_>, on: bool) -> bool {
-    core.game.link_auto_open(on)
+async fn link_auto_open(core: Core_<'_>, on: bool) -> Res<bool> {
+    let core = core.inner().clone();
+    blocking(move || Ok(core.game.link_auto_open(on))).await
 }
 
 #[tauri::command]
 async fn pack_identity(core: Core_<'_>, slug: String) -> Res<Option<Value>> {
     let core = core.inner().clone();
     blocking(move || link::identity::read(&core.layout()?.root, &slug, &Cancel::new())).await
+}
+
+/// Приглашение пришло, а окно VORDA скрыто (игра идёт или лаунчер в трее; 30.11, обращение №5: раньше в это время
+/// приглашения не проверялись вовсе). Мигаем в панели задач; если идёт игра — мод VORDA Link пишет приглашение в чат
+/// (`.vorda/notice.json`, LinkClient). Текст — только наш, ник друга очищен.
+#[tauri::command]
+async fn invite_notify(core: Core_<'_>, nick: String, pack: Option<String>) -> Res<()> {
+    let clean = |s: &str, max: usize| s.chars().filter(|c| !c.is_control() && *c != '§').take(max).collect::<String>();
+    let nick = clean(&nick, 24);
+    let pack = pack.map(|p| clean(&p, 60)).filter(|p| !p.trim().is_empty());
+    if let Some(w) = core.window() {
+        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
+    }
+    if let (Some(slug), Ok(layout)) = (core.game.running_slug(), core.layout()) {
+        if let Ok(dir) = library::instance_dir(&layout, &slug) {
+            let text = match pack {
+                Some(p) => format!("{nick} зовёт тебя в свой мир «{p}». Нажми Alt+V — откроется VORDA, там «Принять»."),
+                None => format!("{nick} зовёт тебя в свой мир. Нажми Alt+V — откроется VORDA, там «Принять»."),
+            };
+            let _ = std::fs::create_dir_all(dir.join(".vorda"));
+            let _ = util::atomic_write(&dir.join(".vorda").join("notice.json"), json!({"id": util::time_ms().to_string(), "text": text}).to_string().as_bytes());
+        }
+    }
+    Ok(())
+}
+
+/// Паспорт сборки без отпечатка файлов (identity.rs → reference): быстро, для окна «Новый сервер 24/7».
+#[tauri::command]
+async fn pack_ref(core: Core_<'_>, slug: String) -> Res<Option<Value>> {
+    let core = core.inner().clone();
+    blocking(move || link::identity::reference(&core.layout()?.root, &slug)).await
 }
 
 #[tauri::command]
@@ -2299,7 +2390,7 @@ fn party_current() -> Option<Value> {
 #[tauri::command]
 async fn party_create(core: Core_<'_>, target: Value) -> Res<Value> {
     let user = core.accounts.cached_user().ok_or("Войди в аккаунт VORDA, чтобы собрать пати.")?;
-    let host = party::Member { id: user.id, nick: user.nickname, avatar: json!(user.avatar), state: "host".into() };
+    let host = party::Member { id: user.id, nick: user.nickname, game_nick: None, avatar: json!(user.avatar), state: "host".into() };
     let view = party::create(&target, host)?;
     core.emit("vorda:party", view.clone());
     Ok(view)
@@ -2319,6 +2410,7 @@ async fn party_invite(core: Core_<'_>, party_id: String, friend_ids: Vec<String>
             friend_ids.iter().any(|x| x == id).then(|| party::Member {
                 id: id.to_string(),
                 nick: f["nickname"].as_str().unwrap_or_default().to_string(),
+                game_nick: f["mc_name"].as_str().or(f["mcName"].as_str()).filter(|n| !n.is_empty()).map(str::to_string),
                 avatar: f["avatar"].clone(),
                 state: "invited".into(),
             })
@@ -2329,9 +2421,59 @@ async fn party_invite(core: Core_<'_>, party_id: String, friend_ids: Vec<String>
     Ok(view)
 }
 
+/// Участник лобби «Поиска пати» от интерфейса (state/party.svelte.ts, из ответа пульса лобби): только безопасные поля.
+fn lobby_member(m: &Value) -> Option<party::Member> {
+    let id = m["id"].as_str().filter(|s| (1..=150).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)))?;
+    let nick = util::clean_text(m["nick"].as_str().unwrap_or_default(), 40);
+    let valid_nick = |n: &&str| (3..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let avatar = m["avatar"].as_str().filter(|a| a.len() <= 20 && a.bytes().all(|b| b.is_ascii_lowercase())).map_or(Value::Null, |a| json!(a));
+    Some(party::Member { id: id.into(), nick: if nick.is_empty() { "Игрок".into() } else { nick }, game_nick: m["gameNick"].as_str().filter(valid_nick).map(str::to_string), avatar, state: "invited".into() })
+}
+
+/// 01.12 («Поиск пати»): участники опубликованного лобби — в пати. До запуска — ждут его вместе со всеми; мир уже открыт —
+/// пропуск в мир (link-host.json, мод перечитывает его сам) и приглашение сразу, дальше их ответы видит `party_follow`.
+#[tauri::command]
+async fn party_add_members(core: Core_<'_>, party_id: String, members: Vec<Value>) -> Res<Value> {
+    let members: Vec<party::Member> = members.iter().take(8).filter_map(lobby_member).filter(|m| core.accounts.cached_user().is_none_or(|u| u.id != m.id)).collect();
+    let was_settled = party::settled(&party_id);
+    let (view, now) = party::add_members(&party_id, members)?;
+    core.emit("vorda:party", view.clone());
+    if !now.is_empty() {
+        let core = core.inner().clone();
+        let slug = view["target"]["slug"].as_str().unwrap_or_default().to_string();
+        tauri::async_runtime::spawn(async move {
+            let link = core.game.link_state();
+            let Some(address) = link["state"]["address"].as_str().filter(|_| link["state"]["state"] == "open").map(str::to_string) else { return };
+            {
+                let c = core.clone();
+                let _ = blocking(move || {
+                    c.game.refresh_link_friends();
+                    Ok(())
+                })
+                .await;
+            }
+            party_send_invites(&core, &slug, &address, now).await;
+            // Прежний присмотр уже закончился (все ответили) — новый, только за ответами новых участников
+            if was_settled {
+                party_follow(core, party_id, slug, true).await;
+            }
+        });
+    }
+    Ok(view)
+}
+
 /// Запуск всем: игра хозяина с миром для друзей; когда мир открыт — приглашения каждому и ответы.
+/// 01.12: пати уже запускали, а игра хозяина закрыта — «Запустить всем снова» (party::restart) и тот же путь.
 #[tauri::command]
 async fn party_start(core: Core_<'_>, party_id: String) -> Res<()> {
+    let launched = party::current().filter(|p| p["id"] == party_id.as_str()).is_some_and(|p| p["state"] != "gathering");
+    if launched {
+        let game = core.game.clone();
+        if blocking(move || Ok(game.active())).await? {
+            return Err("Игра уже запущена — друзья получат приглашение, когда мир откроется.".into());
+        }
+        party::restart(&party_id)?;
+    }
     let (slug, world, new_world, view) = party::start(&party_id)?;
     core.emit("vorda:party", view);
     let core = core.inner().clone();
@@ -2345,14 +2487,38 @@ async fn party_start(core: Core_<'_>, party_id: String) -> Res<()> {
     tauri::async_runtime::spawn(async move {
         let _ = game.launch(deps, launch_slug, options).await;
     });
-    tauri::async_runtime::spawn(party_follow(core, party_id, slug));
+    tauri::async_runtime::spawn(party_follow(core, party_id, slug, false));
     Ok(())
 }
 
-/// Следит за пати: мир открыт → приглашения; дальше ответы друзей. До 15 минут.
-async fn party_follow(core: Arc<Core>, party_id: String, slug: String) {
+/// Приглашения пати в открытый мир: адрес, «паспорт» и рецепт сборки (друг без неё соберёт такую же).
+async fn party_send_invites(core: &Arc<Core>, slug: &str, address: &str, ids: Vec<String>) {
+    let identity = {
+        let (c, s) = (core.clone(), slug.to_string());
+        blocking(move || link::identity::read(&c.layout()?.root, &s, &Cancel::new())).await.ok().flatten()
+    };
+    // 29.11: и рецепт сборки — друг без неё соберёт её по рецепту и зайдёт («Этой сборки нет в каталоге» больше нет).
+    let recipe = match (identity.is_some(), core.layout().ok().and_then(|l| library::instance_dir(&l, slug).ok())) {
+        (true, Some(dir)) => tokio::time::timeout(std::time::Duration::from_secs(25), invite_recipe(dir)).await.ok().and_then(Result::ok).flatten(),
+        _ => None,
+    };
+    for id in ids {
+        let mut body = json!({"userId": id, "address": address});
+        if let Some(identity) = &identity {
+            body["packIdentity"] = identity.clone();
+            if let Some(recipe) = &recipe {
+                body["recipe"] = recipe.clone();
+            }
+        }
+        let _ = core.accounts.api("POST", "invites", Some(body)).await;
+    }
+}
+
+/// Следит за пати: мир открыт → приглашения; дальше ответы друзей. До 15 минут. `sent` — приглашения уже ушли
+/// (присмотр за ответами участников лобби, позванных в открытый мир).
+async fn party_follow(core: Arc<Core>, party_id: String, slug: String, sent: bool) {
     let until = util::time_ms() + 15 * 60_000;
-    let mut sent = false;
+    let mut sent = sent;
     while util::time_ms() < until && party::current().is_some_and(|p| p["id"] == party_id.as_str()) {
         tokio::time::sleep(std::time::Duration::from_secs(if sent { 5 } else { 3 })).await;
         let link = core.game.link_state();
@@ -2362,23 +2528,18 @@ async fn party_follow(core: Arc<Core>, party_id: String, slug: String) {
             let Some((_, ids, view)) = party::take_invites(&party_id, util::time_ms()) else { return };
             sent = true;
             core.emit("vorda:party", view);
-            let identity = {
-                let (c, s) = (core.clone(), slug.clone());
-                blocking(move || link::identity::read(&c.layout()?.root, &s, &Cancel::new())).await.ok().flatten()
-            };
-            for id in ids {
-                let mut body = json!({"userId": id, "address": address});
-                if let Some(identity) = &identity {
-                    body["packIdentity"] = identity.clone();
-                }
-                let _ = core.accounts.api("POST", "invites", Some(body)).await;
-            }
+            party_send_invites(&core, &slug, &address, ids).await;
             continue;
         }
         if let Ok(reply) = core.accounts.api("GET", "invites", None).await {
             if let Some(view) = party::apply_answers(&party_id, &reply.data) {
                 core.emit("vorda:party", view);
             }
+        }
+        // 30.11 (обращение №5): кто реально в мире — «В игре»; принял, но не зашёл за 4 мин — «Не смог зайти»
+        let in_world: Vec<String> = link["state"]["inWorld"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect();
+        if let Some(view) = party::apply_world(&party_id, &in_world, util::time_ms()) {
+            core.emit("vorda:party", view);
         }
         if party::settled(&party_id) {
             return;
@@ -2498,6 +2659,88 @@ async fn pack_share_recipe(core: Core_<'_>, slug: String) -> Res<Value> {
         },
         "manual": manual,
     }))
+}
+
+/// Рецепт сборки для приглашения в мир (29.11, владелец: «любая созданная человеком сборка должна работать, даже если
+/// её нет в каталоге — люди не могут зайти друг к другу»). Формат — `cleanPackRecipe` сайта (public/shared/pack-identity.mjs):
+/// сборка CurseForge/Modrinth — `catalog` (тот же файл); своя — точные моды `files` (путь, SHA-1, проект Modrinth, если
+/// нашёлся). Друг без сборки собирает её по рецепту и сразу заходит. Сборка из каталога VORDA — `null` (её ставят по id).
+/// SHA-1 модов сборки (без служебных jar) — сверка «это та же сборка, что у друга» по файлам, а не по названию (30.11).
+#[tauri::command]
+async fn pack_mods(core: Core_<'_>, slug: String) -> Res<Vec<String>> {
+    let dir = library::instance_dir(&core.inner().layout()?, &slug)?;
+    blocking(move || Ok(replicate::mods_sha1(&dir))).await
+}
+
+#[tauri::command]
+async fn pack_invite_recipe(core: Core_<'_>, slug: String) -> Res<Option<Value>> {
+    let dir = library::instance_dir(&core.inner().layout()?, &slug)?;
+    invite_recipe(dir).await
+}
+
+/// Рецепт сборки из её папки — для окна лаунчера и для приглашения из игры (Alt+V, game_bridge.rs).
+pub async fn invite_recipe(dir: std::path::PathBuf) -> Res<Option<Value>> {
+    let d = dir.clone();
+    let manifest = blocking(move || library::read_manifest(&d)).await?;
+    let minecraft = manifest.get("minecraft").and_then(Value::as_str).unwrap_or_default().to_string();
+    let loader = manifest.get("loader").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or("vanilla").to_string();
+    let name: String = manifest.get("name").and_then(Value::as_str).unwrap_or("Сборка").chars().take(60).collect();
+    if let Some(cat) = share_catalog(&manifest) {
+        return Ok(Some(json!({"name": name, "minecraft": minecraft, "loader": loader,
+            "catalog": {"source": cat["source"], "projectId": cat["projectId"], "fileId": cat["fileId"]}})));
+    }
+    if manifest.get("catalogId").and_then(Value::as_str).is_some_and(|c| !c.is_empty() && !c.starts_with("local-")) {
+        return Ok(None);
+    }
+    let files = blocking(move || {
+        let ok_name = |f: &str| f.to_ascii_lowercase().ends_with(".jar") && f.len() <= 144 && !f.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
+        let mut files = Vec::new();
+        for item in content::list(&dir, content::ContentKind::Mods).unwrap_or_default().into_iter().filter(|i| i.enabled) {
+            // свои служебные моды лаунчер ставит гостю сам (Nexus, VORDA Link, бустер)
+            let lower = item.file.to_ascii_lowercase();
+            if crate::replicate::ours(&lower) || !ok_name(&item.file) {
+                continue;
+            }
+            // 30.11 (как в 1.x): и отпечаток CurseForge — гость найдёт по нему моды, которых нет на Modrinth (FTB и т. п.)
+            if let Ok(bytes) = std::fs::read(dir.join("mods").join(&item.file)) {
+                use sha1::Digest;
+                let sha1: String = sha1::Sha1::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+                files.push((item.file, sha1, crate::replicate::cf_fingerprint(&bytes)));
+            }
+            if files.len() >= 400 {
+                break;
+            }
+        }
+        Ok(files)
+    })
+    .await?;
+    // 30.11: сборка без модов (только версия и загрузчик) — тоже рецепт: гость создаст такую же пустую и зайдёт
+    if files.is_empty() {
+        return Ok(Some(json!({"name": name, "minecraft": minecraft, "loader": loader, "files": []})));
+    }
+    let mut found: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let hashes: Vec<&String> = files.iter().map(|f| &f.1).collect();
+    for chunk in hashes.chunks(100) {
+        let request = net::client().post("https://api.modrinth.com/v2/version_files").json(&json!({"hashes": chunk, "algorithm": "sha1"})).timeout(std::time::Duration::from_secs(40));
+        let Ok(response) = request.send().await else { break };
+        if !response.status().is_success() {
+            continue;
+        }
+        let data: Value = response.json().await.unwrap_or_default();
+        for (hash, version) in data.as_object().into_iter().flatten() {
+            if let Some(project) = version["project_id"].as_str().filter(|p| (6..=12).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric())) {
+                found.insert(hash.clone(), project.to_string());
+            }
+        }
+    }
+    let files: Vec<Value> = files
+        .iter()
+        .map(|(file, sha1, cfp)| match found.get(sha1) {
+            Some(project) => json!({"path": format!("mods/{file}"), "sha1": sha1, "projectId": project}),
+            None => json!({"path": format!("mods/{file}"), "sha1": sha1, "cfp": cfp}),
+        })
+        .collect();
+    Ok(Some(json!({"name": name, "minecraft": minecraft, "loader": loader, "files": files})))
 }
 
 /// «Путеводитель»: книга квестов сборки (FTB Quests / BetterQuesting) или `null` — тогда сайт строит по цепочкам.
@@ -2793,6 +3036,9 @@ fn adopt_installer_storage(profile: &Path, config: &Path) {
 }
 
 pub fn run() {
+    // 30.11: текущая папка — не app (ярлык ставит её рабочей): иначе её наследуют помощники WebView2 и установщик,
+    // и автообновление не может заменить папку («файл лаунчера ещё занят»). Корень установки или временная папка.
+    let _ = std::env::set_current_dir(updater::install_root().unwrap_or_else(std::env::temp_dir));
     let autostart = std::env::args().any(|a| a == "--autostart");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
@@ -2861,6 +3107,25 @@ pub fn run() {
                 }));
             }
             app.manage(core.clone());
+            // Alt+V поверх игры (hotkey.rs): поднять окно VORDA поверх Minecraft или вернуть игру.
+            {
+                let c = core.clone();
+                hotkey::start(Arc::new(move || {
+                    let Some(w) = c.window() else { return };
+                    let front = w.is_focused().unwrap_or(false) && w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(true);
+                    if front {
+                        let _ = w.set_always_on_top(false);
+                        let _ = w.minimize();
+                        c.emit("vorda:overlay", json!({"open": false}));
+                    } else {
+                        let _ = w.unminimize();
+                        let _ = w.show();
+                        let _ = w.set_always_on_top(true);
+                        let _ = w.set_focus();
+                        c.emit("vorda:overlay", json!({"open": true}));
+                    }
+                }));
+            }
 
             // Каталог: кэш сразу, свежий — в фоне, если устарел.
             {
@@ -2879,7 +3144,7 @@ pub fn run() {
             {
                 let c = core.clone();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                     loop {
                         if let Ok(layout) = c.layout() {
                             let st = updater::check(&layout.root.join("cache"), false).await;
@@ -2888,7 +3153,8 @@ pub fn run() {
                                 break;
                             }
                         }
-                        tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+                        // 29.11: раз в час (было 6 ч) — выпуск доходит до игроков в тот же день
+                        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                     }
                 });
             }
@@ -2968,23 +3234,24 @@ pub fn run() {
             read_preferences, save_preferences, reset_preferences,
             storage_info, storage_choose, storage_move,
             catalog_status, catalog_refresh, catalog_query, catalog_get, catalog_recommend,
-            library_list, library_get, library_settings, library_save_settings, library_rename, library_delete, library_create,
+            invite_notify, library_list, library_get, library_settings, library_save_settings, library_rename, library_delete, library_create,
             minecraft_versions, loader_versions, open_folder, worlds_list, hosting_world_pack, hosting_world_chunk, hosting_world_drop,
             install_pack, install_cancel, installs_list,
             migrate_scan, migrate_inspect, migrate_pick_folder, migrate_start, migrate_status, migrate_cancel, migrate_discard,
-            game_launch, game_cancel, game_stop, game_state, memory_plan, memory_preview, opengl_check, app_check_update, app_update_restart, loader_version_list, library_set_loader,
+            game_launch, game_cancel, game_stop, game_join_running, game_state, memory_plan, memory_preview, opengl_check, app_check_update, app_update_restart, loader_version_list, library_set_loader,
             tuning_profiles, tuning_apply, tuning_restore,
             pack_verify, pack_repair, pack_duplicate, snapshots_list, snapshot_create, snapshot_restore, snapshot_delete,
             content_list, content_toggle, content_check, content_remove, content_add_files, content_install, content_verify, pack_optimize, pack_optimize_undo, pack_fix_plan_apply, pack_fix_plan_check, pack_fix_undo,
-            crash_last, crash_analyze, crash_fix, crash_undo, logs_read,
+            crash_last, crash_analyze, crash_report_payload, crash_fix, crash_undo, logs_read,
             account_get, account_login, account_register, account_register_confirm, account_register_resend, account_pending,
-            account_device_start, account_device_cancel, account_logout, vorda_api, genesis_install,
+            account_device_start, account_device_cancel, account_logout, vorda_api, genesis_install, app_update_result,
             game_accounts, game_account_add_offline, game_account_microsoft_start, game_account_microsoft_cancel, game_account_elyby_login, game_account_select, game_account_remove,
-            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, party_current, party_create, party_invite, party_start, party_leave, pack_share_recipe, challenge_start, challenge_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending,
+            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending,
             clips_status, clips_list, clips_settings, clips_render, clips_cancel, clips_media, clips_export, clips_reveal, clips_copy, clips_delete, clips_pin,
             download_status,
             content_catalog::catalog_search, content_catalog::catalog_project, content_catalog::catalog_sets, content_catalog::catalog_target,
-            content_catalog::catalog_plan, content_catalog::catalog_build, content_catalog::catalog_build_cancel, content_catalog::server_cores_list, content_catalog::catalog_addons, content_catalog::catalog_featured,
+            optifine::optifine_versions, optifine::optifine_info, optifine::optifine_set,
+            content_catalog::catalog_plan, content_catalog::catalog_build, content_catalog::pack_replicate, pack_mods, content_catalog::catalog_build_cancel, content_catalog::server_cores_list, content_catalog::catalog_addons, content_catalog::catalog_featured,
             museum::museum_local_list, museum::museum_local_read, museum::museum_local_rename, museum::museum_local_delete, museum::museum_textures,
             museum_schem::museum_export_schem, shots::shots_list, shots::shots_read, shots::shots_reveal, clips_publish, voice::voice_overlay,
         ])

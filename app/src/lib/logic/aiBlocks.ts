@@ -170,7 +170,7 @@ export type ActionPlan =
 
 const FOLDERS: Record<string, 'root' | 'mods' | 'saves' | 'logs' | 'screenshots' | 'config'> = { root: 'root', mods: 'mods', saves: 'saves', screenshots: 'screenshots', logs: 'logs', 'crash-reports': 'logs', 'launcher-logs': 'logs', config: 'config', resourcepacks: 'root', shaderpacks: 'root', data: 'root' };
 // Сразу из чата (через crash_fix ядра) — только то, что легко вернуть и не ставит чужой код
-const CORE_FIXES = ['disable-mod', 'enable-mod', 'snapshot', 'reset-config', 'java-auto', 'reset-jvm-args', 'change-port', 'restore-modfile', 'content-verify'];
+const CORE_FIXES = ['disable-mod', 'enable-mod', 'snapshot', 'reset-config', 'java-auto', 'reset-jvm-args', 'change-port', 'restore-modfile', 'content-verify', 'disable-shaders'];
 /** Ставят, заменяют или удаляют код в сборке (или переставляют Java): из чата — только через «Исправить с VORDA AI»:
  * там план целиком, снимок сборки на диске и «Откатить всё» после перезапуска (аудит AI: A8.2, A1) */
 const VIA_FIX_PLAN = ['install-dependency', 'update-mod', 'replace-mod-version', 'remove-mod', 'set-loader-version', 'reinstall-java'];
@@ -273,6 +273,8 @@ export function describePlan(pl: NonNullable<ActionPlan>): { title: string; text
           return { title: `Версия загрузчика ${one(f.version, 30)}`, text: `Поставим загрузчик версии ${one(f.version, 30)}`, changes: true };
         case 'reset-config':
           return { title: 'Сбросить настройки мода', text: `Вернём файл настроек ${one(f.path ?? f.file)} к стандартному — копия старого сохранится, отменить можно`, changes: true };
+        case 'disable-shaders':
+          return { title: 'Выключить шейдеры', text: 'Выключим шейдерпак сборки — он останется, включить обратно можно в игре', changes: true };
         case 'reinstall-java':
         case 'java-auto':
           return { title: 'Переставить Java', text: 'Скачаем подходящую Java для этой сборки', changes: true };

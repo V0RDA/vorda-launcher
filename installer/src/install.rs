@@ -113,6 +113,41 @@ fn probe_writable(root: &Path) -> Result<(), Problem> {
     Ok(())
 }
 
+/// Замена по файлам (когда папку app не переименовать): каждый старый файл — в `aside` (переименование работает и для
+/// занятых файлов), новый — на его место. Сбой посередине — всё, что уже уведено, возвращается обратно.
+fn swap_files(staging: &Path, app: &Path, aside: &Path) -> std::io::Result<()> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() { walk(base, &path, out)? } else { out.push(path.strip_prefix(base).unwrap_or(&path).to_path_buf()) }
+        }
+        Ok(())
+    }
+    let mut old_files = Vec::new();
+    walk(app, app, &mut old_files)?;
+    let mut moved: Vec<PathBuf> = Vec::new();
+    let undo = |moved: &[PathBuf]| for rel in moved.iter().rev() { let _ = fs::rename(aside.join(rel), app.join(rel)); };
+    for rel in &old_files {
+        let to = aside.join(rel);
+        if let Some(parent) = to.parent() { fs::create_dir_all(parent)?; }
+        if let Err(e) = fs::rename(app.join(rel), &to) { undo(&moved); return Err(e); }
+        moved.push(rel.clone());
+    }
+    let mut new_files = Vec::new();
+    walk(staging, staging, &mut new_files)?;
+    for rel in &new_files {
+        let to = app.join(rel);
+        if let Some(parent) = to.parent() { fs::create_dir_all(parent)?; }
+        if let Err(e) = fs::rename(staging.join(rel), &to) {
+            for r in &new_files { let _ = fs::remove_file(app.join(r)); }
+            undo(&moved);
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
 fn remove_dir(path: &Path) -> std::io::Result<()> {
     match fs::remove_dir_all(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -178,13 +213,26 @@ pub fn install(env: &Env, payload: &Payload, root: &Path, options: &Options, can
         let _ = fs::rename(&old, root.join(format!("app.old-{}", store::now_ms())));
     }
     let had_app = app.is_dir();
+    let mut swapped_files = false;
     if had_app {
         if let Err(e) = fs::rename(&app, &old) {
+            if !matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33)) {
+                let _ = remove_dir(&staging);
+                return Err(Problem::io("Не удалось заменить старую версию", &e));
+            }
+            // 30.11: саму папку держат (чья-то текущая папка, антивирус), но файлы в ней можно переименовать — даже
+            // запущенный exe. Старые файлы уводим в app.old-<время>, новые ставим на их место.
+            if let Err(e) = swap_files(&staging, &app, &root.join(format!("app.old-{}", store::now_ms()))) {
+                let _ = remove_dir(&staging);
+                return Err(if matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33)) { app_running("Какой-то файл лаунчера ещё занят.") } else { Problem::io("Не удалось заменить старую версию", &e) });
+            }
             let _ = remove_dir(&staging);
-            return Err(if matches!(e.raw_os_error(), Some(5) | Some(32) | Some(33)) { app_running("Какой-то файл лаунчера ещё занят.") } else { Problem::io("Не удалось заменить старую версию", &e) });
+            swapped_files = true;
         }
     }
-    if let Err(e) = fs::rename(&staging, &app) {
+    if swapped_files {
+        // новые файлы уже на месте
+    } else if let Err(e) = fs::rename(&staging, &app) {
         if had_app {
             let _ = fs::rename(&old, &app);
         }
@@ -303,6 +351,8 @@ pub fn uninstall(env: &Env, root: &Path, keep_data: bool, mut report: impl FnMut
         remove_dir(&dir).map_err(|e| Problem::new("io", "Не получилось удалить файлы", format!("{}: {}", dir.display(), human_io(&e)), Some(("retry", "Попробовать ещё раз"))))?;
     }
     let _ = fs::remove_file(root.join(layout::RECORD));
+    // Итог тихого обновления (ui.rs → write_update_result): после удаления он не нужен, папка остаётся пустой.
+    let _ = fs::remove_file(root.join("update-result.json"));
 
     let storage = store::read_storage(env);
     let mut kept = None;
@@ -559,5 +609,29 @@ mod tests {
     fn dates_are_civil() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_775), (2026, 11, 18));
+    }
+
+    /// 30.11: папку app держит чужая «текущая папка» (как помощники WebView2 и сам установщик у владельца) —
+    /// переименовать папку нельзя, а замена по файлам проходит.
+    #[test]
+    fn swap_by_files_when_folder_is_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (app, staging) = (tmp.path().join("app"), tmp.path().join("app.new"));
+        fs::create_dir_all(app.join("resources")).unwrap();
+        fs::create_dir_all(staging.join("resources")).unwrap();
+        fs::write(app.join("vorda.exe"), b"old").unwrap();
+        fs::write(app.join("resources/a.txt"), b"old").unwrap();
+        fs::write(staging.join("vorda.exe"), b"new").unwrap();
+        fs::write(staging.join("resources/a.txt"), b"new").unwrap();
+        fs::write(staging.join("resources/b.txt"), b"new").unwrap();
+        let mut holder = std::process::Command::new("cmd").args(["/c", "ping -n 6 127.0.0.1 >nul"]).current_dir(&app).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(fs::rename(&app, tmp.path().join("app.old")).is_err(), "папку держит процесс — переименовать нельзя");
+        swap_files(&staging, &app, &tmp.path().join("app.old-1")).unwrap();
+        assert_eq!(fs::read(app.join("vorda.exe")).unwrap(), b"new");
+        assert_eq!(fs::read(app.join("resources/b.txt")).unwrap(), b"new");
+        assert_eq!(fs::read(tmp.path().join("app.old-1/vorda.exe")).unwrap(), b"old");
+        let _ = holder.kill();
+        let _ = holder.wait();
     }
 }

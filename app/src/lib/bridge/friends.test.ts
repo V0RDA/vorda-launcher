@@ -47,14 +47,14 @@ describe('входящие приглашения с сайта', () => {
     const now = Date.parse('2026-11-29T10:00:00Z');
     const data = {
       incoming: [
-        { id: 'i1', status: 'pending', fromUser: 'u7', fromName: 'Миша', fromAvatar: 'fox', packName: 'Epoch', packIdentity: { catalogId: 'epoch' }, expiresAt: '2026-11-29T10:00:20Z' },
+        { id: 'i1', status: 'pending', fromUser: 'u7', fromName: 'Миша', fromAvatar: 'fox', packName: 'Epoch', packIdentity: { catalogId: 'epoch' }, address: 'playvorda.ru:25688', expiresAt: '2026-11-29T10:00:20Z' },
         { id: 'i2', status: 'pending', fromName: 'Аня', expiresAt: '2026-11-29T09:59:50Z' },
         { id: 'i3', status: 'declined', expiresAt: '2026-11-29T10:00:20Z' },
         null,
       ],
     };
     expect(invitesOf({ data }, now)).toEqual([
-      { id: 'i1', from: { id: 'u7', nick: 'Миша', avatar: 'fox' }, packId: 'epoch', packName: 'Epoch', world: null, expiresAt: Date.parse('2026-11-29T10:00:20Z') },
+      { id: 'i1', from: { id: 'u7', nick: 'Миша', avatar: 'fox' }, packId: 'epoch', packName: 'Epoch', world: null, expiresAt: Date.parse('2026-11-29T10:00:20Z'), identity: { catalogId: 'epoch' }, recipe: null, address: 'playvorda.ru:25688' },
     ]);
     expect(invitesOf(null, now)).toEqual([]);
   });

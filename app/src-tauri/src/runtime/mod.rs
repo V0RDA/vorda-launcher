@@ -481,6 +481,47 @@ mod tests {
 mod live {
     use super::*;
 
+    /// Живой стенд VORDA Link (30.11): сборка как у игрока — Minecraft + загрузчик, мод VORDA Link с сайта,
+    /// LAN-агент — и командная строка запуска в мир `e2e` в файл `launch-<имя>.json` (игру запускает сам тест-скрипт).
+    /// `VORDA_TEST_ROOT=папка VORDA_E2E=1.20.1:fabric:0.16.10 cargo test --lib live_link_stand -- --ignored --nocapture`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn live_link_stand() {
+        let root = PathBuf::from(std::env::var("VORDA_TEST_ROOT").expect("VORDA_TEST_ROOT"));
+        let spec = std::env::var("VORDA_E2E").unwrap_or_else(|_| "1.20.1:fabric:0.16.10".into());
+        let nick = std::env::var("VORDA_E2E_NICK").unwrap_or_else(|_| "VordaHost".into());
+        let parts: Vec<&str> = spec.split(':').collect();
+        let (mc, kind, ver) = (parts[0], LoaderKind::parse(parts[1]).expect("loader"), parts[2].to_string());
+        let layout = Layout::new(&root);
+        let name = format!("{mc}-{}-{nick}", kind.id());
+        let game = root.join("instances").join(&name);
+        std::fs::create_dir_all(game.join("mods")).unwrap();
+        let report = Reporter::new(|_, _, _, _, _| {});
+        let prepared = prepare(&layout, &game, mc, Some((kind, ver.clone())), false, &Cancel::new(), &report).await.unwrap();
+        let natives = mojang::extract_natives(&layout.minecraft, &prepared.resolved).unwrap();
+        let (r2, g2, mc2, spec2) = (root.clone(), game.clone(), mc.to_string(), format!("{}-{ver}", kind.id()));
+        let (link, agent) = tokio::task::spawn_blocking(move || {
+            let link = if std::env::var("VORDA_E2E_NOMOD").is_ok() { None } else { crate::link::linkmod::ensure_for_launch(&r2, &g2, &mc2, Some(&spec2), &Cancel::new()).unwrap() };
+            (link, crate::link::agent_argument(&r2, &g2, &Cancel::new()).unwrap())
+        })
+        .await
+        .unwrap();
+        println!("VORDA Link: {link:?}");
+        let uuid: String = {
+            use sha2::Digest;
+            sha2::Sha256::digest(nick.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect()
+        };
+        let auth = launch::Auth { name: nick.clone(), uuid, token: "0".into(), user_type: "legacy".into(), xuid: String::new() };
+        let world = std::env::var("VORDA_E2E_WORLD").ok();
+        let server = std::env::var("VORDA_E2E_SERVER").ok().and_then(|s| s.rsplit_once(':').map(|(h, p)| (h.to_string(), p.parse().unwrap())));
+        let options = launch::Options { heap_mb: 2048, world, server, extra_jvm: vec![agent], window: Some((854, 480)), ..Default::default() };
+        let line = launch::build(&layout, &prepared.resolved, &prepared.java, &game, &natives, &auth, &options).unwrap();
+        let env: Vec<(String, String)> = line.env.iter().map(|(k, v)| (k.clone(), v.to_string_lossy().into_owned())).collect();
+        let out = serde_json::json!({"program": line.program, "args": line.args, "cwd": line.cwd, "env": env});
+        std::fs::write(root.join(format!("launch-{name}.json")), serde_json::to_vec_pretty(&out).unwrap()).unwrap();
+        println!("{name}: готово, Java {}", prepared.java.display());
+    }
+
     /// Живая установка загрузчиков (сеть, ~1 ГБ, игра не запускается):
     /// `VORDA_TEST_ROOT=папка cargo test --lib live_loaders -- --ignored --nocapture`.
     #[tokio::test(flavor = "multi_thread")]

@@ -188,6 +188,10 @@ struct Running {
     emit: Emit,
     /// Запущено «всё равно» при fatal проверки модов: если игра дойдёт до меню — проверка ошиблась.
     forced: Option<Value>,
+    /// Игровой аккаунт этой игры — для гостевого тикета при входе к другу без перезапуска (join_running).
+    link_guest: LinkGuest,
+    /// В игре мод VORDA Link 1.0.4+: умеет зайти в мир друга по `.vorda/join.request`.
+    link_join: bool,
 }
 
 enum Slot {
@@ -276,6 +280,65 @@ fn progress_event(slug: &str, phase: &str, done: u64, total: u64, bytes: u64, by
     e
 }
 
+/// Гость VORDA Link: ник, под которым он войдёт в мир друга, и привязка игрового аккаунта для сайта. Ник сайт кладёт
+/// в тикет, ретранслятор сверяет (аудит R2-C7). Без лицензии ник всегда — ник VORDA.
+#[derive(Clone, Debug, PartialEq)]
+struct LinkGuest {
+    binding: Value,
+    nick: String,
+}
+
+impl LinkGuest {
+    fn of(kind: &str, name: &str, uuid: &str, vorda_nick: &str) -> Self {
+        let offline = !matches!(kind, "microsoft" | "elyby");
+        let binding = if offline { json!({"type": "offline"}) } else { json!({"type": kind, "name": name, "uuid": uuid}) };
+        Self { binding, nick: if offline { vorda_nick.to_string() } else { name.to_string() } }
+    }
+}
+
+/// id хозяина мира (пользователь VORDA) — безопасная строка для тела запроса link/join.
+fn valid_link_host(h: &str) -> bool {
+    (1..=80).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+}
+
+/// Гостевой тикет VORDA Link: привязка игрового аккаунта → тикет сайта (POST link/join) → ретранслятор, который
+/// с этого IP пускает в мир друга. Ответ — адрес мира на ретрансляторе. Общий для запуска с входом (`launch`) и
+/// входа в уже идущую игру (`join_running`, 03.12).
+async fn guest_ticket(accounts: &Accounts, guest: &LinkGuest, host_id: &str, cancel: &Cancel) -> Res<link::JoinTarget> {
+    // Сначала — привязка игрового аккаунта (account/minecraft), иначе сайт ответит 409 link_nick_mismatch:
+    // интерфейс шлёт её после входа без ожидания и мог не успеть.
+    let _ = accounts.api("POST", "account/minecraft", Some(guest.binding.clone())).await;
+    // Тикет действует только с одного IP (A-15): «уже использован с другого адреса» (сменилась сеть,
+    // VPN) — новый тикет и ещё одна попытка.
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let reply = accounts.api("POST", "link/join", Some(json!({"hostId": host_id, "nick": guest.nick}))).await?;
+        if reply.status != 200 {
+            let text = match reply.data["code"].as_str() {
+                Some("link_nick_mismatch") => Some("Игровой аккаунт не совпадает с привязкой в профиле VORDA. Выбери аккаунт в меню профиля ещё раз и повтори вход.".to_string()),
+                Some("link_nick_taken") => Some("Под этим ником в мире друга уже кто-то есть. Зайди с другого аккаунта или попроси друга проверить список игроков.".to_string()),
+                _ => reply.data["error"].as_str().map(|t| util::clean_text(t, 300)).filter(|t| !t.is_empty()),
+            };
+            return Err(text.unwrap_or_else(|| format!("Сайт VORDA не пустил в мир друга (HTTP {}).", reply.status)));
+        }
+        let ticket = reply.data["ticket"].as_str().unwrap_or_default().to_string();
+        let relay_host = reply.data["host"].as_str().unwrap_or("playvorda.ru").to_string();
+        let relay_port = reply.data["port"].as_u64().unwrap_or(25600);
+        let c = cancel.clone();
+        match tokio::task::spawn_blocking(move || link::join::present_guest_ticket(&ticket, &relay_host, relay_port, &c))
+            .await
+            .map_err(|_| "Подключение прервалось.")?
+        {
+            Err(error) if attempt == 1 && link::join::ticket_used_elsewhere(&error) => continue,
+            other => return other,
+        }
+    }
+}
+
+/// Сколько ждать ответа мода на `.vorda/join.request`: мод читает запрос раз в полсекунды, но игра может подвисать.
+const JOIN_RUNNING_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 impl Game {
     pub fn new(profile: &Path) -> Self {
         let link_path = profile.join("link-prefs.json");
@@ -355,6 +418,42 @@ impl Game {
         #[cfg(unix)]
         crate::platform::process::terminate(running.pid)?;
         Ok(true)
+    }
+
+    /// 03.12 (пати, B4): у гостя уже идёт эта сборка — войти к другу без перезапуска Minecraft. Гостевой тикет (как при
+    /// запуске), мир друга отвечает — и мод VORDA Link 1.0.4+ по `.vorda/join.request` заходит сам, если игрок не в мире.
+    /// `Ok(false)` — так нельзя (другая сборка, старый мод, игрок в мире, мод не ответил за 15 с): интерфейс закрывает
+    /// игру и запускает её с входом, как раньше. Ошибки тикета и «мир не отвечает» — как при запуске (перезапуск не поможет).
+    pub async fn join_running(&self, accounts: &Accounts, root: &Path, slug: &str, server: &str, link_host: Option<&str>) -> Res<bool> {
+        let ready = match &*self.lock() {
+            Slot::Running(r) if r.slug == slug && !r.exited && !r.stopped && r.link_join => Some((r.dir.clone(), r.link_guest.clone(), r.since)),
+            _ => None,
+        };
+        let Some((dir, guest, since)) = ready else { return Ok(false) };
+        let Ok(mut target) = link::JoinTarget::parse(server) else { return Ok(false) };
+        let cancel = Cancel::new();
+        if let Some(host_id) = link_host.filter(|h| valid_link_host(h)) {
+            target = guest_ticket(accounts, &guest, host_id, &cancel).await?;
+        }
+        let _ = target.save_to_servers(&dir);
+        let c = cancel.clone();
+        tokio::task::spawn_blocking(move || target.wait_until_ready(&c)).await.map_err(|_| "Подключение прервалось.")??;
+        let address = target.address();
+        let (this, root, d, a) = (self.clone(), root.to_path_buf(), dir.clone(), address.clone());
+        let joined = tokio::task::spawn_blocking(move || {
+            link::host::ask_mod_to_join(&root, &d, &a, JOIN_RUNNING_WAIT, || this.running_since() == Some(since))
+        })
+        .await
+        .map_err(|_| "Подключение прервалось.")?;
+        log_line(&dir, &format!("[VORDA] VORDA Link: вход к другу без перезапуска игры — {}", if joined { "мод заходит" } else { "не вышло, игра будет перезапущена" }));
+        if joined {
+            if let Slot::Running(r) = &mut *self.lock() {
+                if r.since == since {
+                    r.server = Some(address);
+                }
+            }
+        }
+        Ok(joined)
     }
 
     /// Последний краш — только этой сборки (если указана) и только свежий (30 минут).
@@ -462,7 +561,13 @@ impl Game {
         // OpenGL — до скачивания гигабайтов: в RDP, на базовом драйвере Microsoft и в ВМ игра не стартует.
         let gl = tokio::task::spawn_blocking(crate::gl_check::info).await.map_err(|_| "Проверка видеокарты прервалась.")?;
         let gl_verdict = gl.verdict(&minecraft);
-        if let (Err(reason), false) = (&gl_verdict, options.dry_run) {
+        // 30.11: VORDA_SOFTWARE_GL=1 — игрок (или поддержка) поставил программный OpenGL сам (Mesa llvmpipe рядом с Java,
+        // -Dorg.lwjgl.opengl.libname=…) и знает, что будет медленно. Проверка самого лаунчера видит только системный OpenGL.
+        let forced = std::env::var("VORDA_SOFTWARE_GL").is_ok_and(|v| v.trim() == "1");
+        if forced && gl_verdict.is_err() {
+            log_line(&dir, "[VORDA] OpenGL: проверка пропущена (VORDA_SOFTWARE_GL=1) — игра на программном OpenGL");
+        }
+        if let (Err(reason), false, false) = (&gl_verdict, options.dry_run, forced) {
             return Err(format!("{GL_PREFIX}{reason}"));
         }
 
@@ -529,6 +634,11 @@ impl Game {
             emit2(&progress_event(&slug2, phase.id(), done, total, bytes, bytes_total));
         });
         let prepared = runtime::prepare(&layout, &dir, &minecraft, loader.clone(), false, cancel, &reporter).await?;
+        // OptiFine (optifine.rs): мод — вернуть jar, если его стёрли; «Minecraft + OptiFine» — собрать и запустить его профиль.
+        let (prepared, of_note) = crate::optifine::for_launch(&layout, &dir, prepared, cancel).await?;
+        if let Some(note) = of_note {
+            log_line(&dir, &note);
+        }
         cancel.check()?;
 
         // Моды VORDA, автонастройка, память.
@@ -564,9 +674,34 @@ impl Game {
             log_line(&dir, &format!("[VORDA] Nexus: ошибка подготовки — {e}"));
             None
         });
+        // VORDA Link (30.11): обязательный мод во всех сборках с загрузчиком — сам открывает мир приглашённым друзьям
+        // (127.0.0.1 + ретранслятор, без портов), пускает только их. Нет сборки под версию — мир откроет LAN-агент.
+        let link_mod = {
+            let (root, d, mc, spec, c) = (layout.root.clone(), dir.clone(), minecraft.clone(), loader_spec.clone(), cancel.clone());
+            tokio::task::spawn_blocking(move || link::linkmod::ensure_for_launch(&root, &d, &mc, spec.as_deref(), &c)).await.map_err(|_| "Подготовка VORDA Link прервалась.")?
+        };
+        let link_mod = link_mod.unwrap_or_else(|e| {
+            log_line(&dir, &format!("[VORDA] VORDA Link: ошибка подготовки — {e}"));
+            None
+        });
+        match &link_mod {
+            Some(m) => log_line(&dir, &format!("[VORDA] VORDA Link: мод на месте{} ({})", if m.version.is_empty() { String::new() } else { format!(" {}", m.version) }, m.source)),
+            None if loader_spec.is_some() => log_line(&dir, "[VORDA] VORDA Link: для этой версии мода нет — мир откроет агент VORDA (друзья заходят и без лицензии, только по приглашению через ретранслятор)"),
+            None => {}
+        }
         // VORDA Genesis: есть проекты в сборке — jar Runtime в mods/ (genesis.rs); нет проектов — его там нет.
-        if let Err(e) = crate::genesis::ensure_runtime(&layout.root, &dir) {
+        // 29.11: Runtime скачивается с сайта и ставится Fabric API; проекты есть, а Runtime нет — запуск не идёт
+        // (раньше игра открывалась пустой, и игрок не понимал, почему мода нет).
+        let genesis_projects = !crate::genesis::projects(&dir).is_empty();
+        let genesis_ready = {
+            let (root, d, c) = (layout.root.clone(), dir.clone(), cancel.clone());
+            tokio::task::spawn_blocking(move || crate::genesis::prepare_for_launch(&root, &d, &c)).await.map_err(|_| "Подготовка VORDA Genesis прервалась.")?
+        };
+        if let Err(e) = genesis_ready {
             log_line(&dir, &format!("[VORDA] Genesis: {e}"));
+            if genesis_projects {
+                return Err(e);
+            }
         }
         // Образ из Мастерской — в сборку с Nexus, свежий на каждый запуск. Сначала — права по сайту (аудит R2-6):
         // сохранённый файл можно поправить руками. Нет сети — образ как сохранён в последний раз.
@@ -686,48 +821,20 @@ impl Game {
                 return Err("Сборка отличается от сборки друга. Установи ту же версию из Библиотеки.".into());
             }
         }
+        // Под каким игровым аккаунтом идёт эта игра — для гостевого тикета сейчас и для входа без перезапуска позже.
+        let link_guest = LinkGuest::of(&player.kind, &player.name, &player.uuid, &vorda.nickname);
         if let Some(mut target) = target {
             self.set_phase("launch", 0, 0)?;
             // Гостевой тикет: ретранслятор пускает в мир друга только IP, предъявивший подписанный сайтом пропуск.
-            if let Some(host_id) = options.link_host.as_deref().filter(|h| (1..=80).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))) {
-                // Ник, под которым гость войдёт в игру: сайт кладёт его в тикет, ретранслятор сверяет (аудит R2-C7).
-                // Сначала — привязка игрового аккаунта (account/minecraft), иначе сайт ответит 409 link_nick_mismatch:
-                // интерфейс шлёт её после входа без ожидания и мог не успеть. Без лицензии ник всегда — ник VORDA.
-                let offline = !matches!(player.kind.as_str(), "microsoft" | "elyby");
-                let binding = if offline { json!({"type": "offline"}) } else { json!({"type": player.kind, "name": player.name, "uuid": player.uuid}) };
-                let _ = deps.accounts.api("POST", "account/minecraft", Some(binding)).await;
-                let nick = if offline { vorda.nickname.clone() } else { player.name.clone() };
-                // Тикет действует только с одного IP (A-15): «уже использован с другого адреса» (сменилась сеть,
-                // VPN) — новый тикет и ещё одна попытка.
-                let mut attempt = 0;
-                target = loop {
-                    attempt += 1;
-                    let reply = deps.accounts.api("POST", "link/join", Some(json!({"hostId": host_id, "nick": nick}))).await?;
-                    if reply.status != 200 {
-                        let text = match reply.data["code"].as_str() {
-                            Some("link_nick_mismatch") => Some("Игровой аккаунт не совпадает с привязкой в профиле VORDA. Выбери аккаунт в меню профиля ещё раз и повтори вход.".to_string()),
-                            Some("link_nick_taken") => Some("Под этим ником в мире друга уже кто-то есть. Зайди с другого аккаунта или попроси друга проверить список игроков.".to_string()),
-                            _ => reply.data["error"].as_str().map(|t| util::clean_text(t, 300)).filter(|t| !t.is_empty()),
-                        };
-                        return Err(text.unwrap_or_else(|| format!("Сайт VORDA не пустил в мир друга (HTTP {}).", reply.status)));
-                    }
-                    let ticket = reply.data["ticket"].as_str().unwrap_or_default().to_string();
-                    let relay_host = reply.data["host"].as_str().unwrap_or("playvorda.ru").to_string();
-                    let relay_port = reply.data["port"].as_u64().unwrap_or(25600);
-                    let c = cancel.clone();
-                    match tokio::task::spawn_blocking(move || link::join::present_guest_ticket(&ticket, &relay_host, relay_port, &c))
-                        .await
-                        .map_err(|_| "Подключение прервалось.")?
-                    {
-                        Err(error) if attempt == 1 && link::join::ticket_used_elsewhere(&error) => continue,
-                        other => break other?,
-                    }
-                };
+            if let Some(host_id) = options.link_host.as_deref().filter(|h| valid_link_host(h)) {
+                target = guest_ticket(&deps.accounts, &link_guest, host_id, &cancel).await?;
             }
             let _ = target.save_to_servers(&dir);
             let c = cancel.clone();
             tokio::task::spawn_blocking(move || target.wait_until_ready(&c)).await.map_err(|_| "Подключение прервалось.")??;
-            let args = target.launch_arguments(&minecraft, nexus.as_ref().is_some_and(|n| n.deferred_link_join))?;
+            // 30.11 (владелец: «нажал войти — ничего не вошло, зашёл сам через «Сетевую игру»»): вход отдавался VORDA Nexus
+            // (-Dvorda.linkJoin, 1.20.1), а тот не заходил. Теперь всегда — быстрый вход самой игры, как у всех версий 1.20+.
+            let args = target.launch_arguments(&minecraft, false)?;
             options_launch.extra_jvm.extend(args.jvm_arguments);
             options_launch.extra_game.extend(args.game_arguments);
             joined = Some(target.address());
@@ -843,18 +950,24 @@ impl Game {
             eligible,
             agent,
             joined.clone(),
-            eligible && (options.open_world || deps.prefs.auto_open_world),
+            // 30.11 (владелец: «галочка VORDA Link у кнопки Играть»): включён у сборки — мир сам открывается друзьям при входе
+            eligible && (options.open_world || deps.prefs.auto_open_world || settings.link == "on"),
         );
         let mut host = host;
         // Друзей без лицензии (link-host.json) пускаем только в сборки с Nexus 1.1.1+: без мода мир слушает все
         // интерфейсы, и сосед по сети вошёл бы под ником друга. Без Nexus — ванилла с проверкой лицензии.
-        host.offline_friends = nexus.as_ref().is_some_and(|n| n.link_policy);
+        // 30.11 (владелец: «чтобы на всех версиях работал Link без лицензии»): друзья без лицензии — во всех сборках. Где нет
+        // мода VORDA Link, лицензию на время приглашения выключает LAN-агент (.vorda/link-host.json), а ник и IP гостя сверяет
+        // ретранслятор по тикету сайта — чужие через VORDA Link не войдут. Как было в 1.x, до аудита 19.11.
+        let _ = &link_mod;
+        host.offline_friends = true;
         host.game_nick = player.name.clone();
         // Кроссплей Java ↔ Bedrock: ванилла. 26.3 Geyser переводит сам, другие релизы — через ViaProxy на шлюзе VORDA;
         // решает ретранслятор (без ViaProxy мир откроется как обычно, адреса Bedrock не будет).
         host.crossplay = (loader_spec.is_none() && link::host::crossplay_version(&minecraft)).then(|| minecraft.clone());
         // Без Nexus друзья заходят только с лицензией — предложим добавить его, если сборка подходит.
-        host.nexus_offer = eligible && !host.offline_friends && !conflict && link::nexus::status(&dir, &minecraft, loader_spec.as_deref()).supported;
+        // 30.11: друзей без лицензии пускает мод VORDA Link (он есть везде, где был Nexus) — «Добавить Nexus» больше не предлагаем.
+        host.nexus_offer = false;
         {
             let mut slot = self.lock();
             if !matches!(&*slot, Slot::Preparing { cancel, .. } if !cancel.is_canceled()) {
@@ -880,6 +993,8 @@ impl Game {
                 dir: dir.clone(),
                 emit: emit.clone(),
                 forced: (verified["verdict"] == "fatal").then(|| verified["issues"].clone()),
+                link_guest: link_guest.clone(),
+                link_join: link_mod.as_ref().is_some_and(|m| link::linkmod::joins_running(&m.version)),
                 server: joined.clone(),
                 lan: None,
                 identity: identity.ok().flatten(),
@@ -988,9 +1103,10 @@ impl Game {
                 let _ = reader.join();
             }
             let code = status.ok().and_then(|s| s.code()).unwrap_or(-1);
-            let (stopped, learned) = {
+            let (stopped, learned, reached_menu) = {
                 let mut slot = game.lock();
                 let stopped = matches!(&*slot, Slot::Running(r) if r.stopped);
+                let reached_menu = matches!(&*slot, Slot::Running(r) if r.menu);
                 let learned = match &*slot {
                     Slot::Running(r) if r.menu => r.forced.clone(),
                     _ => None,
@@ -1001,7 +1117,7 @@ impl Game {
                 }
                 *slot = Slot::Idle;
                 drop(child);
-                (stopped, learned)
+                (stopped, learned, reached_menu)
             };
             // Самообучение: сборка с fatal дошла до главного меню — снимаем вердикт для этой конфигурации.
             if let Some(issues) = learned {
@@ -1013,7 +1129,9 @@ impl Game {
             let _ = layout2;
             // Бустер: убрать копии, записать замер Nexus, при краше или падении FPS — выключить для сборки.
             let crashed = crate::crash::find_crash(&dir2, since, code, stopped).is_some();
-            crate::boost::after_exit(&dir2, since, crashed);
+            // Зависла на загрузке (до меню не дошла, шла дольше 2 мин) — тоже повод выключить бустер.
+            let stuck = !reached_menu && ran >= crate::boost::STUCK_AFTER_MS;
+            crate::boost::after_exit_with(&dir2, since, crashed, stuck);
             // Пульс: отчёт Nexus → история сессий; лаги → карточка после игры (docs/features/pulse.md).
             let pulse = crate::pulse::after_exit(&dir2, since);
             let crash = crate::crash::find_crash(&dir2, since, code, stopped).map(|found| {
@@ -1122,6 +1240,13 @@ impl Game {
             }
         }
         value
+    }
+
+    /// 01.12: в пати вступил участник лобби, а мир уже открыт — переписать пропуск в мир (link-host.json).
+    pub fn refresh_link_friends(&self) {
+        if let Slot::Running(r) = &*self.lock() {
+            r.host.refresh_friends();
+        }
     }
 
     pub fn link_change(&self, pack: Option<(&str, Option<bool>)>, default: Option<bool>) -> Res<Value> {
@@ -1321,9 +1446,19 @@ fn build_crash_report(
     let mut diagnoses = crate::crash::analyze(&text, &ctx);
     changed_mod_first(dir, &mut diagnoses);
     resolve_broken_config(dir, &text, &mut diagnoses);
+    // «Выключить шейдеры» — только если они в сборке включены, иначе кнопка ничего не сделает.
+    if !crate::maintenance::shaders_on(dir) {
+        for d in diagnoses.iter_mut() {
+            d.actions.retain(|a| *a != crate::crash::FixAction::DisableShaders);
+        }
+    }
     // L11: без «Причину определить не удалось» — что известно по коду выхода и действие, которое поможет.
     if diagnoses.is_empty() {
-        diagnoses.push(crate::crash::fallback(found.kind, code, &text, &ctx));
+        let mut d = crate::crash::fallback(found.kind, code, &text, &ctx);
+        if !crate::maintenance::shaders_on(dir) {
+            d.actions.retain(|a| *a != crate::crash::FixAction::DisableShaders);
+        }
+        diagnoses.push(d);
     }
     let name = library::read_manifest(dir).ok().and_then(|m| m.get("name").and_then(Value::as_str).map(str::to_owned));
     // Хвост журнала запуска (для кода ≠ 0 без отчёта о краше причина часто только там).

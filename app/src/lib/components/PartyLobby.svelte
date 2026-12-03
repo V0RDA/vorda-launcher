@@ -4,6 +4,7 @@
   import Icon from '../icons/Icon.svelte';
   import Avatar from './Avatar.svelte';
   import GenCover from './GenCover.svelte';
+  import Switch from './Switch.svelte';
   import { party } from '../state/party.svelte';
   import { packCovers } from '../state/packCovers.svelte';
   import type { PartyMember } from '../bridge';
@@ -17,16 +18,23 @@
   const p = $derived(party.current!);
   // Поток ядра (party.rs): друзья в пати → «Запустить» → игра открывает мир → приглашение каждому (оно живёт 30 с,
   // поэтому раньше не шлём) → ответы. Подпись «позван» зависит от того, где сейчас пати.
-  const STATE: Record<PartyMember['state'], string> = { host: 'Хост', invited: 'Ждём ответа', joined: 'Принял, заходит', ready: 'В игре', declined: 'Не придёт' };
+  // 30.11 (обращение №5): «Принял, заходит» висело вечно — теперь «В мире», когда друг правда зашёл, и «Не смог зайти»,
+  // если за 4 минуты его нет в мире (ядро: party.rs apply_world по строкам «… joined the game»)
+  const STATE: Record<PartyMember['state'], string> = { host: 'Хост', invited: 'Ждём ответа', joined: 'Принял, заходит', ready: 'В мире', stuck: 'Не смог зайти', declined: 'Не придёт' };
   const label = (m: PartyMember) => (m.state !== 'invited' ? STATE[m.state] : p.state === 'gathering' ? 'Позовём при запуске' : p.state === 'starting' ? 'Ждёт, пока мир откроется' : 'Ждём ответа');
-  const ready = $derived(p.members.filter((m) => m.state === 'ready' || m.state === 'joined').length);
+  const ready = $derived(p.members.filter((m) => m.state === 'ready').length);
   const waiting = $derived(p.members.filter((m) => m.state === 'invited').length);
   const installing = $derived(p.members.filter((m) => m.state === 'joined').length);
   const guests = $derived(p.members.filter((m) => m.state !== 'host' && m.state !== 'declined').length);
+  const stuck = $derived(p.members.filter((m) => m.state === 'stuck').length);
   const where = $derived(p.target.kind === 'world' ? `Мир «${p.target.worldName}»` : p.target.kind === 'new_world' ? `Новый мир «${p.target.worldName}»` : 'Мир выберете в игре');
   const cover = $derived(packCovers.of(p.target.slug));
+  // 01.12: пати уже запускали, а игра хоста закрыта — «Запустить всем снова» (ядро: party_start → party::restart)
+  const again = $derived(p.state !== 'gathering' && party.canStart);
   const stage = $derived(
-    p.state === 'gathering'
+    again
+      ? 'Игра закрыта — можно запустить всем снова'
+      : p.state === 'gathering'
       ? guests
         ? `Друзей в пати: ${guests} — жми «Запустить»`
         : 'Позови друзей'
@@ -36,7 +44,9 @@
           ? `Приглашения ушли — ждём ответа: ${waiting}`
           : installing
             ? `Заходят: ${installing}`
-            : 'Вы в игре',
+            : stuck
+              ? `Не смог зайти: ${stuck} — позови ещё раз или напиши другу`
+              : 'Вы в игре',
   );
 </script>
 
@@ -59,7 +69,7 @@
   <ul class="mem">
     {#each p.members as m (m.id)}
       <li class="m {m.state}">
-        <span class="ma"><Avatar id={m.avatar} size={44} ring={m.state === 'ready' || m.state === 'host' ? 'ok' : null} />
+        <span class="ma"><Avatar id={m.avatar} user={m.id} size={44} ring={m.state === 'ready' || m.state === 'host' ? 'ok' : null} />
           {#if m.state === 'invited' && p.state !== 'gathering'}<i class="spin" aria-hidden="true"></i>{:else if m.state === 'ready' || m.state === 'host' || m.state === 'joined'}<span class="ok"><Icon name="check" size={11} /></span>{/if}
         </span>
         <b>{m.nick}</b>
@@ -71,14 +81,19 @@
     </li>
   </ul>
 
+  <!-- 01.12: пати — лобби «Поиска пати» (сайт), кто вступит — сразу в пати; выключить — только позванные друзья -->
+  <div class="vis">
+    <Switch checked={party.visible} label="Видно в «Поиске пати»" hint={!party.visible ? 'Скрыто — зайдут только друзья, которых ты позовёшь' : party.lobbyId ? 'Кто вступит в пати из «Поиска пати» — сразу окажется здесь' : 'Публикуем…'} onchange={(v) => party.setVisible(v)} />
+  </div>
+
   <div class="foot">
     <button class="btn ghost fx tight" onclick={() => party.leave()}>Распустить</button>
     <!-- Голос пати: хост звонит всем, кто не отказался; участники пати — друзья хоста, между собой могут и не дружить -->
     {#if V && guests}
       <button class="btn glass fx tight" disabled={V.voice.inRoom || V.voice.busy} onclick={() => V?.voice.call(p.members.filter((m) => m.state !== 'host' && m.state !== 'declined').map((m) => m.id))}><Icon name="phone" size={16} />{V.voice.inRoom ? 'Голос идёт' : 'Голос пати'}</button>
     {/if}
-    <span class="muted">{p.state === 'gathering' ? 'Приглашения уйдут, когда мир откроется' : 'Друг принял приглашение'}</span>
-    <button class="btn big primary fx" disabled={p.state !== 'gathering'} onclick={() => party.start()}><Icon name="play" />{guests ? `Запустить всем (${guests + 1})` : 'Запустить'}</button>
+    <span class="muted">{again ? 'Друзья получат приглашение снова, когда мир откроется' : p.state === 'gathering' ? 'Приглашения уйдут, когда мир откроется' : stuck ? 'Друг принял, но не зашёл — у него ошибка' : ready ? 'Друзья в мире' : 'Ждём друзей'}</span>
+    <button class="btn big primary fx" disabled={!party.canStart} onclick={() => party.start()}><Icon name="play" />{again ? (guests ? 'Запустить всем снова' : 'Запустить снова') : guests ? `Запустить всем (${guests + 1})` : 'Запустить'}</button>
   </div>
 </section>
 
@@ -271,6 +286,9 @@
     border-radius: 50%;
     background: var(--ac-soft);
     color: var(--ac);
+  }
+  .vis {
+    padding: 0 20px;
   }
   .foot {
     display: flex;

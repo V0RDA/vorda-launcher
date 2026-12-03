@@ -45,6 +45,8 @@ class StudioDraft {
   version = $state<string | null>(null);
   loader = $state<Loader | null>(null);
   loaderVersion = $state<string | null>(null);
+  /** «Minecraft + OptiFine» (03.12): без модов, OptiFine включается сразу после создания */
+  optifine = $state(false);
   name = $state('');
   /** Своя обложка (адрес готового кадра или data:image) — сохраняется у лаунчера после создания сборки */
   cover = $state<string | null>(null);
@@ -57,6 +59,7 @@ class StudioDraft {
     this.version = null;
     this.loader = null;
     this.loaderVersion = null;
+    this.optifine = false;
     this.name = '';
     this.cover = null;
     this.cart = [];

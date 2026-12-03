@@ -179,6 +179,60 @@ fn request_world_with_timeout(metadata: &Path, cancel: &Cancel, timeout: Duratio
     }
 }
 
+/// 03.12 (пати, B4): игра гостя уже идёт — попросить мод VORDA Link 1.0.4+ зайти в мир друга без перезапуска.
+/// `.vorda/join.request` = «метка\nадрес\nсрок (мс эпохи)», ответ `join.result` = «метка\nok|busy|bad|error …».
+/// true — мод начал вход; false — игрок в мире или подключается (busy), мод не ответил за `limit` (старый мод, игра
+/// висит), игра закрылась (`alive`) или файлы подменены: лаунчер перезапустит игру с входом.
+pub fn ask_mod_to_join(root: &Path, game: &Path, address: &str, limit: Duration, alive: impl Fn() -> bool) -> bool {
+    match lan_directory(root, game) {
+        Ok(metadata) => join_request(&metadata, address, limit, alive),
+        Err(_) => false,
+    }
+}
+
+fn join_request(metadata: &Path, address: &str, limit: Duration, alive: impl Fn() -> bool) -> bool {
+    if JoinTarget::parse(address).is_err() {
+        return false;
+    }
+    let pending = metadata.join("join.request");
+    let reply = metadata.join("join.result");
+    for file in ["join.request", "join.result", "join.result.tmp"] {
+        let path = metadata.join(file);
+        match fs::symlink_metadata(&path) {
+            // подложенная ссылка — мод писал бы через неё; не просим
+            Ok(info) if !info.is_file() || util::is_link(&info) => return false,
+            // старый ответ и недописанный файл мода — убрать, чтобы не принять чужой ответ и не писать через жёсткую ссылку
+            Ok(_) if file != "join.request" => {
+                let _ = fs::remove_file(&path);
+            }
+            _ => {}
+        }
+    }
+    let id = nonce();
+    let until = util::time_ms() + limit.as_millis() as u64;
+    if util::atomic_write(&pending, format!("{id}\n{address}\n{until}\n").as_bytes()).is_err() {
+        return false;
+    }
+    let deadline = Instant::now() + limit;
+    let answer = loop {
+        if Instant::now() >= deadline || !alive() {
+            break None;
+        }
+        if let Ok(Some(text)) = read_lan_file(&reply) {
+            let mut lines = text.lines();
+            if lines.next().map(str::trim) == Some(id.as_str()) {
+                break Some(lines.next().unwrap_or("").trim().to_string());
+            }
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    // Мод не взял запрос — убрать, чтобы он не зашёл позже, когда игра уже перезапускается
+    if read_lan_file(&pending).ok().flatten().is_some_and(|t| t.lines().next().map(str::trim) == Some(id.as_str())) {
+        let _ = fs::remove_file(&pending);
+    }
+    answer.as_deref() == Some("ok")
+}
+
 fn parse_reply(status: &str) -> Res<LanReply> {
     match status.trim() {
         "already" => Ok(LanReply::AlreadyOpen),
@@ -573,9 +627,22 @@ fn forward(active: &Arc<Active>, address: SocketAddr, local_port: u16, id: &str)
     }
 }
 
+/// Мир хозяина на этом ПК: 127.0.0.1, а если там закрыто — [::1]. 30.11 (владелец: «мир друга не отвечает, хотя я
+/// в мире»): Forge включает предпочтение IPv6, и мод VORDA Link 1.0.1 открывал мир на петле IPv6 (`::1`) — лаунчер
+/// стучался только в 127.0.0.1, гости ждали и падали по тайм-ауту. Проверено на стенде Forge 1.20.1.
+fn connect_game(local_port: u16) -> io::Result<TcpStream> {
+    let v4 = SocketAddr::from(([127, 0, 0, 1], local_port));
+    match TcpStream::connect_timeout(&v4, Duration::from_secs(3)) {
+        Ok(stream) => Ok(stream),
+        Err(first) => {
+            let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, local_port));
+            TcpStream::connect_timeout(&v6, Duration::from_secs(3)).map_err(|_| first)
+        }
+    }
+}
+
 fn pipe(active: &Active, address: SocketAddr, local_port: u16, id: &str) -> io::Result<()> {
-    let local = SocketAddr::from(([127, 0, 0, 1], local_port));
-    let mut game = TcpStream::connect_timeout(&local, Duration::from_secs(3))?;
+    let mut game = connect_game(local_port)?;
     let mut relay = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
     relay.set_write_timeout(Some(Duration::from_secs(3)))?;
     {
@@ -610,6 +677,18 @@ mod tests {
     use super::*;
     use std::io::Read;
     use std::net::TcpListener;
+
+    /// Forge + мод VORDA Link 1.0.1: мир слушает только [::1] (стенд 30.11) — лаунчер всё равно до него достаёт.
+    #[test]
+    fn game_on_ipv6_loopback_is_reached() {
+        let Ok(listener) = TcpListener::bind("[::1]:0") else { return };
+        let port = listener.local_addr().unwrap().port();
+        let accept = std::thread::spawn(move || listener.accept().is_ok());
+        assert!(connect_game(port).is_ok());
+        assert!(accept.join().unwrap());
+        let v4 = TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(connect_game(v4.local_addr().unwrap().port()).is_ok());
+    }
 
     fn ticket() -> Value {
         let expires = util::time_ms() + 60_000;
@@ -725,6 +804,53 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         stopper.join().unwrap();
         assert!(!metadata.join("lan.request").exists());
+    }
+
+    /// Мод VORDA Link 1.0.4 (LinkClient.joinRequest): читает «метка\nадрес\nсрок» и отвечает в join.result.
+    fn fake_mod_join(dir: PathBuf, answer: &'static str) -> thread::JoinHandle<String> {
+        thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                if let Ok(text) = fs::read_to_string(dir.join("join.request")) {
+                    let id = text.lines().next().unwrap().to_string();
+                    fs::remove_file(dir.join("join.request")).unwrap();
+                    util::atomic_write(&dir.join("join.result"), format!("{id}\n{answer}\n").as_bytes()).unwrap();
+                    return text;
+                }
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(10));
+            }
+        })
+    }
+
+    #[test]
+    fn link_join_into_the_running_game() {
+        let directory = tempfile::tempdir().unwrap();
+        let metadata = directory.path();
+        // старый ответ прошлой игры не считается
+        fs::write(metadata.join("join.result"), "stale\nok\n").unwrap();
+        let game = fake_mod_join(metadata.to_path_buf(), "ok");
+        assert!(join_request(metadata, "playvorda.ru:25647", Duration::from_secs(3), || true));
+        let request = game.join().unwrap();
+        let lines: Vec<&str> = request.lines().collect();
+        assert_eq!(lines[1], "playvorda.ru:25647");
+        assert!(lines[2].parse::<u64>().unwrap() > util::time_ms(), "срок запроса — в будущем");
+        // игрок в мире — мод «busy», лаунчер перезапускает игру
+        let game = fake_mod_join(metadata.to_path_buf(), "busy");
+        assert!(!join_request(metadata, "playvorda.ru:25647", Duration::from_secs(3), || true));
+        game.join().unwrap();
+        // старый мод не отвечает — по сроку, запрос не остаётся
+        let started = Instant::now();
+        assert!(!join_request(metadata, "playvorda.ru:25647", Duration::from_millis(400), || true));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!metadata.join("join.request").exists());
+        // игра закрылась — не ждём
+        let started = Instant::now();
+        assert!(!join_request(metadata, "playvorda.ru:25647", Duration::from_secs(30), || false));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // чужой адрес в мод не уходит
+        assert!(!join_request(metadata, "evil.example:25647", Duration::from_secs(3), || true));
+        assert!(!metadata.join("join.request").exists());
     }
 
     #[test]

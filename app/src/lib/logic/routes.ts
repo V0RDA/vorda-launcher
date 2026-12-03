@@ -20,7 +20,7 @@ export type Route =
 
 export type RouteName = Route['name'];
 export type InstanceTab = 'overview' | 'content' | 'time' | 'settings' | 'service' | 'pulse' | 'guide';
-export type FriendsTab = 'friends' | 'requests' | 'party';
+export type FriendsTab = 'chats' | 'friends' | 'requests' | 'party';
 export type CreateTab = 'make' | 'mine' | 'catalog';
 export type MuseumTab = 'week' | 'feed' | 'friends' | 'mine';
 export type SettingsGroup = 'game' | 'ui' | 'sound' | 'account' | 'updates';

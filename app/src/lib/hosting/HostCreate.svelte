@@ -47,9 +47,15 @@
   $effect(() => {
     if (kind !== 'modpack' || hostable) return;
     const list = app.library.filter((i) => i.state !== 'installing' && i.loader !== 'Vanilla');
-    void Promise.all(list.map(async (inst) => ({ inst, spec: packSpecOf(await call('pack_identity', { slug: inst.slug }).catch(() => null)) }))).then((r) => {
-      hostable = r.filter((x) => x.spec).map((x) => ({ inst: x.inst, ...x.spec! }));
-    });
+    // 29.11: быстрый паспорт (pack_ref, без отпечатков файлов) и список растёт по мере ответа — раньше окно минутами
+    // считало хеши всех модов всех сборок и не давало нажать «Создать».
+    hostable = [];
+    for (const inst of list) {
+      void call('pack_ref', { slug: inst.slug }).catch(() => null).then((id) => {
+        const spec = packSpecOf(id);
+        if (spec && hostable) hostable = [...hostable, { inst, ...spec }];
+      });
+    }
   });
   function pickPack(h: Hostable) {
     picked = h;

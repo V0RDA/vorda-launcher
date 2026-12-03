@@ -1,11 +1,14 @@
 <script lang="ts">
   import type { AvatarId } from '../bridge/types';
-  /** src — свой загруженный аватар (https://playvorda.ru/api/avatars/<hash>.png); без него — встроенный по id */
-  let { id, size = 32, ring = null, src = null }: { id: AvatarId; size?: number; ring?: 'ok' | 'warn' | null; src?: string | null } = $props();
+  import { avatarUrls } from '../state/avatars.svelte';
+  /** src — свой загруженный аватар (https://playvorda.ru/api/avatars/<hash>.png); без него — по `user` из общего
+   *  справочника (state/avatars), иначе встроенный по id */
+  let { id, size = 32, ring = null, src = null, user = null }: { id: AvatarId; size?: number; ring?: 'ok' | 'warn' | null; src?: string | null; user?: string | null } = $props();
+  const url = $derived(src ?? (user ? (avatarUrls[user] ?? null) : null));
 </script>
 
-<span class="av {ring ?? ''}" class:own={!!src} style:width="{size}px" style:height="{size}px">
-  <img src={src ?? `/avatars/${id}.svg`} alt="" width={size} height={size} decoding="async" />
+<span class="av {ring ?? ''}" class:own={!!url} style:width="{size}px" style:height="{size}px">
+  <img src={url ?? `/avatars/${id}.svg`} alt="" width={size} height={size} decoding="async" />
 </span>
 
 <style>

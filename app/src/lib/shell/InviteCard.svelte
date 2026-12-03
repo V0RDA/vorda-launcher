@@ -28,12 +28,9 @@
     await call('invite_answer', { id: invite.id, accept });
     if (!accept) return sfx('back');
     sfx('select');
-    // Вход в мир друга — через VORDA Link с linkHost = id друга (BRIDGE 1.6, гостевой тикет)
-    if (has) void app.joinFriend(invite.from);
-    else {
-      toasts.show({ title: `Ставим ${invite.packName}`, text: 'После установки сразу зайдём к другу.', icon: 'download' });
-      app.installThenJoin(invite.packId, invite.packName, invite.from);
-    }
+    // Вход в мир друга — через VORDA Link с linkHost = id друга (BRIDGE 1.6, гостевой тикет). 29.11: своя сборка ищется
+    // по «паспорту»; нет — лаунчер собирает такую же по рецепту из приглашения и заходит (app.acceptInvite).
+    void app.acceptInvite(invite);
   }
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') {
@@ -45,7 +42,7 @@
 
 <div class="inv panel" role="alertdialog" aria-labelledby="inv-t" aria-describedby="inv-d" tabindex="-1" onkeydown={key}>
   <div class="row">
-    <Avatar id={invite.from.avatar} size={48} ring="ok" />
+    <Avatar id={invite.from.avatar} user={invite.from.id} size={48} ring="ok" />
     <div class="t">
       <b id="inv-t">{invite.from.nick} зовёт играть</b>
       <span id="inv-d">{invite.packName}{invite.world ? ` · мир «${invite.world}»` : ''}{has ? '' : ' · сборку поставим'}</span>

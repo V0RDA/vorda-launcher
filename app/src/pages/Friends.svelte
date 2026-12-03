@@ -2,6 +2,7 @@
   // Друзья (ТЗ §4.5): вкладки «Друзья», «Заявки», «Поиск пати». У друга: статус и активность,
   // «Присоединиться», «Позвать», чат, звонок, «Пожаловаться». Волна 3: «Создать пати» — мастер
   // (сборка → мир → друзья) и карточка своего пати со статусами и «Запустить всем».
+  import { untrack } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { coverSrcset } from '$lib/logic/covers';
   import Tabs from '$lib/components/Tabs.svelte';
@@ -10,6 +11,7 @@
   import Sheet from '$lib/components/Sheet.svelte';
   import PartyWizard from '$lib/components/PartyWizard.svelte';
   import PartyLobby from '$lib/components/PartyLobby.svelte';
+  import LobbyRoom from '$lib/components/LobbyRoom.svelte';
   import { party } from '$lib/state/party.svelte';
   import { gift } from '$lib/state/gifts.svelte'; // подарок другу (монетизация 27.11)
   import BrandMark from '$lib/auth/BrandMark.svelte';
@@ -21,6 +23,7 @@
   import { relTime, plural } from '$lib/logic/text';
   import { sfx } from '$lib/sound/audio';
   import { packCovers } from '$lib/state/packCovers.svelte';
+  import { builder } from '$lib/builder/builderState.svelte';
   import GenCover from '$lib/components/GenCover.svelte';
   // «Смотреть друга» — только со внутренним флагом (lib/watch/flag.ts): без него модуля нет в бандле
   import { loadWatch } from '$lib/watch/flag';
@@ -30,9 +33,11 @@
   import type * as WatchMod from '$lib/watch/watch.svelte';
   import InviteLinkSheet from '$lib/invite/InviteLinkSheet.svelte';
   import ChatSheet from '$lib/components/ChatSheet.svelte';
+  import ChatPane from '$lib/components/ChatPane.svelte';
   import { chat } from '$lib/state/chat.svelte';
 
-  let tab = $state<FriendsTab>(router.route.name === 'friends' ? (router.route.tab ?? 'friends') : 'friends');
+  // 30.11 (владелец: «заходишь в Друзья — сразу чаты»): первая вкладка — «Чаты»
+  let tab = $state<FriendsTab>(router.route.name === 'friends' ? (router.route.tab ?? 'chats') : 'chats');
   let friends = $state<Friend[] | null>(null);
   let reqs = $state<FriendRequest[] | null>(null);
   let lobbies = $state<Lobby[] | null>(null);
@@ -50,6 +55,13 @@
   $effect(() => {
     if (tab === 'party' && lobbies === null) void call('party_lobbies').then((l) => (lobbies = l));
   });
+  // 01.12 (владелец: «перехожу из чата в Поиск пати — справа вылезает чат с последним игроком»): переписка вкладки «Чаты»
+  // живёт только там — на других вкладках её шторка не всплывает сама
+  let prevTab = untrack(() => tab);
+  $effect(() => {
+    if (prevTab === 'chats' && tab !== 'chats') chat.close();
+    prevTab = tab;
+  });
 
   const PRES = { playing: 'Играет', online: 'В сети', away: 'Отошёл', offline: 'Не в сети' };
   const order = { playing: 0, online: 1, away: 2, offline: 3 };
@@ -59,6 +71,15 @@
   const playingNow = $derived(sorted.filter((f) => f.presence === 'playing'));
   const onlineNow = $derived(sorted.filter((f) => f.presence === 'online' || f.presence === 'away'));
   const offlineNow = $derived(sorted.filter((f) => f.presence === 'offline'));
+  // Сайт отдаёт служебный экран лаунчера («settings», «home»…) — игроку это ничего не говорит (скриншот владельца 29.11).
+  const SCREEN_RU: Record<string, string> = { home: 'На главной', settings: 'В настройках', packs: 'Выбирает сборку', catalog: 'Выбирает сборку', library: 'В библиотеке', friends: 'В друзьях', workshop: 'В Мастерской', profile: 'В профиле', create: 'Создаёт мод в Genesis', worlds: 'Смотрит миры', server: 'На сервере 24/7', instance: 'Настраивает сборку', museum: 'В Музее' };
+  function activityText(f: Friend): string {
+    if (f.presence === 'offline') return 'Не в сети';
+    const a = (f.activity ?? '').trim();
+    if (!a) return PRES[f.presence];
+    if (/^[a-z_:-]+$/.test(a)) return SCREEN_RU[a.split(/[:_-]/)[0]] ?? 'В лаунчере';
+    return a;
+  }
   const packOf = (f: Friend) => (f.activity ?? '').replace(/^Играет в\s*/i, '') || 'Minecraft';
   const asTitle = (k: 'microsoft' | 'elyby' | 'vorda') => (k === 'microsoft' ? 'лицензия Microsoft' : k === 'elyby' ? 'Ely.by' : 'без лицензии, ник VORDA');
 
@@ -124,11 +145,31 @@
 
   // Позвать: выбрать сборку
   let inviteFor = $state<Friend | null>(null);
+  // 30.11 (обращение №5): раньше без запущенной игры отказ ядра терялся — окно просто ничего не делало. Теперь: игра этой
+  // сборки идёт — зовём сразу; не идёт — пати с этим другом и запуск: мир откроется сам, приглашение уйдёт само.
+  let inviting = $state(false);
   async function invite(slug: string) {
-    if (!inviteFor) return;
-    await call('friend_invite', { friendId: inviteFor.id, slug });
-    toasts.ok(`Позвали ${inviteFor.nick}`, 'Приглашение висит 30 секунд.');
-    inviteFor = null;
+    const f = inviteFor;
+    if (!f || inviting) return;
+    inviting = true;
+    try {
+      const running = await call('game_state').then((g) => (g as { running?: { slug?: string } | null })?.running?.slug ?? null).catch(() => null);
+      if (running === slug) {
+        await call('friend_invite', { friendId: f.id, slug });
+        toasts.ok(`Позвали ${f.nick}`, 'Друг нажмёт «Принять» — лаунчер сам поставит сборку и зайдёт к тебе.');
+      } else {
+        const name = app.library.find((i) => i.slug === slug)?.name ?? slug;
+        if (party.current) await party.leave();
+        await party.create({ kind: 'pack', slug, name }, [f.id]);
+        await party.start();
+        toasts.ok(`Запускаем «${name}»`, `Зайди в любой мир — VORDA откроет его и сама позовёт ${f.nick}.`);
+      }
+      inviteFor = null;
+    } catch (e) {
+      toasts.error(`Не получилось позвать ${f.nick}`, (e as Error).message);
+    } finally {
+      inviting = false;
+    }
   }
   // Пожаловаться
   let reportFor = $state<Friend | null>(null);
@@ -171,10 +212,24 @@
     void V.voice.call([f.id]);
   }
 
+  // Комната пати (владелец 29.11): после «Вступить» сразу открывается — участники, сборка, чат, голос.
+  let lobbyId = $state<string | null>(null);
+  void call('party_lobby_mine').then((id) => (lobbyId = id)).catch(() => {});
+  // 01.12: своё пати само стало лобби «Поиска пати» — его комната (чат с вступившими) идёт от party.lobbyId
+  $effect(() => {
+    if (party.lobbyId && lobbyId === party.lobbyId) lobbyId = null;
+  });
+  const roomId = $derived(party.current && party.visible && party.lobbyId ? party.lobbyId : lobbyId);
   async function joinLobby(l: Lobby) {
-    await call('party_join', { id: l.id });
-    toasts.ok(`Ты в пати «${l.title}»`, `${l.host.nick} получил уведомление. Сборка: ${l.packName}.`, l.voice && V ? { label: 'Войти в голос', run: () => void V?.voice.joinLobby(l.id) } : undefined);
+    try {
+      await call('party_join', { id: l.id });
+    } catch (e) {
+      return toasts.error('Не получилось вступить', e instanceof Error ? e.message : String(e));
+    }
+    lobbyId = l.id;
     sfx('ready');
+    // голос — сразу, если у пати он есть (как в Discord: зашёл в пати — ты в канале; выйти можно одной кнопкой)
+    if (l.voice && V) void V.voice.joinLobby(l.id);
   }
 </script>
 
@@ -186,6 +241,7 @@
       bind:value={tab}
       onchange={(t) => router.replace({ name: 'friends', tab: t })}
       tabs={[
+        { id: 'chats', label: 'Чаты', icon: 'message', badge: chat.total },
         { id: 'friends', label: 'Друзья', icon: 'friends' },
         { id: 'requests', label: 'Заявки', icon: 'userPlus', badge: incoming },
         { id: 'party', label: 'Поиск пати', icon: 'gamepad' },
@@ -215,7 +271,16 @@
       <div class="tp">
         {#if myNick && tab !== 'party'}<button type="button" class="mynick" onclick={copyNick} title="Скопировать свой ник">Твой ник для друзей: <b>{myNick}</b><Icon name="copy" size={14} /></button>{/if}
         {#if party.current && tab !== 'requests'}<PartyLobby oninvite={() => ((morePeople = true), sfx('open'))} />{/if}
-        {#if tab === 'friends'}
+        {#if roomId && tab !== 'requests'}{#key roomId}<LobbyRoom id={roomId} onleft={() => { party.lobbyClosed(roomId); lobbyId = null; lobbies = null; if (tab === 'party') void call('party_lobbies').then((l) => (lobbies = l)); }} />{/key}{/if}
+        {#if tab === 'chats'}
+          {#if friends === null}
+            <p class="muted">Загружаем друзей…</p>
+          {:else if sorted.length === 0}
+            <Empty icon="friends" title="Друзей пока нет" action={{ label: 'Поиск пати', icon: 'gamepad', run: () => (tab = 'party') }} />
+          {:else}
+            <ChatPane friends={sorted} onjoin={join} oninvite={(f) => ((inviteFor = f), sfx('open'))} oncall={callF} />
+          {/if}
+        {:else if tab === 'friends'}
           {#if friends === null}
             <p class="muted">Загружаем друзей…</p>
           {:else if sorted.length === 0}
@@ -276,7 +341,7 @@
                 <Avatar id={f.avatar} src={f.avatarUrl ?? null} size={42} ring={f.presence === 'online' ? 'ok' : f.presence === 'away' ? 'warn' : null} />
                 <div class="fn">
                   <b>{f.nick}{#if f.playingAs}<span class="pa" title="В Minecraft — {asTitle(f.playingAs.kind)}: {f.playingAs.name}"><BrandMark brand={f.playingAs.kind} size={13} />{f.playingAs.name}</span>{/if}</b>
-                  <span><span class="dot {f.presence === 'offline' ? '' : f.presence === 'away' ? 'warn' : 'ok'}"></span>{f.activity ?? PRES[f.presence]}{f.presence === 'offline' && f.lastSeen ? ` · был ${relTime(f.lastSeen)}` : ''}</span>
+                  <span><span class="dot {f.presence === 'offline' ? '' : f.presence === 'away' ? 'warn' : 'ok'}"></span>{activityText(f)}{f.presence === 'offline' && f.lastSeen ? ` · был ${relTime(f.lastSeen)}` : ''}</span>
                 </div>
                 <div class="fa">
                   {#if f.joinable}<button class="btn sm glass fx tight" onclick={() => join(f)}><Icon name="arrow" size={14} />Присоединиться</button>{/if}
@@ -298,6 +363,16 @@
               </div>
             {/snippet}
 
+            {#if !playingNow.length && !onlineNow.length}
+              <div class="quiet">
+                <span class="qi" aria-hidden="true"><Icon name="moon" size={26} /></span>
+                <div class="qt"><b>Сейчас все друзья не в сети</b><span>Позови их в пати — приглашение придёт в лаунчер и в Telegram, а друзья с VORDA зайдут в твой мир в один клик. Или найди компанию прямо сейчас.</span></div>
+                <div class="qa">
+                  {#if !party.current}<button class="btn primary fx tight" onclick={() => ((wizard = true), sfx('open'))}><Icon name="party" size={16} />Создать пати</button>{/if}
+                  <button class="btn fx tight" onclick={() => (tab = 'party')}><Icon name="gamepad" size={16} />Поиск пати</button>
+                </div>
+              </div>
+            {/if}
             {#if onlineNow.length}
               <h2 class="gh"><span class="dot ok"></span>В сети<span class="gc mono">{onlineNow.length}</span></h2>
               <div class="list">{#each onlineNow as f (f.id)}{@render row(f)}{/each}</div>
@@ -316,7 +391,7 @@
             <div class="list">
               {#each reqs as r (r.id)}
                 <div class="fr" class:in={r.incoming}>
-                  <Avatar id={r.avatar} size={42} />
+                  <Avatar id={r.avatar} user={r.id} size={42} />
                   <div class="fn"><b>{r.nick}</b><span>{r.incoming ? 'Хочет в друзья' : 'Ты отправил заявку'} · {relTime(r.sentAt)}</span></div>
                   <div class="fa">
                     {#if r.incoming}
@@ -348,7 +423,7 @@
                   </div>
                   <div class="lbm">
                     <b class="lbt">{l.title}</b>
-                    <span class="host"><Avatar id={l.host.avatar} size={22} />Ведёт <b>{l.host.nick}</b></span>
+                    <span class="host"><Avatar id={l.host.avatar} user={l.host.id} size={22} />Ведёт <b>{l.host.nick}</b></span>
                     {#if l.note}<p class="note">«{l.note}»</p>{/if}
                     <div class="seats" aria-label="Занято {l.members} из {l.slots}">
                       {#each Array.from({ length: l.slots }, (_, k) => k) as k (k)}<i class:on={k < l.members}></i>{/each}
@@ -358,7 +433,7 @@
                       {#if l.lang === 'ru'}<span class="tag">Русский</span>{/if}
                       {#if l.voice}<span class="tag"><Icon name="phone" size={12} />С голосом</span>{/if}
                     </div>
-                    <button class="btn primary fx tight" disabled={full} onclick={() => joinLobby(l)}>{#if full}Мест нет{:else}<Icon name="arrow" size={16} />Вступить{/if}</button>
+                    {#if l.id === party.lobbyId}<button class="btn glass fx tight" disabled>Твоё пати</button>{:else}<button class="btn primary fx tight" disabled={full} onclick={() => joinLobby(l)}>{#if full}Мест нет{:else}<Icon name="arrow" size={16} />Вступить{/if}</button>{/if}
                   </div>
                 </article>
               {/each}
@@ -372,20 +447,20 @@
 
 {#if inviteFor}
   <Sheet title="Позвать {inviteFor.nick}" onclose={() => ((inviteFor = null), sfx('close'))} width={420}>
-    <p class="muted">Приглашение действует 30 секунд.</p>
+    <p class="muted">Выбери сборку: игра запустится, мир откроется сам, и {inviteFor.nick} получит приглашение.</p>
     <div class="pick">
       {#each app.sortedLibrary.filter((i) => i.state !== 'installing') as i (i.slug)}
-        <button class="pi fx" onclick={() => invite(i.slug)}>
+        <button class="pi fx" disabled={inviting} onclick={() => invite(i.slug)}>
           {#if i.cover}<img src={i.cover} alt="" width="64" height="36" />{/if}<b>{i.name}</b><Icon name="send" size={16} />
         </button>
       {:else}
-        <Empty icon="library" title="Нет сборок" />
+        <Empty icon="library" title="Пока нет сборок" text="Поставь сборку из каталога или собери свою — и зови друзей." action={{ label: 'Открыть каталог', icon: 'packs', run: () => ((inviteFor = null), go({ name: 'packs' })) }} second={{ label: 'Собрать свою', run: () => ((inviteFor = null), builder.openStudio()) }} />
       {/each}
     </div>
   </Sheet>
 {/if}
 
-{#if chat.peer}<ChatSheet />{/if}
+{#if chat.peer && tab !== 'chats'}<ChatSheet />{/if}
 {#if linkOpen}<InviteLinkSheet onclose={() => ((linkOpen = false), sfx('close'))} />{/if}
 {#if wizard}<PartyWizard onclose={() => ((wizard = false), sfx('close'))} />{/if}
 
@@ -569,6 +644,13 @@
   .tp {
     animation: up var(--t-panel) var(--ease-in) both;
   }
+  /* никто не в сети — понятный следующий шаг (владелец 29.11: «сделать красивей, интересней, понятней») */
+  .quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; margin: 0 0 18px; padding: 18px 20px; border-radius: 18px; background: linear-gradient(135deg, color-mix(in srgb, var(--ac) 12%, transparent), rgba(255, 255, 255, 0.02) 70%); border: 1px solid var(--ac-line); }
+  .qi { display: grid; place-items: center; width: 52px; height: 52px; flex: none; border-radius: 16px; color: var(--ac); background: color-mix(in srgb, var(--ac) 14%, #0b0d14); }
+  .qt { display: grid; gap: 4px; min-width: 240px; flex: 1; }
+  .qt b { font-size: 16px; }
+  .qt span { font-size: 13.5px; line-height: 1.45; color: var(--ink-2); }
+  .qa { display: flex; flex-wrap: wrap; gap: 8px; }
   /* сводка: кто сейчас в сети */
   .fsum {
     display: flex;

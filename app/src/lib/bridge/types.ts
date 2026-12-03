@@ -212,7 +212,7 @@ export interface BoostStatus {
   /** off — выключен; ready — включится при запуске; measuring — меряем «до»; active — работает; disabled — выключили сами */
   state: 'off' | 'ready' | 'measuring' | 'active' | 'disabled';
   /** почему выключили сами: slower — стало медленнее, crash — игра вылетела */
-  reason: 'slower' | 'crash' | null;
+  reason: 'slower' | 'crash' | 'stuck' | null;
   mods: string[];
   skipped: string[];
   report: BoostReport;
@@ -572,6 +572,33 @@ export interface World {
 }
 
 /* ---------- Друзья ---------- */
+/** Лента друзей (site/lib/friends-feed.mjs, 04.12): клипы Музея, редкие вещи, рекорды испытаний, открытый мир */
+export type FeedKind = 'clip' | 'item' | 'rec' | 'world';
+export type FeedReaction = 'fire' | 'wow' | 'gg';
+export interface FeedItem {
+  id: string;
+  kind: FeedKind;
+  at: number;
+  user: FriendRef;
+  reactions: Partial<Record<FeedReaction, number>>;
+  mine: FeedReaction[];
+  clip?: { id: string; title: string; durationMs: number | null; views: number; pack: string | null; url: string | null; poster: string | null };
+  item?: { key: string; slot: string; id: string; name: string; rarity: string; source: string };
+  record?: { challengeId: string; title: string; rank: string; timeMs: number | null; score: number | null; me: { timeMs: number | null; score: number | null } | null };
+  /** Друг открыл мир: адреса нет — войти только по его приглашению («Попросить приглашение») */
+  world?: { pack: string; minecraft: string; loader: string; guests: 'any' | 'licensed' };
+}
+export interface FeedPage {
+  items: FeedItem[];
+  /** курсор следующей страницы или null — дальше пусто */
+  next: string | null;
+}
+/** Друг просит позвать его в мой мир (POST invites/ask у него → GET invites → asks у меня) */
+export interface InviteAsk {
+  from: FriendRef;
+  at: number;
+  expiresAt: number;
+}
 export type Presence = 'online' | 'playing' | 'away' | 'offline';
 export interface Friend extends FriendRef {
   presence: Presence;
@@ -606,6 +633,39 @@ export interface Lobby {
   voice: boolean;
   note: string;
 }
+/** Комната пати из «Поиска пати» (сайт lobbies/<id>): участники, сборка, чат, голос — владелец 29.11 */
+export interface LobbyRoom {
+  id: string;
+  title: string;
+  ownerId: string;
+  mine: boolean;
+  joined: boolean;
+  pack: { name: string; minecraft: string; loader: string; logo: string; source: string; projectId: string; mods: number };
+  mode: string;
+  size: number;
+  tags: string[];
+  note: string;
+  voice: boolean;
+  members: { id: string; nick: string; avatar: string; friend: boolean }[];
+  messages: { id: string; userId: string; nick: string; text: string; at: string }[];
+}
+/** Новое лобби «Поиска пати» из своего пати (site/lib/service.mjs, POST lobbies) */
+export interface LobbyCreate {
+  title: string;
+  pack: { name: string; minecraft: string; loader: string; source: string; projectId: string; mods: number; logo: string };
+  mode: 'gather';
+  size: number;
+  tags: string[];
+  note: string;
+  voice: boolean;
+}
+/** Участник лобби для пати (ядро: lib.rs party_add_members) */
+export interface LobbyMemberIn {
+  id: string;
+  nick: string;
+  avatar: string;
+  gameNick?: string;
+}
 export interface Invite {
   id: string;
   from: FriendRef;
@@ -613,6 +673,15 @@ export interface Invite {
   packName: string;
   world: string | null;
   expiresAt: number;
+  /** «Паспорт» сборки хозяина и её рецепт (29.11): по рецепту гость без сборки собирает такую же и сразу заходит */
+  identity?: Record<string, unknown> | null;
+  recipe?: Record<string, unknown> | null;
+  /** 30.11 (как в 1.x): адрес мира хозяина из самого приглашения — вход не зависит от его «присутствия» на сайте */
+  address?: string | null;
+  /** Своя копия сборки друга, которую лаунчер только что собрал или досинхронизировал: запускать её, а не искать заново */
+  trust?: string | null;
+  /** Своя копия этого друга есть, но моды разошлись — досинхронизировать её (а не собирать новую) */
+  slug?: string | null;
 }
 
 /* ---------- Профиль ---------- */
@@ -834,7 +903,7 @@ export type PartyTarget =
   | { kind: 'world'; slug: string; name: string; worldId: string; worldName: string }
   | { kind: 'new_world'; slug: string; name: string; worldName: string };
 export interface PartyMember extends FriendRef {
-  state: 'host' | 'invited' | 'joined' | 'ready' | 'declined';
+  state: 'host' | 'invited' | 'joined' | 'ready' | 'stuck' | 'declined';
 }
 export interface Party {
   id: string;
@@ -865,6 +934,27 @@ export interface PackIdentity {
 }
 /** VORDA Nexus в сборке (BRIDGE 1.14, 22.11): выбор игрока и нужно ли спросить перед запуском */
 export type NexusMode = 'ask' | 'on' | 'off';
+/** Версия OptiFine (optifine.rs): id «1.20.1_HD_U_I6», title «HD U I6», forge — «Forge 47.2.18» для модов Forge. */
+export interface OptiFineVersion {
+  id: string;
+  title: string;
+  preview: boolean;
+  forge: string | null;
+}
+/** OptiFine в сборке: mod — Forge, optifabric — Fabric через OptiFabric, standalone — «Minecraft + OptiFine», unsupported — NeoForge/Quilt. */
+export interface OptiFineInfo {
+  mode: 'mod' | 'optifabric' | 'standalone' | 'unsupported';
+  enabled: boolean;
+  /** включён, но игрок выключил jar во вкладке «Содержимое» */
+  offInContent: boolean;
+  installed: OptiFineVersion | null;
+  available: OptiFineVersion | null;
+  /** почему нельзя / что мешает (пусто — можно) */
+  reason: string;
+  note: string;
+  conflicts: { file: string; name: string }[];
+  disabled: string[];
+}
 export interface NexusChoice {
   mode: NexusMode;
   /** для версии Minecraft и загрузчика сборки Nexus есть */
@@ -948,6 +1038,8 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   instance_snapshot_delete: [{ slug: string; id: string }, void];
   instance_duplicate: [{ slug: string }, { name: string }];
   instance_settings: [{ slug: string }, InstanceSettings];
+  link_pack_get: [{ slug: string }, 'inherit' | 'on' | 'off'];
+  link_pack_set: [{ slug: string; on: boolean }, void];
   instance_settings_save: [{ slug: string; settings: InstanceSettings }, InstanceSettings];
   instance_repair: [{ slug: string }, void];
   instance_update: [{ slug: string }, void];
@@ -961,6 +1053,10 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   nexus_enable: [{ slug: string }, { ok: boolean; installed: boolean; restart: boolean; message: string }];
   /** без mode — прочитать выбор; с mode — записать (окно перед запуском, «Настройки сборки») */
   nexus_choice: [{ slug: string; mode?: NexusMode }, NexusChoice];
+  /** OptiFine (03.12): версии для Minecraft, состояние в сборке, включить/выключить (disableConflicts — выключить Embeddium/Oculus…) */
+  optifine_versions: [{ minecraft: string }, OptiFineVersion[]];
+  optifine_info: [{ slug: string }, OptiFineInfo];
+  optifine_set: [{ slug: string; on: boolean; disableConflicts?: boolean }, OptiFineInfo];
   /** Что за сборка (как у «Войти к другу»): id каталога и выпуска, версия, загрузчик; null — не опознать */
   pack_identity: [{ slug: string }, PackIdentity | null];
   boost_status: [{ slug: string }, BoostStatus];
@@ -995,6 +1091,8 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   app_check_update: [void, AppUpdate];
   /** Обновление скачано — запустить установщик (дождётся выхода и откроет новую версию) и выйти */
   app_update_restart: [void, void];
+  /** Итог прошлого тихого обновления (update-result.json), один раз */
+  app_update_result: [void, { ok: boolean; version: string; error: string | null; current: string } | null];
   storage_move: [{ drive: string }, { ok: boolean; root: string; message: string }];
   instance_add_server: [{ address: string; version: string; loader: Loader; loaderVersion: string | null }, Instance];
   instance_import: [{ path: string }, Instance];
@@ -1020,14 +1118,35 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   // Подсказки при вводе ника: начало логина VORDA или точный ник Minecraft (site: GET friends/search)
   friend_search: [{ q: string }, FriendHit[]];
   friend_invite: [{ friendId: string; slug: string }, void];
-  friend_join: [{ friendId: string }, { slug: string | null }];
+  /** live — вошли в уже идущую игру без перезапуска (мод VORDA Link 1.0.4+); отказ с code 'game_running' — игру нужно закрыть и позвать снова */
+  friend_join: [{ friendId: string; invite?: { address?: string | null; identity?: Record<string, unknown> | null; recipe?: Record<string, unknown> | null; trust?: string | null } | null }, { slug: string | null; live?: boolean }];
+  /** Сборка друга из приглашения: каталог VORDA, CurseForge/Modrinth или своя — по рецепту (29.11) */
+  invite_pack_install: [{ packId: string; recipe: Record<string, unknown> | null; name: string; identity: Record<string, unknown> | null; slug?: string | null }, { jobId: string | null; slug: string | null }];
   friend_report: [{ friendId: string; reason: string }, void];
   /** сверка с 1.x: «Удалить из друзей» (DELETE friends) и «Заблокировать» (POST safety/blocks) */
   friend_remove: [{ friendId: string }, void];
   friend_block: [{ friendId: string }, void];
   invite_answer: [{ id: string; accept: boolean }, void];
+  /** «Не смог зайти» — хозяин видит это у своего приглашения (как в 1.x) */
+  invite_fail: [{ id: string }, void];
+  /** Мои приглашения за последние минуты: кому и что с ними (ждёт, принял, не смог зайти…) — для окна «Позвать» */
+  /** Ники друзей, которые сейчас в моём мире (по журналу игры) */
+  world_guests: [void, string[]];
+  /** Лента друзей: страница (before — курсор прошлой страницы) */
+  friends_feed: [{ before?: string | null; kind?: FeedKind | 'all'; limit?: number }, FeedPage];
+  feed_react: [{ id: string; kind: FeedReaction; on: boolean }, { reactions: Partial<Record<FeedReaction, number>>; mine: FeedReaction[] }];
+  /** «Попросить приглашение» (правило владельца 04.12: к другу в мир — только по приглашению) */
+  invite_ask: [{ friendId: string }, { ok: true } | { ok: false; message: string }];
+  /** Хозяин убрал запрос («Не сейчас») */
+  invite_ask_dismiss: [{ friendId: string }, void];
+  invites_outgoing: [void, { to: string; status: 'pending' | 'accepted' | 'declined' | 'expired' | 'failed'; at: number }[]];
   party_lobbies: [void, Lobby[]];
   party_join: [{ id: string }, void];
+  /** id лобби, в котором я сейчас (или null) */
+  party_lobby_mine: [void, string | null];
+  party_lobby_get: [{ id: string }, LobbyRoom];
+  party_lobby_say: [{ id: string; text: string }, LobbyRoom];
+  party_lobby_leave: [{ id: string }, void];
 
   profile_get: [void, Profile];
   profile_set_avatar: [{ avatar: AvatarId }, Profile];
@@ -1053,11 +1172,24 @@ export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands,
   party_current: [void, Party | null];
   party_create: [{ target: PartyTarget }, Party];
   party_invite: [{ partyId: string; friendIds: string[] }, Party];
+  /** 01.12: участники лобби «Поиска пати» (не обязательно друзья) — в пати; мир уже открыт — ядро зовёт их сразу */
+  party_add_members: [{ partyId: string; members: LobbyMemberIn[] }, Party];
+  /** 01.12: пати уже запускали, а игра хоста закрыта — ядро сбрасывает приглашения и запускает заново («Запустить всем снова») */
   party_start: [{ partyId: string }, void];
+  /** 01.12: опубликовать пати в «Поиске пати» (POST lobbies) — лобби сайта живёт, пока идёт пульс */
+  lobby_create: [LobbyCreate, LobbyRoom];
+  /** Пульс лобби раз в минуту (POST lobbies/:id/beat); null — лобби уже закрыто (сайт забыл его без пульса 5 минут) */
+  lobby_beat: [{ id: string; status: 'open' | 'playing' }, LobbyRoom | null];
+  /** Закрыть своё лобби (POST lobbies/:id/leave — у хоста это закрытие) */
+  lobby_close: [{ id: string }, void];
   party_leave: [{ partyId: string }, void];
 
   window_fullscreen: [{ on: boolean }, boolean];
   crash_last: [{ slug?: string } | void, CrashReport | null];
+  /** Паспорт сборки без отпечатка файлов (быстро): каталог, релиз, версия, загрузчик */
+  pack_ref: [{ slug: string }, { catalogId: string; releaseId: string; name: string; minecraft: string; loader: string } | null];
+  /** «Отправить команде»: отчёт о вылете в поддержку и «Сбои лаунчера» (ядро собирает, сайт хранит) */
+  crash_report_send: [{ slug: string }, { id: string; queued: boolean }];
   support_ticket: [{ subject: string; text: string; attachLogs: boolean; slug: string | null }, { id: string }];
 
   notifications_list: [void, AppNotification[]];
@@ -1073,6 +1205,8 @@ export interface Events {
   'install-progress': InstallProgress;
   'game-state': GameState;
   'invite': Invite;
+  /** Друг просит приглашение в мой мир (тот же опрос GET invites) */
+  'invite-ask': InviteAsk;
   'notification': AppNotification;
   'library-changed': Instance[];
   'account-changed': VordaAccount | null;

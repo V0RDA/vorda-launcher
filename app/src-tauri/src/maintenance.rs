@@ -224,6 +224,8 @@ enum Undo {
     Tuning { dir: PathBuf },
     /// Сброшенный конфиг: вернуть копию на место (то, что мод успел создать заново, убрать).
     Restore { backup: PathBuf, path: PathBuf },
+    /// Правки ключей конфигов (файл, ключ, прежнее значение): вернуть как было.
+    Config { dir: PathBuf, edits: Vec<(String, String, Option<String>)> },
 }
 
 static UNDO: Mutex<Option<HashMap<String, Undo>>> = Mutex::new(None);
@@ -259,6 +261,11 @@ pub fn undo(id: &str) -> Res<()> {
             }
             let _ = fs::remove_file(&path);
             fs::rename(&backup, &path).map_err(|e| format!("Не удалось вернуть файл настроек ({e})."))?;
+        }
+        Undo::Config { dir, edits } => {
+            for (file, key, before) in edits {
+                shader_key(&dir, &file, &key, before.as_deref().unwrap_or("true"), &|_| true)?;
+            }
         }
     }
     Ok(())
@@ -319,8 +326,83 @@ pub async fn fix(layout: &Layout, slug: &str, action: &FixAction) -> Res<FixResu
                 Some(remember(Undo::Restore { backup, path: file })),
             ))
         }
+        FixAction::DisableShaders => {
+            let edits = disable_shaders(&dir)?;
+            Ok(ok("Шейдеры выключены — игра запустится без них. Включить обратно: в игре «Настройки → Графика → Шейдеры».", Some(remember(Undo::Config { dir, edits }))))
+        }
         FixAction::ReinstallJava | FixAction::Repair => Err("Это исправление выполняется задачей.".into()),
     }
+}
+
+/// Где сборка помнит включённый шейдерпак: Oculus и Iris — `enableShaders`, OptiFine — `shaderPack`.
+const SHADER_SWITCHES: &[(&str, &str, &str)] = &[
+    ("config/oculus.properties", "enableShaders", "false"),
+    ("config/iris.properties", "enableShaders", "false"),
+    ("optionsshaders.txt", "shaderPack", "OFF"),
+];
+
+/// Включён ли в сборке шейдерпак: в настройках Oculus/Iris выбран пак и `enableShaders` не false, или в
+/// `optionsshaders.txt` OptiFine выбран пак (не OFF).
+pub fn shaders_on(dir: &Path) -> bool {
+    let value = |text: &str, key: &str| {
+        text.lines().find_map(|l| l.split_once('=').filter(|(k, _)| k.trim() == key).map(|(_, v)| v.trim().to_string()))
+    };
+    for (file, key, off) in SHADER_SWITCHES {
+        let Ok(text) = fs::read_to_string(dir.join(file)) else { continue };
+        let pack = value(&text, "shaderPack").filter(|v| !v.is_empty() && !v.eq_ignore_ascii_case("OFF") && !v.eq_ignore_ascii_case("(internal)"));
+        let switched_off = value(&text, key).is_some_and(|v| v.eq_ignore_ascii_case(off));
+        if pack.is_some() && !switched_off {
+            return true;
+        }
+    }
+    false
+}
+
+/// Выключает шейдеры во всех местах, где они включены. Возвращает правки для отмены; ничего не включено — ошибка.
+pub fn disable_shaders(dir: &Path) -> Res<Vec<(String, String, Option<String>)>> {
+    let mut edits = Vec::new();
+    for (file, key, off) in SHADER_SWITCHES {
+        if !dir.join(file).is_file() {
+            continue;
+        }
+        let already = |v: Option<&str>| v.is_some_and(|v| v.trim().eq_ignore_ascii_case(off));
+        if let Some(before) = shader_key(dir, file, key, off, &|v| !already(v))? {
+            edits.push((file.to_string(), key.to_string(), before));
+        }
+    }
+    if edits.is_empty() {
+        return Err("Шейдеры в этой сборке и так выключены.".into());
+    }
+    Ok(edits)
+}
+
+/// Ставит `key=value` в файле переключателя шейдеров. Конфиги модов — через общий редактор (только config/);
+/// `optionsshaders.txt` OptiFine лежит в корне сборки — его строку правим здесь же. `Ok(None)` — guard не разрешил.
+fn shader_key(dir: &Path, file: &str, key: &str, value: &str, guard: &dyn Fn(Option<&str>) -> bool) -> Res<Option<Option<String>>> {
+    if file != "optionsshaders.txt" {
+        return Ok(crate::packtools::edit_config_if(dir, file, key, value, guard)?.map(|(before, _)| before));
+    }
+    let path = dir.join(file);
+    let text = fs::read_to_string(&path).map_err(|e| format!("{file}: {e}"))?;
+    let mut before = None;
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines() {
+        match line.split_once('=') {
+            Some((k, v)) if before.is_none() && k.trim() == key => {
+                before = Some(v.trim().to_string());
+                lines.push(format!("{key}={value}"));
+            }
+            _ => lines.push(line.to_string()),
+        }
+    }
+    if !guard(before.as_deref()) {
+        return Ok(None);
+    }
+    if before.is_none() {
+        lines.push(format!("{key}={value}"));
+    }
+    fs::write(&path, lines.join("\n") + "\n").map_err(|e| format!("{file}: {e}"))?;
+    Ok(Some(before))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -743,5 +825,44 @@ mod tests {
         undo(result.undo_id.as_deref().unwrap()).unwrap();
         assert_eq!(library::read_settings(&dir).memory_mode, "inherit");
         assert!(undo("undo-0").is_err());
+    }
+
+    /// «Выключить шейдеры» (Natysik53, 03.12): Oculus/Iris — enableShaders=false, OptiFine — shaderPack=OFF; отмена
+    /// возвращает как было; без включённых шейдеров — честная ошибка.
+    #[test]
+    fn shaders_switch_off_and_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::create_dir_all(dir.join("config")).unwrap();
+        assert!(!shaders_on(dir));
+        assert!(disable_shaders(dir).is_err());
+
+        fs::write(dir.join("config/oculus.properties"), "#Oculus
+shaderPack=ComplementaryReimagined_r5.zip
+enableShaders=true
+").unwrap();
+        fs::write(dir.join("optionsshaders.txt"), "clouds=OFF
+shaderPack=BSL.zip
+").unwrap();
+        assert!(shaders_on(dir));
+        let edits = disable_shaders(dir).unwrap();
+        assert_eq!(edits.len(), 2);
+        assert!(!shaders_on(dir));
+        assert!(fs::read_to_string(dir.join("config/oculus.properties")).unwrap().contains("enableShaders=false"));
+        assert!(fs::read_to_string(dir.join("optionsshaders.txt")).unwrap().contains("shaderPack=OFF"));
+        assert!(disable_shaders(dir).is_err());
+
+        let id = remember(Undo::Config { dir: dir.to_path_buf(), edits });
+        undo(&id).unwrap();
+        assert!(shaders_on(dir));
+        assert!(fs::read_to_string(dir.join("optionsshaders.txt")).unwrap().contains("shaderPack=BSL.zip"));
+
+        // Ключа enableShaders нет (Iris считает это «включено») — допишем false.
+        fs::write(dir.join("config/oculus.properties"), "shaderPack=MakeUp.zip
+").unwrap();
+        fs::remove_file(dir.join("optionsshaders.txt")).unwrap();
+        assert!(shaders_on(dir));
+        disable_shaders(dir).unwrap();
+        assert!(!shaders_on(dir));
     }
 }

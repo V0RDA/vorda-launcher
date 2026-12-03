@@ -45,7 +45,8 @@ export class VoicePeer {
       const c = e.candidate.toJSON();
       // relay-кандидат несёт в raddr мой внешний адрес — незнакомцу он не нужен для соединения (сайт тоже вырезает)
       this.#outbox.push(this.relay && c.candidate ? { ...c, candidate: stripRaddr(c.candidate) } : c);
-      this.#flush ??= setTimeout(() => void this.#send(), 250);
+      // первые кандидаты — почти сразу (80 мс), дальше пачками: соединение начинается раньше
+      this.#flush ??= setTimeout(() => void this.#send(), this.#sentOnce ? 250 : 80);
     };
     // Переподключение: связь «подвисла» (disconnected) дольше 3 с или упала (failed) — offerer перезапускает ICE.
     // Без лимита попыток, с паузами 2 → 5 → 10 → 20 → 30 с: Wi-Fi моргнул, сменилась сеть, ноутбук проснулся.
@@ -67,8 +68,10 @@ export class VoicePeer {
     this.hooks.phase(p);
   }
 
+  #sentOnce = false;
   async #send() {
     this.#flush = null;
+    this.#sentOnce = true;
     const candidates = this.#outbox.splice(0, 40);
     if (candidates.length && !this.#closed) await this.hooks.signal('ice', { candidates }).catch(() => undefined);
     if (this.#outbox.length) this.#flush = setTimeout(() => void this.#send(), 250);

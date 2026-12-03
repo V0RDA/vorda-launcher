@@ -12,7 +12,6 @@ import { cleanSettings, clampVolume, overlaySnapshot, peerTitle, pollDelay, tran
 import { VoicePeer, type Phase } from './rtc';
 
 const KEY = 'vorda.voice.settings';
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const loadSettings = (): Settings => {
   try {
     return cleanSettings(JSON.parse(localStorage.getItem(KEY) ?? '{}'));
@@ -135,8 +134,8 @@ class VoiceState {
         toasts.ok('Зовём в голосовой', 'Друг увидит звонок в лаунчере и в игре.');
         return;
       }
-      await this.#prepareMic();
-      const r = await voiceApi.call(friendIds);
+      // 29.11 (владелец: «долго подключаются»): микрофон, комната и ICE-серверы — параллельно, а не по очереди
+      const [, r] = await Promise.all([this.#prepareMic(), voiceApi.call(friendIds), this.#prefetchIce()]);
       await this.#enter(r.room, r.token, fromGame);
       sfx('open');
     } catch (e) {
@@ -150,8 +149,7 @@ class VoiceState {
     if (this.busy) return;
     this.busy = true;
     try {
-      await this.#prepareMic();
-      const r = await voiceApi.lobby(lobbyId);
+      const [, r] = await Promise.all([this.#prepareMic(), voiceApi.lobby(lobbyId), this.#prefetchIce()]);
       await this.#enter(r.room, r.token);
       sfx('ready');
     } catch (e) {
@@ -172,8 +170,7 @@ class VoiceState {
     this.busy = true;
     try {
       if (this.inRoom) await this.leave(true);
-      await this.#prepareMic();
-      const r = await voiceApi.answer(ring.roomId, true);
+      const [, r] = await Promise.all([this.#prepareMic(), voiceApi.answer(ring.roomId, true), this.#prefetchIce()]);
       if (r.room && r.token) await this.#enter(r.room, r.token, fromGame);
       sfx('ready');
     } catch (e) {
@@ -294,6 +291,27 @@ class VoiceState {
     void keepAwake('voice', true);
     this.#startMeter();
     this.#reconcile(room);
+    // сразу спросить сайт о сигналах, не дожидаясь следующего круга опроса
+    this.#nudge();
+  }
+
+  /** ICE-серверы заранее (их выдаёт сайт); ошибка не мешает — #enter спросит ещё раз. */
+  async #prefetchIce() {
+    if (!this.#ice) this.#ice = await voiceApi.ice().catch(() => null) ?? null;
+  }
+
+  #wake: (() => void) | null = null;
+  /** Разбудить цикл опроса сейчас (вход в комнату, ответ на звонок, отправка сигнала). */
+  #nudge() {
+    const w = this.#wake;
+    this.#wake = null;
+    w?.();
+  }
+  #sleep(ms: number) {
+    return new Promise<void>((resolve) => {
+      const t = setTimeout(() => { this.#wake = null; resolve(); }, ms);
+      this.#wake = () => { clearTimeout(t); resolve(); };
+    });
   }
 
   #startMeter() {
@@ -387,7 +405,7 @@ class VoiceState {
   async #run() {
     while (this.#loop) {
       const negotiating = [...this.#peers.values()].some(({ peer }) => peer.phase !== 'connected');
-      await wait(pollDelay({ inRoom: this.inRoom, negotiating, ringing: this.rings.length > 0, hidden: document.hidden }));
+      await this.#sleep(pollDelay({ inRoom: this.inRoom, negotiating, ringing: this.rings.length > 0, hidden: document.hidden }));
       // Свёрнутый лаунчер не засыпает, пока идёт разговор, и — если игрок разрешил — пока идёт игра (звонок дойдёт до мода).
       void keepAwake('voice', this.inRoom || (this.available && this.settings.ringInGame && !!app.account && app.game.state === 'running'));
       if (!app.account) {

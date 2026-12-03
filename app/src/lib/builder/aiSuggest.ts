@@ -68,9 +68,12 @@ export function candidates(t: Pick<ContentTarget, 'minecraft' | 'loader'>, cart:
   if (!has(cart, RECIPES)) out.push(fabricish ? { slug: 'emi', title: 'EMI', why: [{ icon: 'list', label: 'Рецепты' }], group: 'recipes' } : { slug: 'jei', title: 'Just Enough Items', why: [{ icon: 'list', label: 'Рецепты' }], group: 'recipes' });
   if (!has(cart, INV)) out.push({ slug: 'mouse-tweaks', title: 'Mouse Tweaks', why: [{ icon: 'chest', label: 'Инвентарь' }], group: 'inventory' });
   // Шейдеры в корзине, а мода для них нет — без него они не включатся
-  if (cart.some((c) => c.kind === 'shader') && !has(cart, SHADER_MOD)) {
-    const iris = fabricish || (loader === 'neoforge' && atLeast(mc, '1.21'));
-    out.push({ slug: iris ? 'iris' : 'oculus', title: iris ? 'Iris' : 'Oculus', why: [{ icon: 'sparkles', label: 'Нужно для шейдеров' }], group: 'shaders' });
+  // (как shader_mod ядра: Oculus — только Forge 1.16.5–1.20.1 и NeoForge 1.20.1; где его нет — шейдеры через
+  // OptiFine, его план ядра включит сам — с Modrinth предлагать нечего, 03.12)
+  if (cart.some((c) => c.kind === 'shader') && !has(cart, SHADER_MOD) && !has(cart, /optifine/i)) {
+    const iris = (fabricish && atLeast(mc, '1.16')) || (loader === 'neoforge' && atLeast(mc, '1.21'));
+    const oculus = (loader === 'forge' && atLeast(mc, '1.16.5') && !atLeast(mc, '1.20.2')) || (loader === 'neoforge' && mc === '1.20.1');
+    if (iris || oculus) out.push({ slug: iris ? 'iris' : 'oculus', title: iris ? 'Iris' : 'Oculus', why: [{ icon: 'sparkles', label: 'Нужно для шейдеров' }], group: 'shaders' });
   }
   // Сначала то, что нужно корзине (шейдеры), потом остальное по порядку правил
   return out.sort((a, b) => (b.group === 'shaders' ? 1 : 0) - (a.group === 'shaders' ? 1 : 0));

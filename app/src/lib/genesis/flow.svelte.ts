@@ -1,4 +1,5 @@
 // Ход раздела «Создать»: идея → вопросы карточками → превью → создание → «Играть / Пригласить / Опубликовать».
+import { diffProjects, type Change } from './diff';
 import { call } from '../bridge';
 import { toasts } from '../state/toasts.svelte';
 import type { Answer, ChatReply, Genre, Project, Question, Quota, Warning } from './types';
@@ -43,6 +44,8 @@ class Flow {
   offline = $state(false);
   build = $state<BuildStep[]>([]);
   history = $state<{ rev: number; text: string }[]>([]);
+  /** Что поменялось последней правкой (diff.ts) — панель «Что поменялось» и подсветка карточек. */
+  changes = $state.raw<Change[]>([]);
   /** Идёт фоновая работа ИИ на сайте: что сейчас делает и сколько готово */
   job = $state<{ stage: string; progress: number; text: string } | null>(null);
   #pay = false;
@@ -66,6 +69,7 @@ class Flow {
     this.question = null;
     this.lines = [];
     this.project = null;
+    this.changes = [];
     this.warnings = [];
     this.refused = null;
     this.savedId = null;
@@ -100,6 +104,7 @@ class Flow {
       const r = await this.#run({ idea: this.idea, answers: this.answers, project: this.project, edit: t });
       if (r.kind === 'project') {
         this.history = [...this.history, { rev: r.project.revision, text: t }];
+        this.changes = diffProjects(this.project, r.project);
         this.project = r.project;
         this.warnings = r.warnings;
         toasts.show({ kind: 'ok', title: 'Поправил', text: r.say });
@@ -190,7 +195,7 @@ class Flow {
     if (!p) return;
     this.stage = 'build';
     const icons = [...(p.weapons ?? []), ...(p.tools ?? []), ...(p.items ?? []), ...(p.armor ?? []).flatMap((a) => a.pieces.map(() => a)), ...(p.potions ?? [])];
-    const models = [...(p.creatures ?? []), ...(p.npcs ?? [])];
+    const models = [...(p.creatures ?? []), ...(p.npcs ?? []), ...(p.vehicles ?? [])];
     const sounds = p.sounds ?? [];
     this.build = [
       { id: 'icons', label: 'Рисуем иконки', done: 0, total: icons.length + (p.blocks?.length ?? 0) },
