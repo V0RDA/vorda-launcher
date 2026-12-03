@@ -16,7 +16,9 @@ export type Route =
   | { name: 'create'; tab?: CreateTab }
   /** Музей (docs/features/museum.md): неделя и конкурс, лента, друзья, моё — только в сборке с VITE_VORDA_MUSEUM=1 */
   | { name: 'museum'; tab?: MuseumTab }
-  | { name: 'settings'; group?: SettingsGroup };
+  | { name: 'settings'; group?: SettingsGroup }
+  /** «Задания» 2.0 (концепт launcher-v2.html): Тропа сезона, Вдвоём, Испытания — флажок в шапке */
+  | { name: 'quests'; tab?: QuestsTab };
 
 export type RouteName = Route['name'];
 export type InstanceTab = 'overview' | 'content' | 'time' | 'settings' | 'service' | 'pulse' | 'guide';
@@ -24,6 +26,7 @@ export type FriendsTab = 'chats' | 'friends' | 'requests' | 'party';
 export type CreateTab = 'make' | 'mine' | 'catalog';
 export type MuseumTab = 'week' | 'feed' | 'friends' | 'mine';
 export type SettingsGroup = 'game' | 'ui' | 'sound' | 'account' | 'updates';
+export type QuestsTab = 'trail' | 'duo' | 'trials';
 
 export const TOP_TABS: { name: RouteName; label: string }[] = [
   { name: 'home', label: 'Главная' },
@@ -49,7 +52,7 @@ const PARENT: Partial<Record<RouteName, RouteName>> = {
 export function topOf(r: Route): RouteName | null {
   let n: RouteName | undefined = r.name;
   while (n && !TOP_TABS.some((t) => t.name === n)) n = PARENT[n];
-  if (r.name === 'profile' || r.name === 'workshop' || r.name === 'settings') return null;
+  if (r.name === 'profile' || r.name === 'workshop' || r.name === 'settings' || r.name === 'quests') return null;
   return n ?? null;
 }
 
@@ -94,6 +97,7 @@ export const ROUTE_TITLE: Record<RouteName, string> = {
   settings: 'Настройки',
   create: 'Создать',
   museum: 'Музей',
+  quests: 'Задания',
 };
 
 export class History {

@@ -32,8 +32,16 @@ export interface PassView {
   claimed: string[];
   /** сколько наград можно забрать прямо сейчас */
   ready: number;
-  sources: { quest: Record<string, number>; playDay: number; adventDay: number };
+  sources: { quest: Record<string, number>; playDay: number; adventDay: number; duo?: number; trialFinish?: number; trialTop?: number };
   tiers: PassTier[];
+  /** 04.12 (quests-v2): награды VORDA+ пройденных уровней, которые бесплатный игрок заберёт, оформив подписку */
+  waiting?: number;
+  /** опыт по источникам (без прибавки VORDA+) */
+  breakdown?: { quests: number; play: number; advent: number; duo: number; trials: number } | null;
+  /** опыт за последние 7 дней — темп для прогноза */
+  weekXp?: number;
+  /** друзья на тропе */
+  friends?: { nickname: string; mcName: string | null; level: number }[];
 }
 export interface PassClaimed { level: number; track: PassTrack; duplicate: boolean; reward: PassReward }
 export type PassResult<T> = { ok: true; data: T } | { ok: false; code: 'auth' | 'plus' | 'level' | 'closed' | 'error'; message: string };

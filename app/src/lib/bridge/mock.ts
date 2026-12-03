@@ -12,7 +12,9 @@ import { plural, shortPhrase } from '../logic/text';
 import { toggleCheck } from '../logic/content';
 import { shopMock, mockChallengeFinish } from './shop-mock';
 import { watchMock } from './watch-mock';
+import { friendsMock, mockAsks, ALL_FRIENDS } from './friends-mock';
 import { monetizeMock } from './monetize-mock';
+import { quests2Mock } from './quests2-mock';
 import { inviteLinksMock } from './invite-links';
 import { guideMock } from './guide';
 import { chatMock } from './chat';
@@ -604,12 +606,16 @@ type Handlers = { [K in T.CmdName]: (args: T.CmdArgs<K>) => Promise<T.CmdResult<
 const h: Handlers = {
   ...shopMock,
   ...monetizeMock,
+  // «Задания» 2.0 (quests-v2): «Вдвоём» и испытания сезона
+  ...quests2Mock((e, p) => emit(e, p)),
   // «Смотреть друга» — только во внутренней сборке (аудит R2-1); в dev-моке включается VITE_VORDA_WATCH=1
   ...(import.meta.env.VITE_VORDA_WATCH === '1' ? watchMock : ({} as typeof watchMock)),
   ...inviteLinksMock,
   ...chatMock,
   ...hostingMock,
   ...genesisMock,
+  // «Друзья» v2 (04.12): 120+ друзей, лента, «Попросить приглашение»
+  ...friendsMock,
   // Переезд: перенесённая сборка появляется в мок-Библиотеке
   ...migrateMock(({ name, minecraft, loader, loaderVersion }) => {
     const L = ({ vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt' } as const)[loader];
@@ -1154,7 +1160,7 @@ const h: Handlers = {
     return WORLDS;
   },
 
-  friends_list: () => FRIENDS,
+  friends_list: () => ALL_FRIENDS,
   friend_requests: () => [
     { id: 'r1', nick: 'Pixel_Masha', avatar: 'fox', incoming: true, sentAt: Date.now() - 2 * H },
     { id: 'r2', nick: 'DimaBuilds', avatar: 'knight', incoming: false, sentAt: Date.now() - D },
@@ -1603,6 +1609,8 @@ export const mockBridge: BridgeImpl = {
   async on(event, cb) {
     if (!listeners.has(event)) listeners.set(event, new Set());
     listeners.get(event)!.add(cb);
+    // «Друзья» v2: просьба друга позвать его — приходит через пару секунд после запуска мока
+    if (event === 'invite-ask') setTimeout(() => mockAsks().forEach((a) => (cb as (x: unknown) => void)(a)), 1500);
     return () => listeners.get(event)?.delete(cb);
   },
 };

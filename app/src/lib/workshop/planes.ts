@@ -5,6 +5,7 @@
 // (кусочек атласа куска, пиксель = воксель). Слоёв меньше в 8–20 раз, картинка та же — грани лежат на целой сетке.
 // Чистые функции (тесты — planes.test.ts); в DOM — только sheetUrl (canvas → dataURL, кэш на атлас).
 import { bytes, type Quad } from './vox';
+import type { Shader } from './voxShade';
 
 export type RGBA = [number, number, number, number];
 /** Плоскость: грань f на координате plane, прямоугольник u/v/w/h в сетке куска и место x/y в атласе. */
@@ -18,11 +19,12 @@ export interface Plane {
   x: number;
   y: number;
 }
-/** Атлас куска: плоскости и пиксели RGBA w×h (1 пиксель — 1 клетка сетки). */
+/** Атлас куска: плоскости (в клетках сетки) и пиксели RGBA (w·sub)×(h·sub): sub текселей на клетку (HD — 4, без тени — 1). */
 export interface Sheet {
   planes: Plane[];
   w: number;
   h: number;
+  sub: number;
   px: Uint8ClampedArray;
 }
 
@@ -30,7 +32,7 @@ export interface Sheet {
  * Склейка граней в плоскости и упаковка в атлас полками. Между плоскостями — 1 прозрачный пиксель,
  * чтобы при масштабе соседние кусочки не подмешивались.
  */
-export function sheetOf(quads: Quad[], color: (c: number, f: number) => RGBA): Sheet {
+export function sheetOf(quads: Quad[], color: (c: number, f: number) => RGBA, shader?: Shader): Sheet {
   // замер 24.11 (танец, «Кудрявый диджей»): прямоугольник по границам всей плоскости быстрее, чем связные куски
   // или жадная нарезка по форме — у браузера дорого число слоёв, а не их пересечения
   const groups = new Map<number, Quad[]>();
@@ -68,6 +70,7 @@ export function sheetOf(quads: Quad[], color: (c: number, f: number) => RGBA): S
     row = Math.max(row, p.h);
   }
   const H = Math.max(1, y + row);
+  if (shader) return { planes: planes.map(({ qs: _qs, ...p }) => p), w: W, h: H, sub: shader.sub, px: paintHd(planes, W, H, shader) };
   const px = new Uint8ClampedArray(W * H * 4);
   for (const p of planes)
     for (const q of p.qs) {
@@ -82,7 +85,36 @@ export function sheetOf(quads: Quad[], color: (c: number, f: number) => RGBA): S
         }
       }
     }
-  return { planes: planes.map(({ qs: _qs, ...p }) => p), w: W, h: H, px };
+  return { planes: planes.map(({ qs: _qs, ...p }) => p), w: W, h: H, sub: 1, px };
+}
+
+/**
+ * HD-атлас (cosmetics-hd): каждая клетка — sub×sub текселей, цвет плавно между четырьмя углами (тени вершин из
+ * voxShade.ts). В игре те же углы — цвета вершин квада, видеокарта так же плавно их смешивает.
+ */
+function paintHd(planes: (Plane & { qs: Quad[] })[], W: number, H: number, sh: Shader): Uint8ClampedArray {
+  const n = sh.sub, PW = W * n, px = new Uint8ClampedArray(PW * H * n * 4);
+  const c: number[][] = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  const wt = Array.from({ length: n }, (_, i) => (i + 0.5) / n);
+  for (const p of planes)
+    for (const q of p.qs)
+      for (let dv = 0; dv < q.h; dv++)
+        for (let du = 0; du < q.w; du++) {
+          sh.corners(q, q.u + du, q.v + dv, c);
+          const x0 = (p.x + q.u - p.u + du) * n, y0 = (p.y + q.v - p.v + dv) * n;
+          for (let j = 0; j < n; j++) {
+            const fy = wt[j];
+            let i = ((y0 + j) * PW + x0) * 4;
+            for (let k = 0; k < n; k++, i += 4) {
+              const fx = wt[k], a = (1 - fx) * (1 - fy), b = fx * (1 - fy), d = fx * fy, e = (1 - fx) * fy;
+              px[i] = c[0][0] * a + c[1][0] * b + c[2][0] * d + c[3][0] * e;
+              px[i + 1] = c[0][1] * a + c[1][1] * b + c[2][1] * d + c[3][1] * e;
+              px[i + 2] = c[0][2] * a + c[1][2] * b + c[2][2] * d + c[3][2] * e;
+              px[i + 3] = c[0][3];
+            }
+          }
+        }
+  return px;
 }
 
 // для грани: ось нормали и две оси плоскости (u — ширина, v — высота) — как FACE_AXES в vox.ts
@@ -130,11 +162,11 @@ export function sheetUrl(s: Sheet): string {
   u = '';
   if (typeof document !== 'undefined') {
     const c = document.createElement('canvas');
-    c.width = s.w;
-    c.height = s.h;
+    c.width = s.w * s.sub;
+    c.height = s.h * s.sub;
     const x = c.getContext('2d', { willReadFrequently: true });
     if (x) {
-      x.putImageData(new ImageData(s.px as Uint8ClampedArray<ArrayBuffer>, s.w, s.h), 0, 0);
+      x.putImageData(new ImageData(s.px as Uint8ClampedArray<ArrayBuffer>, s.w * s.sub, s.h * s.sub), 0, 0);
       u = c.toDataURL('image/png');
     }
   }

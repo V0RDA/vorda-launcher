@@ -183,7 +183,8 @@
         {#if inbox}<ChatInbox onclose={() => (inbox = false)} opener={inboxBtn} />{/if}
       </span>
     {/if}
-    <button class="cb fx tight" class:on={ui.overlay === 'quests'} onclick={() => ui.open('quests')} title={questTitle} aria-label={questTitle}>
+    <!-- «Задания» 2.0 (quests-v2): флажок открывает страницу «Задания» (Тропа сезона, Вдвоём, Испытания) -->
+    <button class="cb fx tight" class:on={router.route.name === 'quests' || ui.overlay === 'quests'} onclick={() => (ui.close(), go({ name: 'quests' }))} title={questTitle} aria-label={questTitle}>
       <Icon name="quest" size={18} />
       {#if questsReady}<span class="badge mono gift">{questsReady}</span>{:else if questsLeft}<span class="badge mono">{questsLeft}</span>{/if}
     </button>

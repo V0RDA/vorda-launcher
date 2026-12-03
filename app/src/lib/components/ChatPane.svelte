@@ -1,13 +1,14 @@
 <script lang="ts">
   // Вкладка «Чаты» в «Друзьях» (30.11, владелец: «когда заходишь во вкладку Друзья — пусть сразу чаты вылезают, и только
   // там уже приглашение»). Как мессенджер: слева друзья (сначала написавшие, потом играющие и в сети), справа переписка;
-  // в шапке переписки — «Присоединиться» / «Позвать к себе» / звонок. Переписка та же, что везде (state/chat.svelte.ts).
+  // в шапке переписки — «Попросить приглашение» / «Позвать к себе» / звонок. Переписка та же, что везде (state/chat.svelte.ts).
+  // 04.12 (правило владельца): к другу в мир — только по приглашению, прямого «Присоединиться» нет.
   import Avatar from './Avatar.svelte';
   import Icon from '../icons/Icon.svelte';
   import { CHAT_MAX, isMine, type Friend } from '../bridge';
   import { chat } from '../state/chat.svelte';
 
-  let { friends, onjoin, oninvite, oncall }: { friends: Friend[]; onjoin: (f: Friend) => void; oninvite: (f: Friend) => void; oncall: (f: Friend) => void } = $props();
+  let { friends, onask, oninvite, oncall }: { friends: Friend[]; onask: (f: Friend) => void; oninvite: (f: Friend) => void; oncall: (f: Friend) => void } = $props();
 
   let text = $state('');
   let q = $state('');
@@ -67,8 +68,8 @@
         <Avatar id={peer.avatar} src={peer.avatarUrl ?? null} size={40} ring={peer.presence === 'online' || peer.presence === 'playing' ? 'ok' : null} />
         <span class="t"><b>{peer.nick}</b><small class:play={peer.presence === 'playing'}>{status(peer)}</small></span>
         <div class="acts">
-          {#if peer.joinable}<button class="btn sm primary fx tight" onclick={() => onjoin(peer)}><Icon name="arrow" size={14} />Присоединиться</button>{/if}
-          <button class="btn sm fx tight" class:glass={peer.joinable} onclick={() => oninvite(peer)} title="Позвать в одну из твоих сборок — у друга она поставится сама"><Icon name="userPlus" size={14} />Позвать к себе</button>
+          {#if peer.presence === 'playing'}<button class="btn sm glass fx tight" onclick={() => onask(peer)} title="Зайти к другу можно только по его приглашению — он получит запрос"><Icon name="send" size={14} />Попросить приглашение</button>{/if}
+          <button class="btn sm fx tight" class:glass={peer.presence === 'playing'} onclick={() => oninvite(peer)} title="Позвать в одну из твоих сборок — у друга она поставится сама"><Icon name="userPlus" size={14} />Позвать к себе</button>
           {#if peer.presence !== 'offline'}<button class="ibtn fx tight" onclick={() => oncall(peer)} aria-label="Позвонить {peer.nick}" title="Звонок"><Icon name="phone" size={17} /></button>{/if}
         </div>
       </header>

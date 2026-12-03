@@ -6,6 +6,7 @@
 //
 // Тень вершины грани зависит только от вершины и направления грани — у соседних вокселей на общей вершине она
 // одинаковая, поэтому переходы плавные (как сглаженный свет в Minecraft), без «ступенек» по вокселям.
+import type { Quad } from './vox';
 
 /** Ось нормали и две оси плоскости грани (u — ширина, v — высота): +x −x +y −y +z −z — как FACE_AXES в vox.ts. */
 export const FACE_AXES: readonly (readonly [number, number, number])[] = [[0, 2, 1], [0, 2, 1], [1, 0, 2], [1, 0, 2], [2, 0, 1], [2, 0, 1]];
@@ -118,4 +119,80 @@ export function voxelAt(f: number, plane: number, cu: number, cv: number, out: n
   out[u] = cu;
   out[v] = cv;
   return out;
+}
+
+/* ---------- атлас плоскостей лаунчера: тени по вершинам → текстели (planes.ts) ---------- */
+
+/** Красит клетку плоскости: четыре угла (u0v0, u1v0, u1v1, u0v1) RGBA, между ними — плавно. */
+export interface Shader {
+  /** текселей атласа на клетку по каждой оси */
+  sub: number;
+  corners(q: Quad, cu: number, cv: number, out: number[][]): void;
+}
+/** Текселей на воксель в атласе лаунчера: 4×4 — тени и фаска плавные на любом размере манекена. */
+export const SUB = 4;
+/** Свет граней в лаунчере (в игре его даёт сам Minecraft по нормали): +x/−x, верх, низ, +z, −z. */
+export const FACE_LIGHT = [0.86, 0.86, 1.08, 0.62, 1, 0.74];
+
+/** HD-шейдер куска: b — байты вокселей (в т. ч. укрупнённые для LOD), pal — палитра куска. */
+export function hdShader(b: Uint8Array, pal: readonly (readonly number[])[], sub = SUB): Shader {
+  const occ = occupancy(b);
+  const s = [0, 0, 0, 0], p = [0, 0, 0];
+  return {
+    sub,
+    corners(q, cu, cv, out) {
+      const c = pal[q.c] ?? [200, 200, 200, 255];
+      voxelAt(q.f, q.plane, cu, cv, p);
+      faceShade(occ, p[0], p[1], p[2], q.f, c, s);
+      const glow = c[4] === 1;
+      const k = (glow ? 1.08 : FACE_LIGHT[q.f]) * (glow ? 1 : jitter(p[0], p[1], p[2], c[5] ?? 0));
+      for (let i = 0; i < 4; i++) {
+        const o = out[i], m = k * s[i];
+        o[0] = Math.min(255, Math.round(c[0] * m));
+        o[1] = Math.min(255, Math.round(c[1] * m));
+        o[2] = Math.min(255, Math.round(c[2] * m));
+        o[3] = c[3] ?? 255;
+      }
+    },
+  };
+}
+
+/* ---------- ореолы светящихся частей (как VoxMesh.build в моде) ---------- */
+export const HALO_MAX = 6;
+/** Непрозрачность ореола в центре (0..255), к краю — ноль. */
+export const HALO_ALPHA = 110;
+export interface Halo {
+  x: number;
+  y: number;
+  z: number;
+  /** радиус в единицах модели (пиксели скина) */
+  r: number;
+  rgb: [number, number, number];
+}
+/** Радиус ореола вокруг n светящихся вокселей размера s: от 1,5 вокселя, растёт с кучкой, не больше 3 px. */
+export const haloRadius = (n: number, s: number) => Math.min(3, (1.5 + Math.sqrt(n) * 0.55) * s);
+/**
+ * Кучки светящихся вокселей (клетки 6×6×6, первые 12 по порядку вокселей), от 2 вокселей, крупные первыми, до HALO_MAX.
+ * В игре — три скрещённые плоскости с цветом в центре и прозрачными краями; в лаунчере — те же плоскости с градиентом.
+ */
+export function halos(b: Uint8Array, pal: readonly (readonly number[])[], s: number): Halo[] {
+  const cells: { cell: number; x: number; y: number; z: number; n: number; r: number; g: number; b: number }[] = [];
+  for (let i = 0; i + 4 < b.length; i += 5) {
+    const col = pal[b[i + 3]];
+    if (!col || col[4] !== 1) continue;
+    const x = i8(b[i]), y = i8(b[i + 1]), z = i8(b[i + 2]);
+    const cell = (Math.floor((x + 128) / 6) << 16) | (Math.floor((y + 128) / 6) << 8) | Math.floor((z + 128) / 6);
+    let c = cells.find((k) => k.cell === cell);
+    if (!c) {
+      if (cells.length >= 12) continue;
+      cells.push((c = { cell, x: 0, y: 0, z: 0, n: 0, r: 0, g: 0, b: 0 }));
+    }
+    c.x += x + 0.5; c.y += y + 0.5; c.z += z + 0.5; c.n++;
+    c.r += col[0]; c.g += col[1]; c.b += col[2];
+  }
+  return cells
+    .filter((c) => c.n >= 2)
+    .sort((a, b2) => b2.n - a.n)
+    .slice(0, HALO_MAX)
+    .map((c) => ({ x: (c.x / c.n) * s, y: (c.y / c.n) * s, z: (c.z / c.n) * s, r: haloRadius(c.n, s), rgb: [Math.round(c.r / c.n), Math.round(c.g / c.n), Math.round(c.b / c.n)] }));
 }

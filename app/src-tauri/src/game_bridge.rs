@@ -48,6 +48,8 @@ pub fn per_minute(action: &str) -> u32 {
         "diary" | "diaryRead" => 20,
         // «Открыть мир друзьям» из игры: каждый вызов может ждать до 20 с, частить незачем.
         "openToFriends" => 6,
+        // «Вдвоём»: блоки мод копит и шлёт пачкой раз в 30 с, босс и танец — редкие события
+        "duo" => 20,
         _ => 120,
     }
 }
@@ -76,7 +78,7 @@ pub const TOO_OFTEN: &str = "Слишком часто. Подожди мину�
 
 /// Все действия, которые знает мост (остальное — 404).
 pub const ACTIONS: &[&str] = &[
-    "status", "social", "socialInvite", "socialAnswer", "chat", "say", "call", "beat", "kubik", "diary", "diaryRead", "openWorld", "openToFriends", "replay",
+    "status", "social", "socialInvite", "socialAnswer", "chat", "say", "call", "beat", "kubik", "diary", "diaryRead", "openWorld", "openToFriends", "replay", "duo",
 ];
 
 const SIGN_IN: &str = "Войди в аккаунт VORDA в лаунчере.";
@@ -130,6 +132,8 @@ pub trait Backend: Send + Sync {
 
 /// Действие моста → ответ (JSON-объект) или отказ.
 pub fn dispatch(b: &dyn Backend, action: &str, body: &Value) -> Result<Value, Failure> {
+    // «Проверка VORDA»: мод говорит с лаунчером (только имя действия, только пока идёт проверка).
+    crate::selftest::saw_bridge(action);
     match action {
         "status" => Ok(json!({"signedIn": b.me().is_some(), "version": env!("CARGO_PKG_VERSION")})),
         "social" => social(b),
@@ -183,6 +187,21 @@ pub fn dispatch(b: &dyn Backend, action: &str, body: &Value) -> Result<Value, Fa
             Ok(json!({"ok": true, "address": reply["address"], "pending": reply["pending"]}))
         }
         "replay" => Err(fail(501, REPLAY_OFF)),
+        // «Вдвоём» (site/lib/duo.mjs, сессия quests-v2): сигналы мода — блоки, босс, парный танец. Засчитывает сайт: только
+        // пока пара вместе в одном мире, а босса и танец — если их прислали ОБА. Здесь — только форма и частота.
+        "duo" => {
+            signed(b, SIGN_IN)?;
+            let kind = field(body, "kind", 10).filter(|k| matches!(k.as_str(), "blocks" | "boss" | "dance")).ok_or_else(|| fail(400, "Неизвестное событие."))?;
+            let mut out = json!({"kind": kind});
+            if kind == "blocks" {
+                let n = body["value"].as_u64().filter(|n| (1..=200).contains(n)).ok_or_else(|| fail(400, "Некорректное число блоков."))?;
+                out["value"] = json!(n);
+            } else {
+                let tag = field(body, "tag", 40).filter(|t| t.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')).ok_or_else(|| fail(400, "Нет метки события."))?;
+                out["tag"] = json!(tag);
+            }
+            need(b.site("POST", "duo/signal", Some(out)))
+        }
         _ => Err(fail(404, "Нет такого действия.")),
     }
 }
@@ -957,6 +976,21 @@ mod tests {
         assert_eq!(dispatch(&guest, "openToFriends", &json!({})).unwrap_err(), fail(401, SIGN_IN), "без входа VORDA мир не открывается");
         assert!(ACTIONS.contains(&"openToFriends") && per_minute("openToFriends") == 6);
         assert!(fake.calls().is_empty(), "к сайту мост сам не ходит");
+    }
+
+    #[test]
+    fn duo_signals_are_shaped_before_the_site() {
+        let fake = Fake::signed();
+        dispatch(&fake, "duo", &json!({"kind": "blocks", "value": 37, "extra": "x"})).unwrap();
+        dispatch(&fake, "duo", &json!({"kind": "boss", "tag": "wither"})).unwrap();
+        let calls = fake.calls();
+        assert_eq!(calls[0], ("POST".into(), "duo/signal".into(), Some(json!({"kind": "blocks", "value": 37}))));
+        assert_eq!(calls[1].2, Some(json!({"kind": "boss", "tag": "wither"})));
+        for bad in [json!({"kind": "blocks", "value": 0}), json!({"kind": "blocks", "value": 500}), json!({"kind": "gift"}), json!({"kind": "dance", "tag": "../x"}), json!({"kind": "boss"})] {
+            assert_eq!(dispatch(&fake, "duo", &bad).unwrap_err().status, 400, "{bad}");
+        }
+        assert_eq!(dispatch(&Fake::default(), "duo", &json!({"kind": "boss", "tag": "wither"})).unwrap_err(), fail(401, SIGN_IN));
+        assert!(ACTIONS.contains(&"duo") && per_minute("duo") == 20);
     }
 
     #[test]

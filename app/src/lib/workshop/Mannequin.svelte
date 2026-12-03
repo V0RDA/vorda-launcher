@@ -13,6 +13,7 @@
   import PropPart from './PropPart.svelte';
   import PropFx from './PropFx.svelte';
   import { loadWearFx, wearLayers, type WearFx } from './wearFx';
+  import { rarest, rarityLayer } from './rarityFx';
   import { loadProps, propFor, propScale, summonAt, type PropsFile } from './props';
   import FlexBody from './FlexBody.svelte';
   import { isFlexClip, poseCss, seam } from './flex';
@@ -352,9 +353,16 @@
   // Лёгкие эффекты надетых вещей (cosmetic-fx.json — те же, что в игре): искры шляпы, лепестки плаща, ноты наушников…
   let wearF = $state<Record<string, WearFx> | null>(null);
   $effect(() => {
-    if (fx && Object.keys(items).length) void loadWearFx().then((f) => (wearF = f));
+    if (fx && Object.keys(items).length) void loadWearFx().then((f) => (wearF = f ?? {}));
   });
-  const wearFx = $derived(wearF ? wearLayers(Object.values(items).flatMap((it) => (it && it.slot !== 'aura' && wearF![it.key] ? [wearF![it.key]] : []))) : []);
+  const wearOwn = $derived(wearF ? wearLayers(Object.values(items).flatMap((it) => (it && it.slot !== 'aura' && wearF![it.key] ? [wearF![it.key]] : []))) : []);
+  // Язык редкостей (cosmetics-hd): самая редкая надетая вещь от эпической даёт свои искры, как в игре (core/Rarity).
+  // В моде они входят в тот же лимит четырёх слоёв эффектов вещей — здесь так же.
+  const rarityFxLayer = $derived.by(() => {
+    const r = rarest(items);
+    return r ? rarityLayer(r.tier, r.slot) : null;
+  });
+  const wearFx = $derived(rarityFxLayer && wearOwn.length < 4 ? [...wearOwn, rarityFxLayer] : wearOwn);
   /** окно «когда в руке» — обычная переменная: клип читает её в кадре, не перезапуская свой эффект */
   let propShow: [number, number] | null = null;
   /** обороты призыва (−1 — предмета нет) */
@@ -417,18 +425,18 @@
   {#if prop?.model.at === 'H' && propsF}<PropPart model={prop.model} file={propsF} {px} />{/if}
   {#if skinplus}<SkinPlusLayer view={skinplus} at="head" {px} />{/if}
   {#if headBoxes.length}<span class="mq-acc mq-hat"><Voxels boxes={headBoxes} {px} {fx} /></span>{/if}
-  {#each vox.head as v (v.k)}<VoxPart part={v.part} {px} offset={v.offset} mirror={v.mirror} sx={v.sx} {lod} anim={!still || v.k.startsWith('wings:')} />{/each}
+  {#each vox.head as v (v.k)}<VoxPart part={v.part} {px} offset={v.offset} mirror={v.mirror} sx={v.sx} {lod} {fx} anim={!still || v.k.startsWith('wings:')} />{/each}
 {/snippet}
 
 {#snippet chestAcc()}
   {#if skinplus}<SkinPlusLayer view={skinplus} at="chest" {px} />{/if}
   {@render torsoAcc()}
-  {#each vox.body as v (v.k)}<VoxPart part={v.part} {px} offset={v.offset} mirror={v.mirror} sx={v.sx} {lod} anim={!still || v.k.startsWith('wings:')} />{/each}
+  {#each vox.body as v (v.k)}<VoxPart part={v.part} {px} offset={v.offset} mirror={v.mirror} sx={v.sx} {lod} {fx} anim={!still || v.k.startsWith('wings:')} />{/each}
 {/snippet}
 
 {#snippet limbAcc(k: 'armR' | 'armL' | 'legR' | 'legL')}
   {#if skinplus}<SkinPlusLayer view={skinplus} at={k} {px} />{/if}
-  {#each vox[k] as v (v.k)}<VoxPart part={v.part} {px} offset={v.offset} mirror={v.mirror} sx={v.sx} {lod} anim={!still || v.k.startsWith('wings:')} />{/each}
+  {#each vox[k] as v (v.k)}<VoxPart part={v.part} {px} offset={v.offset} mirror={v.mirror} sx={v.sx} {lod} {fx} anim={!still || v.k.startsWith('wings:')} />{/each}
 {/snippet}
 
 {#snippet limb(p: PartView, x: number, y: number)}
@@ -445,7 +453,7 @@
       {#if p.k !== 'body'}{@render cube()}{/if}
       {#if skinplus && p.k !== 'body'}<SkinPlusLayer view={skinplus} at={p.k === 'head' ? 'head' : (p.k as 'armR' | 'armL' | 'legR' | 'legL')} {px} />{/if}
       {#if p.k === 'head' && headBoxes.length}<span class="mq-acc mq-hat"><Voxels boxes={headBoxes} {px} {fx} /></span>{/if}
-      {#each vox[JOINT[p.k]] ?? [] as v (v.k)}<VoxPart part={v.part} {px} offset={v.offset} mirror={v.mirror} sx={v.sx} {lod} anim={!still || v.k.startsWith('wings:')} />{/each}
+      {#each vox[JOINT[p.k]] ?? [] as v (v.k)}<VoxPart part={v.part} {px} offset={v.offset} mirror={v.mirror} sx={v.sx} {lod} {fx} anim={!still || v.k.startsWith('wings:')} />{/each}
       {#if (p.k === 'armR' || p.k === 'armL') && propOn(p.k) && propsF}<PropPart model={prop!.model} file={propsF} {px} offset={[armX(p.k), 0, 0]} mirror={p.k === 'armL' && prop!.model.at === 'B'} hand={p.k === 'armL' ? 'l' : 'r'} />{/if}
       {#if p.k === 'head' && prop?.model.at === 'H' && propsF}<PropPart model={prop.model} file={propsF} {px} />{/if}
       {#if p.k === 'body'}
@@ -487,7 +495,7 @@
     </span>
   {:else if vox.pet.length}
     <span class="mq-pet" style:--pet-dx="{petDx}px" class:fly={items.pet?.sub !== 'ground'} style:transform="rotateY({yaw - 30}deg)" aria-hidden="true">
-      {#each vox.pet as v (v.k)}<VoxPart part={v.part} px={px * 0.75} offset={v.offset} />{/each}
+      {#each vox.pet as v (v.k)}<VoxPart part={v.part} px={px * 0.75} offset={v.offset} {fx} />{/each}
     </span>
   {:else if pet && items.pet}
     <span class="mq-pet" style:--pet-dx="{petDx}px" class:fly={items.pet.sub !== 'ground'} style:transform="rotateY({yaw - 30}deg)" aria-hidden="true">

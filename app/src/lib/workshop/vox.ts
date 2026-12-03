@@ -54,6 +54,16 @@ const orbitAngle = (turn: number, stops: number) => {
   return step * (k + smoother((u - k) / 0.6));
 };
 const AX: Record<string, number> = { x: 0, y: 1, z: 2 };
+/** Секунд между полными взмахами; между ними крылья только «дышат» (cosmetics-hd, как CosmeticMotion.WING_PERIOD). */
+export const WING_PERIOD = 5.5;
+/** Положение крыла −1..1: медленное малое дыхание и раз в WING_PERIOD — один полный взмах с плавным входом и выходом. */
+export function wingBeat(t: number, speed: number): number {
+  const beat = Math.max(0.9, Math.min(2.4, (Math.PI * 2) / Math.max(0.1, Math.abs(speed))));
+  const c = t - Math.floor(t / WING_PERIOD) * WING_PERIOD;
+  const e = c < beat ? Math.sin((Math.PI * c) / beat) : 0;
+  const env = e * e;
+  return Math.sin(t * speed * 0.35) * 0.3 * (1 - env) + Math.sin(t * speed) * env;
+}
 /** Трансформ узла во время t: [tx, ty, tz, rx, ry, rz, масштаб]. t = 0 — поза покоя. */
 export function at(n: VNode, t: number): number[] {
   const o = [...n.t, ...n.r, 1];
@@ -70,7 +80,7 @@ export function at(n: VNode, t: number): number[] {
   }
   if (Array.isArray(a.wing)) {
     const w = a.wing as number[];
-    const f = Math.sin(t * w[3]);
+    const f = wingBeat(t, w[3]);
     o[4] = rest[4] + w[0] * (w[1] + f * w[2]);
     o[5] = rest[5] + w[0] * 0.08 * f;
   }

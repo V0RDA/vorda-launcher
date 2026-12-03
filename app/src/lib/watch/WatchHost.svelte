@@ -115,7 +115,7 @@
       </div>
 
       <footer>
-        <button class="btn primary fx" onclick={() => watch.join()} disabled={app.game.state === 'running' || app.game.state === 'preparing'}><Icon name="arrow" size={18} />Присоединиться</button>
+        <button class="btn primary fx" onclick={() => watch.join()} title="Зайти можно только по приглашению — друг получит запрос"><Icon name="send" size={18} />Попросить приглашение</button>
         {#if v.phase === 'live'}
           <button class="btn glass fx" class:on={v.voice === 'on'} onclick={() => watch.askVoice()} disabled={v.voice === 'asked'}>
             <Icon name="phone" size={17} />{v.voice === 'on' ? 'Выйти из голосового' : v.voice === 'asked' ? 'Зовём…' : v.voice === 'declined' ? 'Позвать ещё раз' : 'Позвать в голосовой'}

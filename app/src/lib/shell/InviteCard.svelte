@@ -17,7 +17,7 @@
     const id = invite.id;
     const t = setTimeout(() => {
       app.dropInvite(id);
-      toasts.show({ title: `Приглашение от ${invite.from.nick} истекло`, text: 'Можно присоединиться из «Друзей», пока он в игре.', icon: 'clock' });
+      toasts.show({ title: `Приглашение от ${invite.from.nick} истекло`, text: 'Попроси позвать снова — в «Друзьях» у его ника: «Попросить приглашение».', icon: 'clock' });
     }, left);
     btn?.focus({ preventScroll: true });
     return () => clearTimeout(t);

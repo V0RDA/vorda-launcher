@@ -17,6 +17,7 @@ export const PAGES: Record<RouteName, Loader> = {
   workshop: () => import('../pages/Workshop.svelte') as never,
   settings: () => import('../pages/Settings.svelte') as never,
   create: () => import('../pages/Create.svelte') as never,
+  quests: () => import('../pages/Quests.svelte') as never,
   // Без флага Музея страница не собирается в бандл: ветка с import() вырезается при сборке
   museum: (import.meta.env.VITE_VORDA_MUSEUM === '1' ? () => import('../pages/Museum.svelte') : () => import('../pages/Home.svelte')) as never,
 };

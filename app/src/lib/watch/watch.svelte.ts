@@ -3,6 +3,7 @@
 // на каждого зрителя — своё P2P-соединение с общим источником видео; лестница качества по FPS игры и getStats;
 // файл для Nexus (чип «Тебя смотрят: N», тосты реакций, скрытие ников).
 // Зритель: «Смотреть» → сеанс на сайте → ждём ответа (если «по запросу») → P2P → окно просмотра.
+import { friendsHub } from '../friends/hub.svelte';
 import { call, type AvatarId, type FriendRef, type WatchAccess, type WatchMode, type WatchPrefs } from '../bridge';
 import { app } from '../state/app.svelte';
 import { toasts } from '../state/toasts.svelte';
@@ -632,11 +633,11 @@ class Watch {
     this.view = { ...this.view, micOn: on };
   }
 
+  /** 04.12 (правило владельца): к другу в мир — только по приглашению: просим его позвать */
   join() {
     const f = this.view?.friend;
     if (!f) return;
-    this.view = this.view ? { ...this.view, mini: true } : null;
-    void app.joinFriend(f);
+    void friendsHub.askInvite(f);
   }
 }
 

@@ -131,6 +131,10 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         // Задания в своём мире (docs/QUESTS-PLAN.md) и испытания на сервере VORDA (docs/quests/CHALLENGES.md).
         ["quests", "start" | "progress"] => write,
         ["challenges"] | ["challenges", "leaderboard"] => read,
+        // «Задания» 2.0 (сессия quests-v2): «Вдвоём» (site/lib/duo.mjs) и экран испытаний сезона (site/lib/trials.mjs).
+        // Ключ попытки и итог (trials/attempt, trials/finish) — только из ядра (trial.rs), интерфейсу не открыты.
+        ["duo"] | ["trials"] => read,
+        ["duo", "invite" | "answer" | "cancel" | "looking" | "claim"] => write,
         ["challenges", "ticket"] | ["game", "session"] => write,
         ["challenges", "attempts", id] => read && id.starts_with("ca_") && seg_ok(id, 64),
         ["support", "message" | "crash-report"] => write,
@@ -774,6 +778,7 @@ mod tests {
             ("GET", "challenges/leaderboard?id=one-block"), ("GET", "challenges/attempts/ca_0123456789abcdefghijkl"), ("POST", "game/session"),
             ("GET", "pass"), ("POST", "pass/claim"), ("POST", "pass/claim-all"), ("GET", "bundles"), ("POST", "bundles/buy"),
             ("GET", "gifts"), ("POST", "gifts"), ("POST", "support/refund"), ("GET", "perks"), ("POST", "perks/monthly"),
+            ("GET", "duo"), ("POST", "duo/invite"), ("POST", "duo/answer"), ("POST", "duo/claim"), ("GET", "trials"),
         ] {
             assert!(route_allowed(m, r), "{m} {r}");
         }
@@ -784,6 +789,7 @@ mod tests {
             // Аудит безопасности п. 11: %-кодированный обход пути.
             ("POST", "lobbies/%2e%2e/join"), ("GET", "profile/a%2Fb"), ("GET", "profile/%5c"), ("GET", "profile/%zz"),
             ("POST", "payments/abc"), ("GET", "assistant/fix-plan"), ("GET", "pass/claim"), ("GET", "support/refund"), ("POST", "gifts/x"), ("POST", "perks"),
+            ("POST", "trials/attempt"), ("POST", "trials/finish"), ("POST", "duo/signal"), ("POST", "trials/settle"), ("GET", "duo/invite"),
         ] {
             assert!(!route_allowed(m, r), "{m} {r}");
         }

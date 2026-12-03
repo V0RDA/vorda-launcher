@@ -7,6 +7,7 @@
   import { museum, REPORT_REASONS, type Card, type LocalBuild, type Look, type ReportReason, type Visibility } from './api';
   import { lookFor, openBuild, forget } from './thumbs';
   import { app } from '../state/app.svelte';
+  import { friendsHub } from '../friends/hub.svelte';
   import { toasts } from '../state/toasts.svelte';
   import type { Build } from './vmus';
 
@@ -83,8 +84,9 @@
       onchange?.();
     });
 
+  // 04.12 (правило владельца): к другу в мир — только по приглашению: просим автора позвать
   const visit = () => {
-    if (card) void app.joinFriend({ id: card.author.id, nick: card.author.nickname });
+    if (card) void friendsHub.askInvite({ id: card.author.id, nick: card.author.nickname, avatar: 'traveler' });
   };
 
   const sendReport = () =>
@@ -196,7 +198,7 @@
     {#if card && !card.mine}
       <div class="acts">
         {#if card.hosting}
-          <button class="btn primary fx" onclick={visit}><Icon name="play" />Зайти в мир {card.author.nickname}</button>
+          <button class="btn primary fx" onclick={visit} title="Зайти можно только по приглашению — автор получит запрос"><Icon name="send" />Попросить приглашение</button>
         {:else}
           <button class="btn glass" disabled title="Автор не открыл мир">
             <Icon name="lock" />Мир автора закрыт

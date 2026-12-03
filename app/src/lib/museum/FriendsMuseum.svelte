@@ -7,7 +7,7 @@
   import BuildSheet from './BuildSheet.svelte';
   import { museum, type Card } from './api';
   import { openBuild } from './thumbs';
-  import { app } from '../state/app.svelte';
+  import { friendsHub } from '../friends/hub.svelte';
   import { go } from '../state/router.svelte';
 
   let items = $state<Card[]>([]);
@@ -51,8 +51,9 @@
                 </span>
               </button>
               {#if c.hosting}
-                <button class="go fx" onclick={() => app.joinFriend({ id: c.author.id, nick: c.author.nickname })} title="Мир {c.author.nickname} открыт — зайти через VORDA Link">
-                  <Icon name="play" size={14} />Зайти
+                <!-- 04.12 (правило владельца): к другу в мир — только по приглашению -->
+                <button class="go fx" onclick={() => friendsHub.askInvite({ id: c.author.id, nick: c.author.nickname, avatar: 'traveler' })} title="Мир {c.author.nickname} открыт — попроси позвать тебя">
+                  <Icon name="send" size={14} />Попросить
                 </button>
               {/if}
             </div>

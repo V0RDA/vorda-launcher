@@ -9,6 +9,7 @@ export type { LoaderVersion, MemPlan };
 import type { ShopCommands, ChallengeRunState } from './shop';
 import type { WatchCommands } from './watch';
 import type { MonetizeCommands } from './monetize';
+import type { Quests2Commands, TrialRun } from './quests2';
 import type { InviteLinkCommands } from './invite-links';
 import type { GuideCommands } from './guide';
 import type { ChatCommands } from './chat';
@@ -20,6 +21,7 @@ export * from './hosting';
 export * from './shop';
 export * from './watch';
 export * from './monetize';
+export * from './quests2';
 export * from './invite-links';
 export * from './chat';
 
@@ -987,7 +989,7 @@ export interface SharedPack {
   manual: number;
 }
 
-export interface Commands extends ShopCommands, MonetizeCommands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands {
+export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands {
   system_info: [void, SystemInfo];
   read_preferences: [void, Preferences];
   save_preferences: [{ prefs: Preferences }, Preferences];
@@ -1223,6 +1225,8 @@ export interface Events {
   'challenge': ChallengeRunState;
   /** Задание недели в своём мире: подготовка, сервер, игра, итог (ядро vorda:quest) */
   'quest': QuestRun;
+  /** Испытание сезона: подготовка, игра, сверка, итог (ядро vorda:trial, trial.rs) */
+  'trial': TrialRun;
   /** Пульс сборки: игра закрылась, были заметные лаги */
   'pulse': PulseEvent;
   /** Новая версия лаунчера скачана и проверена (ядро vorda:update, updater.rs) */

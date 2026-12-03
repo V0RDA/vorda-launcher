@@ -10,6 +10,7 @@ import { sfx } from '../sound/audio';
 import { router, parseRoute } from './router.svelte';
 import { isOwnLaunch } from '../logic/launches';
 import { gameOutcome } from '../logic/gameOutcome';
+import { friendsHub } from '../friends/hub.svelte';
 
 const BOOST_ASKED = 'vorda.boost.asked';
 function boostAsked(slug: string): boolean {
@@ -87,6 +88,8 @@ class AppState {
     on('install-progress', (p) => this.#onInstall(p));
     on('game-state', (g) => this.#onGame(g));
     on('invite', (i) => void this.#onInvite(i));
+    // 04.12 (friends-v2): друг просит позвать его в мой мир — во «Входящие» и тостом
+    on('invite-ask', (a) => friendsHub.onAsk(a));
     on('notification', (n) => {
       this.notifications = [n, ...this.notifications];
       if (!prefs.v.dnd) toasts.show({ title: n.title, text: n.text, icon: 'bell', action: n.action ? { label: n.action.label, run: () => router.go(parseRoute(n.action!.route)) } : undefined });

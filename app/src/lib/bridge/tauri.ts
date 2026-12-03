@@ -15,6 +15,7 @@ const askListeners = new Set<(a: T.InviteAsk) => void>();
 const seenAsks = new Set<string>();
 import { watchTauri } from './watch-tauri';
 import { monetizeTauri } from './monetize-tauri';
+import { quests2Tauri } from './quests2-tauri';
 import { pulseTauri, pulseFromGame } from './pulse-tauri';
 import { inviteLinksTauri } from './invite-links';
 import { guideTauri } from './guide';
@@ -548,6 +549,7 @@ type H = { [K in T.CmdName]: (a: T.CmdArgs<K>) => Promise<T.CmdResult<K>> };
 const h: H = {
   ...shopTauri(call, api),
   ...monetizeTauri(api),
+  ...quests2Tauri(call, api),
   // «Смотреть друга» — только во внутренней сборке (VITE_VORDA_WATCH=1): условие прямо здесь, чтобы Rollup выкинул
   // мост целиком и в публичном tauri-*.js не было ни команд watch_*, ни маршрутов watch/* (аудит R2-1)
   ...(import.meta.env.VITE_VORDA_WATCH === '1' ? watchTauri(call, api) : ({} as ReturnType<typeof watchTauri>)),
@@ -1737,6 +1739,7 @@ const ev: EvMap = {
   'deep-link': async (cb) => listen<T.DeepLink>('vorda:deep-link', (e) => cb(e.payload)),
   challenge: async (cb) => listen<T.ChallengeRunState>('vorda:challenge', (e) => cb(e.payload)),
   quest: async (cb) => listen<T.QuestRun>('vorda:quest', (e) => e.payload && cb(e.payload)),
+  trial: async (cb) => listen<T.TrialRun>('vorda:trial', (e) => e.payload && cb(e.payload)),
   // баланс вордов поменялся (ядро: vorda:wallet {balance?}); старое ядро событие не шлёт — тогда шапка обновляется
   // по возврату в окно после оплаты и после выхода из игры (state/wallet.svelte.ts)
   wallet: async (cb) => listen<{ balance?: number | null }>('vorda:wallet', (e) => cb({ balance: typeof e.payload?.balance === 'number' ? e.payload.balance : null })),

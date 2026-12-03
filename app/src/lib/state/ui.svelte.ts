@@ -21,6 +21,12 @@ class UiState {
   hints = $state.raw<[string, string][]>([]);
 
   open(o: Exclude<Overlay, null>) {
+    // «Battle Pass» теперь «Тропа сезона» на странице «Задания» (quests-v2): прежние кнопки ведут туда
+    if (o === 'pass') {
+      this.close();
+      void import('./router.svelte').then((m) => m.go({ name: 'quests', tab: 'trail' }));
+      return;
+    }
     if (this.overlay === o) return this.close();
     // одновременно открыт только один всплывающий элемент
     layers.closePopups();

@@ -31,15 +31,20 @@ const TIERS: M.PassTier[] = Array.from({ length: 30 }, (_, i) => {
   };
 });
 
-const claimed = new Set<string>(['free:1', 'free:2']);
+// ?plus=1 — игрок с оплаченной VORDA+ (экран «Задания» → «Тропа сезона», вариант концепта «С подпиской»)
+const plusMock = typeof location !== 'undefined' && new URLSearchParams(location.search).get('plus') === '1';
+const claimed = new Set<string>(['free:1', 'free:2', 'free:3', 'free:4', 'free:5', 'free:6', 'free:7', 'free:8', 'free:9', 'free:10', 'free:11', ...(plusMock ? ['plus:1', 'plus:2', 'plus:3', 'plus:4', 'plus:5', 'plus:6', 'plus:7', 'plus:8', 'plus:9', 'plus:10', 'plus:11'] : [])]);
 const sent: M.Gift[] = [];
 const view = (): M.PassView => {
-  const level = 7, plusPaid = false;
+  const level = 14, plusPaid = plusMock;
   return {
     season: { id: 'winter-2026', title: 'Зима', start: '2026-11-30T21:00:00.000Z', end: '2027-01-15T21:00:00.000Z', claimUntil: '2027-01-22T21:00:00.000Z' },
-    state: 'live', xp: 7420, level, xpPerLevel: 1000, levels: 30, xpBoost: 0, plus: false, plusPaid, claimed: [...claimed],
-    ready: TIERS.filter((t) => t.level <= level && !claimed.has('free:' + t.level)).length,
-    sources: { quest: { common: 150, rare: 300, epic: 450, legendary: 700, mythic: 1000 }, playDay: 120, adventDay: 60 },
+    state: 'live', xp: 14640, level, xpPerLevel: 1000, levels: 30, xpBoost: plusPaid ? 20 : 0, plus: plusPaid, plusPaid, claimed: [...claimed],
+    ready: TIERS.filter((t) => t.level <= level).reduce((n, t) => n + (claimed.has('free:' + t.level) ? 0 : 1) + (plusPaid && !claimed.has('plus:' + t.level) ? 1 : 0), 0),
+    waiting: plusPaid ? 0 : TIERS.filter((t) => t.level <= level && !claimed.has('plus:' + t.level)).length,
+    breakdown: { quests: 6650, play: 4200, advent: 400, duo: 1630, trials: 300 }, weekXp: 4700,
+    friends: [{ nickname: 'Lisa_fox', mcName: 'Lisa_fox', level: 16 }, { nickname: 'MaxGG', mcName: 'MaxGG', level: 12 }, { nickname: 'Sanya_Krot', mcName: 'Sanya_Krot', level: 19 }, { nickname: 'timka', mcName: 'timka', level: 9 }],
+    sources: { quest: { common: 250, rare: 400, epic: 650, legendary: 1000, mythic: 1500 }, playDay: 200, adventDay: 100, duo: 1230, trialFinish: 300, trialTop: 700 },
     tiers: TIERS,
   };
 };
@@ -57,14 +62,14 @@ export const monetizeMock: Handlers = {
   plus_monthly_claim: async () => ((monthlyTaken = true), { ok: true, name: 'Крылья северного сияния' }),
   pass_get: async () => view(),
   pass_claim: async ({ level, track }) => {
-    if (track === 'plus') return { ok: false, code: 'plus', message: 'Эта награда — для VORDA+.' };
-    if (level > 7) return { ok: false, code: 'level', message: `Нужен уровень ${level}.` };
+    if (track === 'plus' && !plusMock) return { ok: false, code: 'plus', message: 'Эта награда — для VORDA+.' };
+    if (level > 14) return { ok: false, code: 'level', message: `Нужен уровень ${level}.` };
     claimed.add(`${track}:${level}`);
     return { ok: true, data: { level, track, duplicate: false, reward: TIERS[level - 1][track] } };
   },
   pass_claim_all: async () => {
     const out: M.PassClaimed[] = [];
-    for (const t of TIERS) if (t.level <= 7 && !claimed.has('free:' + t.level)) (claimed.add('free:' + t.level), out.push({ level: t.level, track: 'free', duplicate: false, reward: t.free }));
+    for (const t of TIERS) for (const track of plusMock ? (['free', 'plus'] as const) : (['free'] as const)) if (t.level <= 14 && !claimed.has(track + ':' + t.level)) (claimed.add(track + ':' + t.level), out.push({ level: t.level, track, duplicate: false, reward: t[track] }));
     return { ok: true, data: { claimed: out } };
   },
   bundles_get: async () => ({

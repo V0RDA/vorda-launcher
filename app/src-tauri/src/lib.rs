@@ -35,10 +35,12 @@ pub mod challenge;
 pub mod vorda_servers;
 pub mod quest;
 pub mod quest_pack;
+pub mod trial;
 pub mod platform;
 pub mod prefs;
 pub mod pulse;
 pub mod redact;
+pub mod selftest;
 pub mod replicate;
 pub mod rights;
 pub mod runtime;
@@ -1948,6 +1950,97 @@ async fn challenge_follow(core: Arc<Core>, deps: game::Deps, id: String, options
     }
 }
 
+// ---------- «Испытания» сезона (trial.rs, site/lib/trials.mjs; сессия quests-v2) ----------
+
+/// «Начать попытку»: ключ попытки у сайта → сборка испытания → свой мир с сидом испытания (читы выкл., «Выживание»)
+/// → игра сразу в этот мир. Мод пишет отрезки; после выхода из игры итог уходит сайту. Ход — событием `vorda:trial`.
+#[tauri::command]
+async fn trial_start(core: Core_<'_>, id: String) -> Res<Value> {
+    if core.accounts.cached_user().is_none() {
+        return Err("Войди в аккаунт VORDA, чтобы начать испытание.".into());
+    }
+    if core.game.running_slug().is_some() {
+        return Err("Сначала закрой Minecraft.".into());
+    }
+    if trial::busy() || quest::busy() || challenge::current().is_some_and(|a| a.phase == "preparing" || a.phase == "playing") {
+        return Err("Задание или испытание уже идёт.".into());
+    }
+    if id.is_empty() || id.len() > 40 || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+        return Err("Такого испытания нет.".into());
+    }
+    let reply = core.accounts.api("POST", "trials/attempt", Some(json!({"trialId": id}))).await?;
+    if reply.status != 200 {
+        return Err(reply.data["error"].as_str().map(|t| util::clean_text(t, 300)).filter(|t| !t.is_empty()).unwrap_or_else(|| format!("Сайт VORDA не выдал попытку (HTTP {}).", reply.status)));
+    }
+    let attempt = trial::set(trial::parse_attempt(&reply.data)?);
+    let core = core.inner().clone();
+    core.emit("vorda:trial", trial::view(&attempt));
+    let c = core.clone();
+    let prepared = blocking(move || {
+        let layout = c.layout()?;
+        let a = trial::current().ok_or("Попытка сброшена.")?;
+        let dir = trial::ensure_pack(&layout, &a)?;
+        let world = trial::create_world(&dir, &a, util::time_ms())?;
+        let a = trial::update(|x| x.world = world.clone()).ok_or("Попытка сброшена.")?;
+        trial::write_config(&dir, &a)?;
+        Ok((dir, a))
+    })
+    .await;
+    let (dir, attempt) = match prepared {
+        Ok(v) => v,
+        Err(e) => {
+            if let Some(a) = trial::fail(&e) {
+                core.emit("vorda:trial", trial::view(&a));
+            }
+            return Err(e);
+        }
+    };
+    let deps = game_deps(&core)?;
+    let options = game::LaunchOptions { world: Some(attempt.world.clone()), ..game::LaunchOptions::default() };
+    tauri::async_runtime::spawn(trial_follow(core, deps, dir, options));
+    Ok(trial::view(&attempt))
+}
+
+#[tauri::command]
+fn trial_current() -> Option<Value> {
+    trial::current().map(|a| trial::view(&a))
+}
+
+/// Ведёт попытку: запуск → «в игре» → после выхода из игры итог мода → сайт → результат (место, статус).
+async fn trial_follow(core: Arc<Core>, deps: game::Deps, dir: std::path::PathBuf, options: game::LaunchOptions) {
+    let emit = |a: Option<trial::Attempt>| {
+        if let Some(a) = a {
+            core.emit("vorda:trial", trial::view(&a));
+        }
+    };
+    let Some(attempt) = trial::current() else { return };
+    let slug = trial::slug(&attempt);
+    if let Err(e) = core.game.launch(deps, slug.clone(), options).await {
+        emit(trial::fail(&e));
+        return;
+    }
+    emit(trial::update(|a| a.phase = "playing".into()));
+    let until = util::time_ms() + attempt.limit_ms.max(600_000) + 6 * 3_600_000;
+    while util::time_ms() < until && core.game.running_slug().as_deref() == Some(slug.as_str()) {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+    emit(trial::update(|a| a.phase = "checking".into()));
+    let Some(body) = trial::read_result(&dir, &attempt) else {
+        trial::cleanup(&dir);
+        emit(trial::fail("Мод VORDA Nexus не записал итог попытки. Проверь, что мод включён в сборке испытания, и попробуй ещё раз."));
+        return;
+    };
+    let reply = core.accounts.api("POST", "trials/finish", Some(body)).await;
+    trial::cleanup(&dir);
+    match reply.map_err(|e| e.to_string()).and_then(|r| trial::result_view(r.status, &r.data)) {
+        Ok(result) => emit(trial::update(|a| {
+            a.phase = "finished".into();
+            a.result = Some(result);
+        })),
+        Err(e) => emit(trial::fail(&e)),
+    }
+}
+
 // ---------- Задания недели в своём мире (docs/QUESTS-PLAN.md) ----------
 
 /// «Играть задание»: мир от сайта → сервер заданий на 127.0.0.1 (Paper + Grim + плагин) → игра сразу на него.
@@ -1961,7 +2054,7 @@ async fn quest_start(core: Core_<'_>, slot: u32, fresh: Option<bool>, eula: Opti
     if core.game.running_slug().is_some() {
         return Err("Сначала закрой Minecraft.".into());
     }
-    if quest::busy() || challenge::current().is_some_and(|a| a.phase == "preparing" || a.phase == "playing") {
+    if quest::busy() || trial::busy() || challenge::current().is_some_and(|a| a.phase == "preparing" || a.phase == "playing") {
         return Err("Задание или испытание уже идёт.".into());
     }
     let core = core.inner().clone();
@@ -2980,6 +3073,8 @@ pub fn parse_deep_link(raw: &str) -> Option<Value> {
         // 1.6: ссылка на сборку друга (playvorda.ru/p/<код> открывает лаунчер так) — ровно 22 знака [A-Za-z0-9_-].
         "share" if value.len() == 22 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) => Some(json!({"kind": "share", "code": value})),
         "join" => library::parse_server(&value).map(|(h, p)| json!({"kind": "join", "server": format!("{h}:{p}")})),
+        // 04.12: «Проверка VORDA» (selftest.rs) — файл VORDA-Проверка.cmd открывает её этой ссылкой; /guest — второй ПК.
+        "selftest" if value.is_empty() || value == "guest" => Some(json!({"kind": "selftest", "guest": value == "guest"})),
         _ => None,
     }
 }
@@ -3216,6 +3311,10 @@ pub fn run() {
                 handle_links(&core, urls.into_iter().map(|u| u.to_string()));
             }
             handle_links(&core, std::env::args().filter(|a| a.starts_with("vorda://")));
+            // Проверка VORDA: служебные сборки, оставшиеся от сбоя лаунчера во время проверки (selftest.rs).
+            if let Ok(layout) = core.layout() {
+                std::thread::spawn(move || selftest::cleanup(&layout.instances()));
+            }
             // Приглашение от установщика (если ссылки в аргументах не было).
             if let Ok(config) = app.path().app_config_dir() {
                 let from_args = core.deep_link.lock().ok().and_then(|d| d.as_ref().filter(|l| l["kind"] == "invite").and_then(|l| l["code"].as_str().map(str::to_string)));
@@ -3246,7 +3345,8 @@ pub fn run() {
             account_get, account_login, account_register, account_register_confirm, account_register_resend, account_pending,
             account_device_start, account_device_cancel, account_logout, vorda_api, genesis_install, app_update_result,
             game_accounts, game_account_add_offline, game_account_microsoft_start, game_account_microsoft_cancel, game_account_elyby_login, game_account_select, game_account_remove,
-            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending,
+            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, trial_start, trial_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending,
+            selftest::selftest_status, selftest::selftest_start, selftest::selftest_cancel, selftest::selftest_skip, selftest::selftest_voice, selftest::selftest_guest, selftest::selftest_report, selftest::selftest_open_report, selftest::selftest_send, selftest::selftest_clear,
             clips_status, clips_list, clips_settings, clips_render, clips_cancel, clips_media, clips_export, clips_reveal, clips_copy, clips_delete, clips_pin,
             download_status,
             content_catalog::catalog_search, content_catalog::catalog_project, content_catalog::catalog_sets, content_catalog::catalog_target,
