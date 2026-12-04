@@ -133,6 +133,7 @@ footer{padding:40px 0 60px;color:var(--ink4);font-size:13px}
   <div class="stage" id="stage">
     <div class="view" id="view">
       <canvas id="cv" aria-label="3D-манекен в броне. Перетащите, чтобы повернуть."></canvas>
+      <canvas id="cv2d" hidden aria-label="Манекен в броне (запасной вид без WebGL2)."></canvas>
       <div class="ov tl" id="stats">…</div>
       <div class="ov tr">
         <span class="badge" id="hitBadge"><i></i><span id="hitText">Пересечений нет</span></span>
@@ -141,6 +142,7 @@ footer{padding:40px 0 60px;color:var(--ink4);font-size:13px}
       <div class="bar">
         <div class="seg" id="clips" role="group" aria-label="Поза"></div>
         <button class="btn prim" id="drawBtn">Достать оружие</button>
+        <div class="seg" id="quality" role="group" aria-label="Качество"></div>
         <div class="tg">
           <label class="chk"><input type="checkbox" id="optCheck">Показать пересечения</label>
           <label class="chk"><input type="checkbox" id="optNoGuard">Без защиты</label>
@@ -238,12 +240,35 @@ footer{padding:40px 0 60px;color:var(--ink4);font-size:13px}
   </section>
 
   <section class="doc" id="perf">
-    <h2>Скорость</h2>
-    <div class="grid3">
-      <div class="card"><h4>Один буфер</h4><p>Все части комплекта, надетые на игрока, — один набор квадов, собранный один раз (как <code>Props</code>/<code>VoxMesh</code>), с индексом кости у каждой вершины. В игре — два прохода: обычный и светящийся. В лаунчере — один инстансинг-вызов на все коробки (на этой странице: см. счётчик слева сверху).</p></div>
-      <div class="card"><h4>LOD</h4><ul><li>до 16 блоков — всё;</li><li>16–32 — без мелких деталей, ткань считается через кадр, без частиц;</li><li>дальше 32 — только крупные пластины, ткань застывает в последней позе;</li><li>свечение и частицы — через общий <code>FxGate</code>, режим «лёгкий» (<code>Safety.light</code>) их отключает.</li></ul></div>
-      <div class="card"><h4>Бюджет</h4><ul><li>комплект ≤ 1 400 квадов вблизи, ≤ 400 вдали;</li><li>частиц ≤ 24 на игрока;</li><li>расчёт защиты оружия: перебор только при касании, в обычном шаге — одна проверка;</li><li>на слабом ПК (без видеокарты) — замер в лаунчере и в моде, порог ≤ 0,15 мс на игрока.</li></ul></div>
+    <h2>Скорость и слабые ПК</h2>
+    <p class="lead">У многих игроков нет видеокарты: встроенная графика Intel/AMD, старые ноутбуки, 4–8 ГБ памяти. Броня с самого начала делается с тремя уровнями качества. Уровень выбирается сам по видеокарте и FPS, игрок может зафиксировать его вручную. Защита от проходов сквозь тело работает на всех уровнях, отключается только «украшательство».</p>
+    <table>
+      <thead><tr><th>Уровень</th><th>Что остаётся</th><th>Что отключается</th></tr></thead>
+      <tbody>
+        <tr><td><b>Полное</b></td><td>все пластины и мелкие детали, ткань с ветром, пульс свечения, частицы (≤ 24 на игрока)</td><td>—</td></tr>
+        <tr><td><b>Лёгкое</b></td><td>пластины на сгибах, ткань, свечение</td><td>мелкие детали (заклёпки, камни, кисточки), частиц ≤ 6, чёткость 1×</td></tr>
+        <tr><td><b>Минимум</b></td><td>крупные пластины по костям, ткань висит по телу без пружины, ровное свечение</td><td>частицы, ореолы, качание, блики и шум материала, чёткость 0,75×</td></tr>
+      </tbody>
+    </table>
+    <div class="grid3" style="margin-top:14px">
+      <div class="card"><h4>Мод (все версии)</h4><ul>
+        <li>Новый пункт в «Оптимизации»: <b>Живая броня: авто / полная / лёгкая / минимум</b> и <b>Чужая броня: полная / лёгкая / выкл</b>.</li>
+        <li>Дальность — общий <code>Tuning.level</code>: у других игроков полное ближе половины дальности косметики (24 блока по умолчанию), лёгкое до 48, дальше не рисуется. Своя и примерка — всегда по своему уровню.</li>
+        <li>Авто — общий <code>Tuning.fps</code>: при долгих кадрах дальность сжимается, а уровень опускается на ступень (полное → лёгкое → минимум), при ровных кадрах возвращается.</li>
+        <li>Частицы — через <code>FxGate</code>: ниже 30 FPS гаснут, выше 45 возвращаются; «Эффекты движений» выкл. и <code>Safety.light</code> — без частиц.</li>
+        <li>Толпа — <code>Tuning.Crowd</code>: живая броня только у ближайших игроков, у остальных — минимум.</li>
+        <li>Первый запуск: если лаунчер передал «встроенная графика» (<code>integratedGpu(sys)</code> в <code>boost.ts</code>) или замер <code>PerfMeter</code> показал avgFps &lt; 60 — старт с «лёгкого».</li>
+      </ul></div>
+      <div class="card"><h4>Лаунчер — Мастерская</h4><ul>
+        <li>Те же уровни, что у манекена (<code>GlMannequin</code>): программная отрисовка (<code>glKind()</code> = SwiftShader/WARP) → минимум; встроенная или слабый ПК → лёгкое; иначе полное. Долгие кадры (&gt; 45 мс) опускают уровень.</li>
+        <li>Без сглаживания на программной отрисовке, без пост-обработки; вся броня — один инстансинг-вызов, всего 2–4 вызова на кадр.</li>
+        <li>Без WebGL2 — запасной вид: существующий CSS-манекен (<code>Mannequin.svelte</code>), броня в нём — плоские коробки по тем же данным, без ткани и частиц. На этой странице его заменяет 2D-холст (откройте с <code>?gl=off</code>).</li>
+        <li>Манекен не рисуется, когда его не видно (<code>watchVisible</code>), — фон не грузит слабый ПК.</li>
+      </ul></div>
+      <div class="card"><h4>Бюджет</h4><ul><li>комплект ≤ 1 400 квадов вблизи, ≤ 400 на минимуме;</li><li>все части игрока — один буфер (как <code>Props</code>/<code>VoxMesh</code>) с индексом кости у вершины; в игре два прохода: обычный и светящийся;</li><li>защита оружия: перебор только при касании, дуга доставания запекается заранее на тип оружия × комплект;</li><li>поза и защита ≤ 0,15 мс на игрока в моде — проверить замером на этом ПК после реализации.</li></ul></div>
     </div>
+    <div class="audit-head" style="margin-top:16px"><button class="btn prim" id="benchBtn">Замерить на этом ПК</button><span class="muted">Отрисовка здесь: <span id="gpuName">…</span></span></div>
+    <div id="benchOut"></div>
   </section>
 
   <section class="doc" id="build">
@@ -712,9 +737,9 @@ class Rig {
     // --- броня
     const armor = [], far = o.far;
     for (const part of this.worn) for (const bx of this.armor.boxes[part] || []) {
-      if (far && bx.small) continue;
+      if ((far || o.lite) && bx.small) continue;
       let r = bx.r;
-      if (bx.sw && !o.still) { const [ax, amp, sp, ph] = bx.sw, a = amp * Math.sin(tAbs * sp + ph) + amp * 0.4 * Math.sin(tAbs * sp * 2.3 + ph * 1.7) + p.speed * 0.012; r = [r[0] + (ax === 'x' ? a : 0), r[1], r[2] + (ax === 'z' ? a : 0)]; }
+      if (bx.sw && !o.still && !o.calm) { const [ax, amp, sp, ph] = bx.sw, a = amp * Math.sin(tAbs * sp + ph) + amp * 0.4 * Math.sin(tAbs * sp * 2.3 + ph * 1.7) + p.speed * 0.012; r = [r[0] + (ax === 'x' ? a : 0), r[1], r[2] + (ax === 'z' ? a : 0)]; }
       const m = M.mul(this.frame(W, bx.bone, bx.b, bx.part), M.mul(M.T(...bx.c), M.E(...r)));
       armor.push({ bx, m, ob: obb(m, [bx.s[0] / 2, bx.s[1] / 2, bx.s[2] / 2], { armor: bx }) });
     }
@@ -743,23 +768,26 @@ class Rig {
         for (const bx of w.torso) { const mm = M.mul(W[TO], M.mul(M.T(bx.c[0], bx.c[1] - slide, tz - push), M.E(...bx.r))); a.push({ bx, m: mm, ob: obb(mm, [bx.s[0] / 2, bx.s[1] / 2, bx.s[2] / 2], { weapon: true }) }); }
         return a;
       };
-      const worst = (set) => { let d = 0; for (const it of set) for (const c of colliders) { if (excl(c)) continue; const x = depth(it.ob, c); if (x > d) d = x; } return d; };
+      // lim: дальше считать незачем — вариант уже не годится
+      const worst = (set, lim = Infinity) => { let d = 0; for (const it of set) for (const c of colliders) { if (excl(c)) continue; const x = depth(it.ob, c); if (x > d) { d = x; if (d > lim) return d; } } return d; };
       if (o.real || d.state === 'drawn') {
         // в руке — настоящее (или уже достанное) оружие; на спине только колчан
         weapon = place(g.roll, g.push, g.slide || 0).slice(w.items.length);
       } else {
         // цель: самый «дешёвый» поворот на ремне / отход от спины / сдвиг вниз по спине, при котором касания нет
         let tgt = [0, 0, 0];
-        if (!o.noGuard && worst(place(0, 0, 0)) > 0.2) {
-          tgt = g.last && worst(place(...g.last)) <= 0.2 ? g.last : null;
-          // не держимся за старое решение, если есть дешевле
-          for (const c of GUARD_STEPS) { if (tgt && c[3] >= tgt[3]) break; if (worst(place(c[0], c[1], c[2])) <= 0.2) { tgt = c; break; } }
+        if (!o.noGuard && worst(place(0, 0, 0), 0.2) > 0.2) {
+          tgt = g.last && worst(place(...g.last), 0.2) <= 0.2 ? g.last : null;
+          // не держимся за старое решение, если есть дешевле, — но ищем дешевле раз в 8 кадров, а не каждый кадр
+          g.k = (g.k || 0) + 1;
+          // полный перебор — когда старое решение перестало подходить (если прошлый перебор ничего не нашёл — тоже раз в 8 кадров)
+          if ((!tgt && !g.fail) || g.k % GUARD_EVERY === 0) { let found = !!tgt; for (const c of GUARD_STEPS) { if (tgt && c[3] >= tgt[3]) break; if (worst(place(c[0], c[1], c[2]), 0.2) <= 0.2) { tgt = c; found = true; break; } } g.fail = !found; }
           if (!tgt) tgt = [g.roll, g.push, g.slide || 0, 9];
           g.last = tgt;
         } else g.last = null;
         const k = 1 - Math.exp(-dt * 16);
         let nr = lerp(g.roll, tgt[0], k), np = lerp(g.push, tgt[1], k), ns = lerp(g.slide || 0, tgt[2], k);
-        if (!o.noGuard && worst(place(nr, np, ns)) > 0.2) { nr = tgt[0]; np = tgt[1]; ns = tgt[2]; } // сглаживание не должно вести сквозь тело
+        if (!o.noGuard && worst(place(nr, np, ns), 0.2) > 0.2) { nr = tgt[0]; np = tgt[1]; ns = tgt[2]; } // сглаживание не должно вести сквозь тело
         g.roll = nr; g.push = np; g.slide = ns;
         weapon = place(g.roll, g.push, g.slide);
         if (drawing && d.state !== 'back') {
@@ -839,7 +867,8 @@ class Rig {
     let pt = c.origin.slice(); const segs = [];
     for (let i = 0; i < c.n; i++) {
       const ti = tgt + (this.o.still ? 0 : 0.07 * Math.sin(this.t * 3.2 - i * 0.9)) + i * 0.03;
-      st.v[i] += ((clamp(ti, c.min, c.max) - st.a[i]) * c.stiff - st.v[i] * c.damp) * dt;
+      if (this.o.calm) { st.v[i] = 0; st.a[i] = clamp(tgt + i * 0.03, c.min, c.max); } // минимум: ткань висит по телу без пружины
+      else st.v[i] += ((clamp(ti, c.min, c.max) - st.a[i]) * c.stiff - st.v[i] * c.damp) * dt;
       st.a[i] = clamp(st.a[i] + st.v[i] * dt, c.min, c.max);
       const segAt = (a) => { const dir = [0, -Math.cos(a), c.dir * Math.sin(a)], cen = [pt[0], pt[1] + dir[1] * c.len / 2, pt[2] + dir[2] * c.len / 2]; const w = c.tatter && i === c.n - 1 ? c.w * 0.82 : c.w; const m = M.mul(F, M.mul(M.T(...cen), M.Rx(-c.dir * a))); return { m, dir, s: [w, c.len, c.th], ob: obb(m, [w / 2, c.len / 2, c.th / 2], { cloth: part }) }; };
       let s = segAt(st.a[i]);
@@ -884,6 +913,7 @@ const partName = (id) => (PARTS.find((p) => p[0] === id) || [0, 'деталь'])
 // варианты защиты оружия по цене: поворот на ремне (рад) и отход от спины (px)
 // дуга переноса оружия при доставании: [вбок от правого плеча, вверх, назад от спины], по возрастанию размаха
 const ARC_STEPS = (() => { const r = []; for (const x of [0, 1.5, 3, 4.5, 6, 8, 10, 12]) for (const y of [-3, 0, 1.5, 3, 4.5, 6, 8, 10]) for (const z of [-4, -2, 0, 1.5, 3, 4.5, 6, 8, 10]) r.push([x, y, z]); return r.sort((p, q) => Math.hypot(...p) - Math.hypot(...q)); })();
+var GUARD_EVERY = 2; // как часто искать решение дешевле, если нынешнее подходит
 const GUARD_STEPS = (() => { const r = []; for (let i = -8; i <= 8; i++) for (const pu of [0, 0.8, 1.6, 2.4, 3.2, 4.0]) for (const sl of [0, 1.5, 3, 4.5, 6, 7.5]) r.push([i * 0.08, pu, sl, Math.abs(i * 0.08) + pu * 0.11 + sl * 0.05]); return r.sort((a, b) => a[3] - b[3]); })();
 // двухзвенная рука к точке (плечо 4 px до локтя, предплечье 5,2 px до ладони): плоскость y-z + отведение по x
 function ik(x, y, z) {
@@ -897,13 +927,21 @@ function ik(x, y, z) {
 
 // ============================================================ WebGL2: один инстансинг-вызов на все коробки
 const cv = document.getElementById('cv');
-const gl = cv.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false });
+// Чем рисует браузер — как glKind() в app/src/lib/workshop/gl/renderer.ts: видеокарта или программно (SwiftShader/WARP/llvmpipe)
+const FORCE2D = new URLSearchParams(location.search).get('gl') === 'off';
+const GPU = (() => { if (FORCE2D) return { kind: null, name: 'WebGL2 выключен (?gl=off)' }; try { const g = document.createElement('canvas').getContext('webgl2'); if (!g) return { kind: null, name: 'нет WebGL2' }; const d = g.getExtension('WEBGL_debug_renderer_info'); const name = String(d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER)); g.getExtension('WEBGL_lose_context')?.loseContext(); return { kind: /swiftshader|basic render|llvmpipe|software|warp/i.test(name) ? 'sw' : 'hw', name }; } catch { return { kind: null, name: 'нет WebGL2' }; } })();
+// уровни как у манекена Мастерской: 2 — полное, 1 — лёгкое, 0 — минимум; старт по видеокарте, дальше — по долгим кадрам
+const Q = { auto: true, tier: GPU.kind === 'sw' ? 0 : GPU.kind ? 2 : 1, max: GPU.kind === 'sw' || !GPU.kind ? 1 : 2, avgDt: 0.016, since: 0, calm: 0 };
+const gl = GPU.kind ? cv.getContext('webgl2', { antialias: GPU.kind !== 'sw', alpha: true, premultipliedAlpha: false, powerPreference: 'low-power' }) : null;
+const stub = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : stub), apply: () => stub }); // без WebGL2 вызовы gl ничего не делают
 const MOTION_OFF = new URLSearchParams(location.search).get('motion') === 'off';
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const G = gl || stub;
 function prog(vs, fs) {
-  const p = gl.createProgram();
-  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); gl.attachShader(p, sh); }
-  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p;
+  if (!gl) return null;
+  const p = G.createProgram();
+  for (const [t, s] of [[G.VERTEX_SHADER, vs], [G.FRAGMENT_SHADER, fs]]) { const sh = G.createShader(t); G.shaderSource(sh, s); G.compileShader(sh); if (!G.getShaderParameter(sh, G.COMPILE_STATUS)) throw new Error(G.getShaderInfoLog(sh)); G.attachShader(p, sh); }
+  G.linkProgram(p); if (!G.getProgramParameter(p, G.LINK_STATUS)) throw new Error(G.getProgramInfoLog(p)); return p;
 }
 const BOX_VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm;
@@ -912,14 +950,14 @@ layout(location=6) in vec4 iCol; layout(location=7) in vec4 iPar;
 uniform mat4 uVP; out vec3 vN; out vec3 vW; out vec3 vL; out vec3 vLN; flat out vec4 vCol; flat out vec4 vPar;
 void main(){ mat4 M=mat4(iM0,iM1,iM2,iM3); vec4 w=M*vec4(aPos,1.); vW=w.xyz; vN=normalize(mat3(M)*aNrm); vL=aPos*iPar.xyz; vLN=aNrm; vCol=iCol; vPar=iPar; gl_Position=uVP*w; }`;
 const BOX_FS = `#version 300 es
-precision highp float; in vec3 vN; in vec3 vW; in vec3 vL; in vec3 vLN; flat in vec4 vCol; flat in vec4 vPar; uniform vec3 uEye; uniform float uRed; out vec4 o;
+precision highp float; in vec3 vN; in vec3 vW; in vec3 vL; in vec3 vLN; flat in vec4 vCol; flat in vec4 vPar; uniform vec3 uEye; uniform float uRed; uniform float uLite; out vec4 o;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 void main(){
   vec3 n=normalize(vN); vec3 a=abs(vLN);
   vec2 uv = a.x>.5? vL.zy : a.y>.5? vL.xz : vL.xy;
   vec2 hs = (a.x>.5? vPar.zy : a.y>.5? vPar.xz : vPar.xy)*.5;
   float mat=floor(vPar.w+.1); float red=(vPar.w-mat)>.3?1.:0.;
-  float tex=h(floor(uv*1.0+hs)+vec2(mat*3.1,dot(vLN,vec3(1.,2.,3.))));
+  float tex=uLite>.5?.5:h(floor(uv*1.0+hs)+vec2(mat*3.1,dot(vLN,vec3(1.,2.,3.))));
   vec2 e=hs-abs(uv); float edge=min(e.x,e.y);
   vec3 base=vCol.rgb*(mat>3.5? .82+.3*tex : mat>2.5? .88+.2*tex : .9+.14*tex);
   base*=mix(.72,1.,smoothstep(0.,.32,edge));
@@ -929,7 +967,7 @@ void main(){
   vec3 col=base*(hemi*.95+dif*vec3(1.,.93,.84)*.95);
   float rim=pow(1.-max(dot(n,V),0.),3.);
   col+=vec3(.35,.5,.8)*rim*.18;
-  if(mat>.5&&mat<1.5){ float s=pow(max(dot(n,H),0.),48.); col+=vec3(1.,.95,.86)*s*.9; col+=base*mix(vec3(.15,.18,.25),vec3(.55,.6,.7),n.y*.5+.5)*.35*rim*2.; }
+  if(uLite<.5&&mat>.5&&mat<1.5){ float s=pow(max(dot(n,H),0.),48.); col+=vec3(1.,.95,.86)*s*.9; col+=base*mix(vec3(.15,.18,.25),vec3(.55,.6,.7),n.y*.5+.5)*.35*rim*2.; }
   if(mat>2.5&&mat<3.5){ float s=pow(max(dot(n,H),0.),14.); col+=vec3(1.,.9,.75)*s*.12; }
   col+=vCol.rgb*vCol.a*1.7;
   if(red>.5) col=mix(col,vec3(1.,.15,.12),.6+.25*sin(uRed));
@@ -959,16 +997,16 @@ try { pBox = prog(BOX_VS, BOX_FS); pGround = prog(GROUND_VS, GROUND_FS); pPt = p
 // куб
 const cube = []; const F = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, -1]], [[0, 1, 0], [0, 0, 1], [1, 0, 0]], [[0, -1, 0], [0, 0, -1], [1, 0, 0]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]]];
 for (const [n, u, v] of F) { const q = (a, b) => [0.5 * (n[0] + a * u[0] + b * v[0]), 0.5 * (n[1] + a * u[1] + b * v[1]), 0.5 * (n[2] + a * u[2] + b * v[2])]; for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) cube.push(...q(a, b), ...n); }
-const vaoBox = gl.createVertexArray(); gl.bindVertexArray(vaoBox);
-const vbCube = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbCube); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cube), gl.STATIC_DRAW);
-gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
-const MAXI = 1200, inst = new Float32Array(MAXI * 24), vbInst = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbInst); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
-for (let i = 0; i < 6; i++) { gl.enableVertexAttribArray(2 + i); gl.vertexAttribPointer(2 + i, 4, gl.FLOAT, false, 96, i * 16); gl.vertexAttribDivisor(2 + i, 1); }
-const vaoG = gl.createVertexArray(); gl.bindVertexArray(vaoG); const vbG = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbG); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-100, -100, 100, -100, 100, 100, -100, -100, 100, 100, -100, 100]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-const MAXP = 600, pts = new Float32Array(MAXP * 8), vaoP = gl.createVertexArray(); gl.bindVertexArray(vaoP); const vbP = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbP); gl.bufferData(gl.ARRAY_BUFFER, pts.byteLength, gl.DYNAMIC_DRAW);
-gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 12); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 28);
-gl.bindVertexArray(null);
-const U = (p, n) => gl.getUniformLocation(p, n);
+const vaoBox = G.createVertexArray(); G.bindVertexArray(vaoBox);
+const vbCube = G.createBuffer(); G.bindBuffer(G.ARRAY_BUFFER, vbCube); G.bufferData(G.ARRAY_BUFFER, new Float32Array(cube), G.STATIC_DRAW);
+G.enableVertexAttribArray(0); G.vertexAttribPointer(0, 3, G.FLOAT, false, 24, 0); G.enableVertexAttribArray(1); G.vertexAttribPointer(1, 3, G.FLOAT, false, 24, 12);
+const MAXI = 1200, inst = new Float32Array(MAXI * 24), vbInst = G.createBuffer(); G.bindBuffer(G.ARRAY_BUFFER, vbInst); G.bufferData(G.ARRAY_BUFFER, inst.byteLength, G.DYNAMIC_DRAW);
+for (let i = 0; i < 6; i++) { G.enableVertexAttribArray(2 + i); G.vertexAttribPointer(2 + i, 4, G.FLOAT, false, 96, i * 16); G.vertexAttribDivisor(2 + i, 1); }
+const vaoG = G.createVertexArray(); G.bindVertexArray(vaoG); const vbG = G.createBuffer(); G.bindBuffer(G.ARRAY_BUFFER, vbG); G.bufferData(G.ARRAY_BUFFER, new Float32Array([-100, -100, 100, -100, 100, 100, -100, -100, 100, 100, -100, 100]), G.STATIC_DRAW); G.enableVertexAttribArray(0); G.vertexAttribPointer(0, 2, G.FLOAT, false, 0, 0);
+const MAXP = 600, pts = new Float32Array(MAXP * 8), vaoP = G.createVertexArray(); G.bindVertexArray(vaoP); const vbP = G.createBuffer(); G.bindBuffer(G.ARRAY_BUFFER, vbP); G.bufferData(G.ARRAY_BUFFER, pts.byteLength, G.DYNAMIC_DRAW);
+G.enableVertexAttribArray(0); G.vertexAttribPointer(0, 3, G.FLOAT, false, 32, 0); G.enableVertexAttribArray(1); G.vertexAttribPointer(1, 4, G.FLOAT, false, 32, 12); G.enableVertexAttribArray(2); G.vertexAttribPointer(2, 1, G.FLOAT, false, 32, 28);
+G.bindVertexArray(null);
+const U = (p, n) => G.getUniformLocation(p, n);
 
 // тело игрока (вид)
 const SKIN = '#d2a27f', SHIRT = '#2e3440', PANTS = '#3a3f4c';
@@ -985,7 +1023,8 @@ const BODY_LOOK = [
 // ============================================================ состояние страницы
 const S = { v: VARIANTS[0], worn: new Set(PARTS.map((p) => p[0])), owned: new Set(), weapon: 'sword', clip: 'idle', check: false, noGuard: false, wings: false, real: false, far: false, withW: false, plus: false, credit: false };
 const rig = new Rig();
-function rebuild() { rig.set(S.v, S.worn, S.weapon, { wings: S.wings, real: S.real, noGuard: S.noGuard, far: S.far, still: MOTION_OFF }); }
+const rigOpts = () => ({ wings: S.wings, real: S.real, noGuard: S.noGuard, far: S.far, still: MOTION_OFF, lite: Q.tier < 2, calm: Q.tier === 0 });
+function rebuild() { rig.set(S.v, S.worn, S.weapon, rigOpts()); }
 rebuild();
 
 // частицы
@@ -1000,74 +1039,165 @@ cv.addEventListener('pointerup', () => (drag = null));
 cv.addEventListener('wheel', (e) => { e.preventDefault(); camDist = clamp(camDist * (1 + Math.sign(e.deltaY) * 0.08), 34, 160); }, { passive: false });
 
 // ============================================================ кадр
-let last = performance.now(), tClip = 0, fpsAcc = 0, fpsN = 0, msShow = 0, lastHits = [];
-function frame(now) {
-  requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+let last = performance.now(), tClip = 0, fpsAcc = 0, fpsN = 0, msPose = 0, msCheck = 0, msDraw = 0, lastHits = [], last2d = 0;
+const cv2 = document.getElementById('cv2d'), ctx2 = cv2.getContext('2d');
+if (!gl) { cv.hidden = true; cv2.hidden = false; cv2.style.cssText = cv.style.cssText; cv2.className = cv.className; }
+for (const c of [cv2]) { c.addEventListener('pointerdown', (e) => cv.dispatchEvent(new PointerEvent('pointerdown', e))); c.addEventListener('pointermove', (e) => cv.dispatchEvent(new PointerEvent('pointermove', e))); c.addEventListener('pointerup', (e) => cv.dispatchEvent(new PointerEvent('pointerup', e))); }
+const dprFor = (tier) => { const d = devicePixelRatio || 1; return tier === 2 ? Math.min(1.5, d) : tier === 1 ? Math.min(1, d) : 0.75; };
+const PCAP = [0, 6, 24]; // частиц на игрока по уровню
+function applyTier() { rig.o = rigOpts(); if (typeof paintQuality === 'function') paintQuality(); }
+
+/** Все коробки кадра одним списком: тело, броня, крылья, оружие, ткань — общий вход и для WebGL2, и для 2D. */
+function collect(out, tt, full, redSet) {
+  const W = rig.W, boxes = [], glows = [], tier = Q.tier;
+  const pulse = (bx, m) => { if (!bx.em) return 0; if (tier === 0) return bx.em * 0.8; let e = bx.em; if (bx.p) { let ph = bx.p[1]; if (full && S.v.id === 'dawn') ph = -0.05 * Math.hypot(m[12] - W[TO][12], m[13] - (W[TO][13] + 8), m[14] - W[TO][14]); e *= 0.55 + 0.45 * Math.sin(tt * bx.p[0] * TAU + ph * TAU); } if (full) e *= 1.25; return e; };
+  const glowOk = !S.far && tier > 0;
+  for (const bx of BODY_LOOK) boxes.push([M.mul(W[bx.bone], M.T(...bx.c)), bx.s, bx.col, 0, bx.m, false]);
+  for (const a of out.armor) { const e = pulse(a.bx, a.m); boxes.push([a.m, a.bx.s, a.bx.col, e, a.bx.m, redSet.has(a)]); if (e > 0.05 && glowOk) glows.push([a.m, a.bx, e]); }
+  for (const wg of out.wings) boxes.push([wg.m, wg.s, wg.col, 0, wg.mat, false]);
+  for (const it of out.weapon) { if ((S.far || tier < 2) && it.bx.small) continue; const e = pulse(it.bx, it.m); boxes.push([it.m, it.bx.s, it.bx.col, e, it.bx.m, redSet.has(it)]); if (e > 0.05 && glowOk) glows.push([it.m, it.bx, e]); }
+  for (const it of out.held) boxes.push([it.m, it.bx.s, it.bx.col, pulse(it.bx, it.m), it.bx.m, false]);
+  for (const sg of out.cloth) boxes.push([sg.m, sg.s, hex(sg.col), 0, 0, redSet.has(sg)]);
+  return { boxes, glows };
+}
+
+function camera(w, h, dt, now) {
+  if (dt > 0 && !drag && !MOTION_OFF && now / 1000 - lastInteract > 4) camYaw += dt * (REDUCED ? 0.06 : 0.14);
+  const air = !rig.pose.ground, ty = air ? 10 : 14, dist = S.far ? 150 : camDist;
+  const eye = [Math.sin(camYaw) * Math.cos(camPitch) * dist, ty + Math.sin(camPitch) * dist, Math.cos(camYaw) * Math.cos(camPitch) * dist];
+  return { eye, VP: M.mul(M.persp(0.62, w / h, 1, 600), M.look(eye, [0, ty, 0])) };
+}
+
+// --- запасной вид без WebGL2: те же коробки, плоская заливка видимых граней, сортировка от дальних к ближним
+const FACES = [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]], LDIR = (() => { const l = [0.45, 0.85, 0.4], k = Math.hypot(...l); return l.map((x) => x / k); })();
+function draw2D(boxes, eye, VP, w, h) {
+  const c = ctx2, dpr = Math.min(1, devicePixelRatio || 1), W2 = Math.round(w * dpr), H2 = Math.round(h * dpr);
+  if (cv2.width !== W2 || cv2.height !== H2) { cv2.width = W2; cv2.height = H2; }
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, W2, H2);
+  const proj = (p) => { const x = VP[0] * p[0] + VP[4] * p[1] + VP[8] * p[2] + VP[12], y = VP[1] * p[0] + VP[5] * p[1] + VP[9] * p[2] + VP[13], ww = VP[3] * p[0] + VP[7] * p[1] + VP[11] * p[2] + VP[15]; return [(x / ww * 0.5 + 0.5) * W2, (0.5 - y / ww * 0.5) * H2]; };
+  // тень на земле
+  const g0 = proj([rig.W[ROOT][12], 0, rig.W[ROOT][14]]); c.fillStyle = 'rgba(0,0,0,.35)'; c.beginPath(); c.ellipse(g0[0], g0[1], W2 * 0.09, H2 * 0.025, 0, 0, TAU); c.fill();
+  const polys = [];
+  for (const [m, s, col, em] of boxes) {
+    const ax = [[m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]]], o = [m[12], m[13], m[14]];
+    for (const [a, sg] of FACES) {
+      const n = ax[a].map((v) => v * sg), cen = [o[0] + n[0] * s[a] / 2, o[1] + n[1] * s[a] / 2, o[2] + n[2] * s[a] / 2];
+      if (n[0] * (eye[0] - cen[0]) + n[1] * (eye[1] - cen[1]) + n[2] * (eye[2] - cen[2]) <= 0) continue;
+      const b = (a + 1) % 3, d = (a + 2) % 3, u = ax[b].map((v) => v * s[b] / 2), v2 = ax[d].map((v) => v * s[d] / 2);
+      const pts = [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => proj([cen[0] + u[0] * i + v2[0] * j, cen[1] + u[1] * i + v2[1] * j, cen[2] + u[2] * i + v2[2] * j]));
+      const nl = Math.hypot(...n) || 1, dif = Math.max(0, (n[0] * LDIR[0] + n[1] * LDIR[1] + n[2] * LDIR[2]) / nl), k = 0.38 + 0.62 * dif;
+      const rgb = col.map((x) => Math.min(255, Math.round((x * k + x * em * 1.2) * 255)));
+      polys.push([Math.hypot(eye[0] - cen[0], eye[1] - cen[1], eye[2] - cen[2]), pts, `rgb(${rgb})`]);
+    }
+  }
+  polys.sort((p, q) => q[0] - p[0]);
+  for (const [, pts, fill] of polys) { c.fillStyle = fill; c.beginPath(); c.moveTo(...pts[0]); for (let i = 1; i < 4; i++) c.lineTo(...pts[i]); c.closePath(); c.fill(); }
+  return polys.length;
+}
+
+/** Один кадр: поза → (проверка) → отрисовка. Возвращает время каждой части, чтобы мерить честно. */
+function drawFrame(now, dt, opt = {}) {
   const speed = MOTION_OFF ? 0 : REDUCED ? 0.75 : 1;
   tClip += dt * speed;
   const t0 = performance.now();
   const out = rig.step(dt * speed || 1e-4, S.clip, tClip);
-  const hits = rig.hits(); lastHits = hits;
-  const cpu = performance.now() - t0;
-  // размер
-  const dpr = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
-  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-  gl.viewport(0, 0, cv.width, cv.height);
-  if (!drag && !MOTION_OFF && now / 1000 - lastInteract > 4) camYaw += dt * (REDUCED ? 0.06 : 0.14);
-  const air = !rig.pose.ground, ty = air ? 10 : 14, dist = S.far ? 150 : camDist;
-  const eye = [Math.sin(camYaw) * Math.cos(camPitch) * dist, ty + Math.sin(camPitch) * dist, Math.cos(camYaw) * Math.cos(camPitch) * dist];
-  const VP = M.mul(M.persp(0.62, w / h, 1, 600), M.look(eye, [0, ty, 0]));
-  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  let calls = 0;
-  // земля
-  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.DEPTH_TEST);
-  gl.useProgram(pGround); gl.uniformMatrix4fv(U(pGround, 'uVP'), false, VP);
-  const hip = M.pt(rig.W[ROOT], [0, 0, 0]); gl.uniform2f(U(pGround, 'uSh'), hip[0], hip[2]); gl.uniform1f(U(pGround, 'uShA'), clamp(1 - hip[1] / 40, 0.2, 1));
-  gl.bindVertexArray(vaoG); gl.drawArrays(gl.TRIANGLES, 0, 6); calls++;
-  // коробки
-  gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-  let n = 0; const redSet = new Set(S.check ? hits.map((x) => x.a) : []);
-  const pushBox = (m, s, col, em, mat, red) => { if (n >= MAXI) return; const o = n * 24, mm = M.mul(m, M.S(s[0], s[1], s[2])); inst.set(mm, o); inst[o + 16] = col[0]; inst[o + 17] = col[1]; inst[o + 18] = col[2]; inst[o + 19] = em; inst[o + 20] = s[0]; inst[o + 21] = s[1]; inst[o + 22] = s[2]; inst[o + 23] = mat + (red ? 0.5 : 0); n++; };
-  const W = rig.W, full = PARTS.every((p) => S.worn.has(p[0])), glows = [], tt = tClip;
-  const pulse = (bx, m) => { if (!bx.em) return 0; let e = bx.em; if (bx.p) { let ph = bx.p[1]; if (full && S.v.id === 'dawn') ph = -0.05 * Math.hypot(m[12] - W[TO][12], m[13] - (W[TO][13] + 8), m[14] - W[TO][14]); e *= 0.55 + 0.45 * Math.sin(tt * bx.p[0] * TAU + ph * TAU); } if (full) e *= 1.25; return e; };
-  for (const bx of BODY_LOOK) pushBox(M.mul(W[bx.bone], M.T(...bx.c)), bx.s, bx.col, 0, bx.m, false);
-  for (const a of out.armor) { if (S.worn.has('helm') && a.bx.part === 'helm' && false) continue; const e = pulse(a.bx, a.m); pushBox(a.m, a.bx.s, a.bx.col, e, a.bx.m, redSet.has(a)); if (e > 0.05 && !S.far) glows.push([a.m, a.bx, e]); }
-  for (const wg of out.wings) pushBox(wg.m, wg.s, wg.col, 0, wg.mat, false);
-  for (const it of out.weapon) { if (S.far && it.bx.small) continue; const e = pulse(it.bx, it.m); pushBox(it.m, it.bx.s, it.bx.col, e, it.bx.m, redSet.has(it)); if (e > 0.05 && !S.far) glows.push([it.m, it.bx, e]); }
-  for (const it of out.held) pushBox(it.m, it.bx.s, it.bx.col, pulse(it.bx, it.m), it.bx.m, false);
-  for (const s of out.cloth) pushBox(s.m, s.s, hex(s.col), 0, 0, redSet.has(s));
-  gl.bindBuffer(gl.ARRAY_BUFFER, vbInst); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, n * 24);
-  gl.useProgram(pBox); gl.uniformMatrix4fv(U(pBox, 'uVP'), false, VP); gl.uniform3f(U(pBox, 'uEye'), ...eye); gl.uniform1f(U(pBox, 'uRed'), now / 120);
-  gl.bindVertexArray(vaoBox); gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, n); calls++;
-  // свечение и частицы
-  let np = 0; const putP = (x, y, z, c, a, s) => { if (np >= MAXP) return; const o = np * 8; pts[o] = x; pts[o + 1] = y; pts[o + 2] = z; pts[o + 3] = c[0]; pts[o + 4] = c[1]; pts[o + 5] = c[2]; pts[o + 6] = a; pts[o + 7] = s; np++; };
-  for (const [m, bx, e] of glows) putP(m[12], m[13], m[14], bx.col, clamp(e * 0.55, 0, 0.9), (Math.max(...bx.s) + 2.2) * 1.15);
-  const pdt = dt * speed;
-  const ember = S.v.id === 'forge' && !S.far && !MOTION_OFF, leaves = S.v.id === 'grove' && full && !S.far && !MOTION_OFF;
-  if (ember) { const src = glows.filter((g) => g[1].m === 2); const rate = full ? 34 : 20; for (let k = 0; k < rate * pdt * 2; k++) if (Math.random() < 0.5 && src.length) { const [m] = src[(Math.random() * src.length) | 0]; emit(m[12], m[13], m[14], 'ember'); } }
-  if (leaves) { const src = out.armor.filter((a) => a.bx.m === 4); if (Math.random() < pdt * 3 && src.length) { const a = src[(Math.random() * src.length) | 0]; emit(a.m[12], a.m[13], a.m[14], 'leaf'); } }
-  const lv = [];
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const q = parts[i]; q.life += pdt; if (q.life > q.max) { parts.splice(i, 1); continue; }
-    if (q.kind === 'ember') { q.vx += Math.sin(q.life * 5 + i) * 0.6 * pdt; q.x += q.vx * pdt; q.y += q.vy * pdt; q.z += (q.vz - rig.pose.speed * 0.9) * pdt; const k = q.life / q.max; putP(q.x, q.y, q.z, [1, lerp(0.7, 0.25, k), lerp(0.3, 0.05, k)], (1 - k) * 0.95, q.s * (1 - k * 0.5)); }
-    else { q.x += (q.vx + Math.sin(q.life * 2.2 + q.ph) * 1.4) * pdt; q.y = Math.max(0.2, q.y + q.vy * pdt); q.z += (q.vz - rig.pose.speed * 0.6) * pdt; lv.push(q); }
+  const t1 = performance.now();
+  const hits = opt.noCheck ? [] : rig.hits(); if (!opt.noCheck) lastHits = hits;
+  const t2 = performance.now();
+  const use2d = !gl || opt.force2d, tier = Q.tier, full = PARTS.every((p) => S.worn.has(p[0]));
+  const w = (use2d && gl ? cv : use2d ? cv2 : cv).clientWidth || 600, h = (use2d && gl ? cv : use2d ? cv2 : cv).clientHeight || 600;
+  const { eye, VP } = camera(w, h, opt.bench ? 0 : dt, now);
+  const { boxes, glows } = collect(out, tClip, full, new Set(S.check ? hits.map((x) => x.a) : []));
+  let calls = 0, n = 0, np = 0;
+  if (use2d) { draw2D(boxes, eye, VP, w, h); n = boxes.length; calls = 0; }
+  else {
+    const dpr = dprFor(tier);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    G.viewport(0, 0, cv.width, cv.height);
+    G.clearColor(0, 0, 0, 0); G.clear(G.COLOR_BUFFER_BIT | G.DEPTH_BUFFER_BIT);
+    // земля
+    G.enable(G.BLEND); G.blendFunc(G.SRC_ALPHA, G.ONE_MINUS_SRC_ALPHA); G.disable(G.DEPTH_TEST);
+    G.useProgram(pGround); G.uniformMatrix4fv(U(pGround, 'uVP'), false, VP);
+    const hip = M.pt(rig.W[ROOT], [0, 0, 0]); G.uniform2f(U(pGround, 'uSh'), hip[0], hip[2]); G.uniform1f(U(pGround, 'uShA'), clamp(1 - hip[1] / 40, 0.2, 1));
+    G.bindVertexArray(vaoG); G.drawArrays(G.TRIANGLES, 0, 6); calls++;
+    // коробки — один вызов на всё
+    G.enable(G.DEPTH_TEST); G.disable(G.BLEND);
+    for (const [m, s, col, em, mat, red] of boxes) { if (n >= MAXI) break; const o = n * 24, mm = M.mul(m, M.S(s[0], s[1], s[2])); inst.set(mm, o); inst[o + 16] = col[0]; inst[o + 17] = col[1]; inst[o + 18] = col[2]; inst[o + 19] = em; inst[o + 20] = s[0]; inst[o + 21] = s[1]; inst[o + 22] = s[2]; inst[o + 23] = mat + (red ? 0.5 : 0); n++; }
+    G.bindBuffer(G.ARRAY_BUFFER, vbInst); G.bufferSubData(G.ARRAY_BUFFER, 0, inst, 0, n * 24);
+    G.useProgram(pBox); G.uniformMatrix4fv(U(pBox, 'uVP'), false, VP); G.uniform3f(U(pBox, 'uEye'), ...eye); G.uniform1f(U(pBox, 'uRed'), now / 120); G.uniform1f(U(pBox, 'uLite'), tier === 0 ? 1 : 0);
+    G.bindVertexArray(vaoBox); G.drawArraysInstanced(G.TRIANGLES, 0, 36, n); calls++;
+    // свечение и частицы (на минимуме нет)
+    const putP = (x, y, z, c, a, s) => { if (np >= MAXP) return; const o = np * 8; pts[o] = x; pts[o + 1] = y; pts[o + 2] = z; pts[o + 3] = c[0]; pts[o + 4] = c[1]; pts[o + 5] = c[2]; pts[o + 6] = a; pts[o + 7] = s; np++; };
+    for (const [m, bx, e] of glows) putP(m[12], m[13], m[14], bx.col, clamp(e * 0.55, 0, 0.9), (Math.max(...bx.s) + 2.2) * 1.15);
+    const pdt = dt * speed, cap = PCAP[tier];
+    const ember = S.v.id === 'forge' && !S.far && !MOTION_OFF && cap > 0, leaves = S.v.id === 'grove' && full && !S.far && !MOTION_OFF && cap > 0;
+    if (ember) { const src = glows.filter((g) => g[1].m === 2); const rate = (full ? 34 : 20) * (tier === 2 ? 1 : 0.35); for (let k = 0; k < rate * pdt * 2; k++) if (Math.random() < 0.5 && src.length && parts.length < cap) { const [m] = src[(Math.random() * src.length) | 0]; emit(m[12], m[13], m[14], 'ember'); } }
+    if (leaves) { const src = out.armor.filter((a) => a.bx.m === 4); if (Math.random() < pdt * (tier === 2 ? 3 : 1.2) && src.length && parts.length < cap) { const a = src[(Math.random() * src.length) | 0]; emit(a.m[12], a.m[13], a.m[14], 'leaf'); } }
+    if (cap === 0) parts.length = 0;
+    const lv = [];
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const q = parts[i]; q.life += pdt; if (q.life > q.max) { parts.splice(i, 1); continue; }
+      if (q.kind === 'ember') { q.vx += Math.sin(q.life * 5 + i) * 0.6 * pdt; q.x += q.vx * pdt; q.y += q.vy * pdt; q.z += (q.vz - rig.pose.speed * 0.9) * pdt; const k = q.life / q.max; putP(q.x, q.y, q.z, [1, lerp(0.7, 0.25, k), lerp(0.3, 0.05, k)], (1 - k) * 0.95, q.s * (1 - k * 0.5)); }
+      else { q.x += (q.vx + Math.sin(q.life * 2.2 + q.ph) * 1.4) * pdt; q.y = Math.max(0.2, q.y + q.vy * pdt); q.z += (q.vz - rig.pose.speed * 0.6) * pdt; lv.push(q); }
+    }
+    G.enable(G.BLEND); G.depthMask(false);
+    if (np) { G.blendFunc(G.ONE, G.ONE); G.bindBuffer(G.ARRAY_BUFFER, vbP); G.bufferSubData(G.ARRAY_BUFFER, 0, pts, 0, np * 8); G.useProgram(pPt); G.uniformMatrix4fv(U(pPt, 'uVP'), false, VP); G.uniform1f(U(pPt, 'uH'), cv.height * 0.9); G.bindVertexArray(vaoP); G.drawArrays(G.POINTS, 0, np); calls++; }
+    if (lv.length) { let k = 0; for (const q of lv) { const o = k * 8, a = 1 - Math.max(0, (q.life - q.max + 0.6) / 0.6); pts.set([q.x, q.y, q.z, 0.44, 0.64, 0.29, a, q.s], o); k++; } G.blendFunc(G.SRC_ALPHA, G.ONE_MINUS_SRC_ALPHA); G.bufferSubData(G.ARRAY_BUFFER, 0, pts, 0, k * 8); G.useProgram(pLeaf); G.uniformMatrix4fv(U(pLeaf, 'uVP'), false, VP); G.uniform1f(U(pLeaf, 'uH'), cv.height * 0.9); G.drawArrays(G.POINTS, 0, k); calls++; }
+    G.depthMask(true); G.bindVertexArray(null);
+    if (opt.sync) G.readPixels(0, 0, 1, 1, G.RGBA, G.UNSIGNED_BYTE, SYNC_PX); // дождаться, пока кадр реально нарисован (иначе меряем только постановку в очередь)
   }
-  gl.enable(gl.BLEND); gl.depthMask(false);
-  if (np) { gl.blendFunc(gl.ONE, gl.ONE); gl.bindBuffer(gl.ARRAY_BUFFER, vbP); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pts, 0, np * 8); gl.useProgram(pPt); gl.uniformMatrix4fv(U(pPt, 'uVP'), false, VP); gl.uniform1f(U(pPt, 'uH'), cv.height * 0.9); gl.bindVertexArray(vaoP); gl.drawArrays(gl.POINTS, 0, np); calls++; }
-  if (lv.length) { let k = 0; for (const q of lv) { const o = k * 8, a = 1 - Math.max(0, (q.life - q.max + 0.6) / 0.6); pts.set([q.x, q.y, q.z, 0.44, 0.64, 0.29, a, q.s], o); k++; } gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.bufferSubData(gl.ARRAY_BUFFER, 0, pts, 0, k * 8); gl.useProgram(pLeaf); gl.uniformMatrix4fv(U(pLeaf, 'uVP'), false, VP); gl.uniform1f(U(pLeaf, 'uH'), cv.height * 0.9); gl.drawArrays(gl.POINTS, 0, k); calls++; }
-  gl.depthMask(true); gl.bindVertexArray(null);
-  // счётчики
-  fpsAcc += dt; fpsN++; msShow = msShow * 0.9 + cpu * 0.1;
+  const t3 = performance.now();
+  return { out, hits, full, pose: t1 - t0, check: t2 - t1, draw: t3 - t2, calls, n, np };
+}
+const SYNC_PX = new Uint8Array(4);
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (BENCH.on) { last = now; return; }
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
+  if (!gl && now - last2d < 33 && raw < 0.2) { tClip += dt; return; } // запасной вид — до 30 кадров в секунду
+  last2d = now;
+  const r = drawFrame(now, dt);
+  // авто-качество — как у манекена Мастерской: долгие кадры понижают уровень, ровные — возвращают (не выше потолка по видеокарте)
+  if (Q.auto && gl && document.visibilityState === 'visible' && raw < 0.5) {
+    Q.avgDt += (raw - Q.avgDt) * 0.1;
+    if (++Q.since > 60 && Q.avgDt > 0.045 && Q.tier > 0) { Q.tier--; Q.since = 0; Q.calm = 0; applyTier(); }
+    else if (Q.avgDt < 0.022 && Q.tier < Q.max) { if (++Q.calm > 240) { Q.tier++; Q.calm = 0; Q.since = 0; applyTier(); } } else Q.calm = 0;
+  }
+  fpsAcc += raw; fpsN++; msPose = msPose * 0.9 + r.pose * 0.1; msCheck = msCheck * 0.9 + r.check * 0.1; msDraw = msDraw * 0.9 + r.draw * 0.1;
   if (fpsAcc > 0.5) {
-    const armorN = out.armor.length + out.cloth.length + out.weapon.length;
-    document.getElementById('stats').innerHTML = `кадр <b>${Math.round(fpsN / fpsAcc)}</b> к/с · расчёт вместе с проверкой пересечений <b>${msShow.toFixed(2)}</b> мс<br>коробок брони и оружия <b>${armorN}</b> · всего <b>${n}</b> (${n * 12} треуг.)<br>вызовов отрисовки <b>${calls}</b> · частиц <b>${parts.length}</b>${S.far ? ' · <b>дальний LOD</b>' : ''}`;
+    const armorN = r.out.armor.length + r.out.cloth.length + r.out.weapon.length;
+    document.getElementById('stats').innerHTML = `кадр <b>${Math.round(fpsN / fpsAcc)}</b> к/с · ${gl ? (GPU.kind === 'sw' ? 'WebGL2 программно' : 'WebGL2') : '2D без WebGL2'} · <b>${['минимум', 'лёгкое', 'полное'][Q.tier]}</b>${Q.auto ? ' (авто)' : ''}<br>поза <b>${msPose.toFixed(2)}</b> мс · проверка (только в концепте) <b>${msCheck.toFixed(2)}</b> мс<br>коробок брони и оружия <b>${armorN}</b> · всего <b>${r.n}</b> · вызовов отрисовки <b>${r.calls}</b> · частиц <b>${parts.length}</b>${S.far ? ' · <b>дальний LOD</b>' : ''}`;
     fpsAcc = 0; fpsN = 0;
   }
-  const hb = document.getElementById('hitBadge'), worst = hits.reduce((m, x) => Math.max(m, x.d), 0);
+  const hits = r.hits, hb = document.getElementById('hitBadge'), worst = hits.reduce((m, x) => Math.max(m, x.d), 0);
   hb.classList.toggle('bad', hits.length > 0);
   document.getElementById('hitText').textContent = hits.length ? `Пересечение: ${hits[0].what} ↔ ${hits[0].with}, ${worst.toFixed(2)} px` : (S.noGuard ? 'Защита выключена — сейчас чисто' : 'Пересечений нет');
-  document.getElementById('setfx').classList.toggle('on', full);
+  document.getElementById('setfx').classList.toggle('on', r.full);
+}
+
+// --- замер на этом ПК: каждый уровень по 90 кадров с ожиданием отрисовки, плюс запасной 2D-вид
+const BENCH = { on: false };
+async function bench(frames = 90) {
+  BENCH.on = true; const keep = { tier: Q.tier, auto: Q.auto, v: S.v, clip: S.clip }, res = { gpu: GPU.name, kind: GPU.kind, css: [cv.clientWidth, cv.clientHeight], dpr: devicePixelRatio || 1, rows: [] };
+  const run = async (label, tier, force2d) => {
+    Q.tier = tier; applyTier(); const acc = { pose: [], check: [], draw: [] }; let n = 0, calls = 0;
+    for (let i = 0; i < 10; i++) drawFrame(performance.now(), 1 / 60, { sync: true, noCheck: true, bench: true, force2d });
+    for (let i = 0; i < frames; i++) { const r = drawFrame(performance.now(), 1 / 60, { sync: true, bench: true, force2d }); acc.pose.push(r.pose); acc.check.push(r.check); acc.draw.push(r.draw); n = r.n; calls = r.calls; if (i % 15 === 14) await new Promise((ok) => setTimeout(ok, 0)); }
+    const med = (a) => { a.sort((x, y) => x - y); const k = Math.floor(a.length * 0.1), b = a.slice(k, a.length - k); return b.reduce((x, y) => x + y, 0) / b.length; }; // среднее без 10 % крайних: одна пауза не портит замер, а таймер с шагом 0,1–1 мс усредняется
+    const pose = med(acc.pose), draw = med(acc.draw), check = med(acc.check);
+    res.rows.push({ label, tier, px: force2d ? [Math.round(cv.clientWidth * Math.min(1, devicePixelRatio || 1)), Math.round(cv.clientHeight * Math.min(1, devicePixelRatio || 1))] : [cv.width, cv.height], pose: +pose.toFixed(2), draw: +draw.toFixed(2), check: +check.toFixed(2), fps: Math.round(1000 / (pose + draw)), boxes: n, calls });
+  };
+  try {
+    for (const v of VARIANTS) {
+      S.v = v; S.weapon = v.weapon; S.worn = new Set(PARTS.map((p) => p[0])); rebuild(); S.clip = 'run';
+      if (gl) for (const t of [2, 1, 0]) await run(`${v.name} · ${['минимум', 'лёгкое', 'полное'][t]}`, t, false);
+      await run(`${v.name} · без WebGL2 (2D)`, 1, true);
+    }
+  } finally {
+    Object.assign(Q, { tier: keep.tier, auto: keep.auto }); S.v = keep.v; S.weapon = keep.v.weapon; S.clip = keep.clip; rebuild(); applyTier(); ctx2.clearRect(0, 0, cv2.width, cv2.height); BENCH.on = false;
+  }
+  return (window.__bench = res);
 }
 
 // ============================================================ интерфейс
@@ -1079,7 +1209,7 @@ paintClips();
 $('drawBtn').onclick = () => { const d = rig.draw; if (S.real) return; if (d.state === 'back') { d.state = 'drawing'; d.t = 0; } else if (d.state === 'drawn') { d.state = 'sheathing'; d.t = 0; } paintDraw(); };
 function paintDraw() { const d = rig.draw; $('drawBtn').textContent = d.state === 'back' || d.state === 'sheathing' ? 'Достать оружие' : 'Убрать за спину'; $('drawBtn').style.opacity = S.real ? 0.4 : 1; }
 setInterval(paintDraw, 300);
-for (const [k, key] of [['optCheck', 'check'], ['optNoGuard', 'noGuard'], ['optWings', 'wings'], ['optReal', 'real'], ['optFar', 'far']]) $(k).onchange = (e) => { S[key] = e.target.checked; if (key === 'noGuard' && S.noGuard) { S.check = true; $('optCheck').checked = true; } rig.o = { wings: S.wings, real: S.real, noGuard: S.noGuard, far: S.far, still: MOTION_OFF }; if (key === 'real' && S.real) { rig.draw.state = 'back'; } paintDraw(); };
+for (const [k, key] of [['optCheck', 'check'], ['optNoGuard', 'noGuard'], ['optWings', 'wings'], ['optReal', 'real'], ['optFar', 'far']]) $(k).onchange = (e) => { S[key] = e.target.checked; if (key === 'noGuard' && S.noGuard) { S.check = true; $('optCheck').checked = true; } rig.o = rigOpts(); if (key === 'real' && S.real) { rig.draw.state = 'back'; } paintDraw(); };
 for (const [k, key] of [['optWithW', 'withW'], ['optPlus', 'plus'], ['optCredit', 'credit']]) $(k).onchange = (e) => { S[key] = e.target.checked; paintBuy(); };
 
 function paintVars() {
@@ -1141,8 +1271,28 @@ function paintPriceTable() {
   $('priceTable').innerHTML = h;
 }
 function paintAll() { paintVars(); paintParts(); paintBuy(); paintDraw(); }
-paintAll(); paintPriceTable();
-if (gl && pBox) requestAnimationFrame(frame);
+// качество: Авто — старт по видеокарте и понижение по долгим кадрам; вручную — уровень зафиксирован
+function paintQuality() {
+  const el = $('quality'); if (!el) return; el.innerHTML = '';
+  if (!gl) { const b = document.createElement('button'); b.className = 'on'; b.textContent = 'Без WebGL2: 2D'; b.disabled = true; el.append(b); return; }
+  for (const [id, name] of [['auto', 'Авто'], [2, 'Полное'], [1, 'Лёгкое'], [0, 'Минимум']]) {
+    const b = document.createElement('button'); b.textContent = name; b.className = (id === 'auto' ? Q.auto : !Q.auto && Q.tier === id) ? 'on' : '';
+    if (id === 'auto' && Q.auto) b.textContent = 'Авто: ' + ['минимум', 'лёгкое', 'полное'][Q.tier];
+    b.onclick = () => { if (id === 'auto') { Q.auto = true; Q.tier = GPU.kind === 'sw' ? 0 : 2; } else { Q.auto = false; Q.tier = id; } Q.since = 0; Q.calm = 0; applyTier(); };
+    el.append(b);
+  }
+}
+paintAll(); paintPriceTable(); paintQuality(); applyTier();
+$('gpuName').textContent = (GPU.kind === 'sw' ? 'программная отрисовка — ' : GPU.kind === 'hw' ? 'видеокарта — ' : '') + GPU.name;
+$('benchBtn').onclick = async () => {
+  const btn = $('benchBtn'); btn.disabled = true; btn.style.opacity = 0.5; $('benchOut').innerHTML = '<p class="muted">Меряю… (≈ 20 с, страница в это время стоит)</p>';
+  const r = await bench();
+  let h = '<table class="tbl"><thead><tr><th>Вид · уровень</th><th>Пикселей</th><th>Поза, мс</th><th>Отрисовка, мс</th><th>≈ к/с</th><th>Коробок · вызовов</th></tr></thead><tbody>';
+  for (const x of r.rows) h += `<tr><td>${x.label}</td><td>${x.px[0]}×${x.px[1]}</td><td>${x.pose}</td><td>${x.draw}</td><td><b>${x.fps}</b></td><td>${x.boxes} · ${x.calls}</td></tr>`;
+  h += `</tbody></table><p class="muted" style="font-size:13px;margin-top:8px">${r.gpu}. Среднее по 90 кадрам бега без 10 % крайних; отрисовка — с ожиданием готового кадра. Проверка пересечений в среднем ${(r.rows.reduce((a, x) => a + x.check, 0) / r.rows.length).toFixed(2)} мс/кадр — она только в концепте, в игре и лаунчере её нет.</p>`;
+  $('benchOut').innerHTML = h; btn.disabled = false; btn.style.opacity = 1;
+};
+requestAnimationFrame(frame);
 
 // ============================================================ аудит
 // одна поза одного комплекта: все пары, что касались, с числом кадров и худшей глубиной (для разработки)
