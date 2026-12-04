@@ -29,7 +29,7 @@ a{color:var(--c)}
 
 /* сцена + Мастерская */
 .stage{display:grid;grid-template-columns:minmax(0,1fr) 430px;gap:18px;margin:18px 0 8px}
-.view{position:relative;border-radius:22px;overflow:hidden;border:1px solid var(--line);min-height:680px;
+.view{position:sticky;top:70px;align-self:start;height:min(760px,calc(100vh - 90px));border-radius:22px;overflow:hidden;border:1px solid var(--line);min-height:520px;
  background:radial-gradient(120% 90% at 50% 18%,#1b2333 0%,#0d1119 45%,#07080c 100%)}
 .view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 .view canvas:active{cursor:grabbing}
@@ -106,7 +106,7 @@ tr.tot td{font-weight:600;color:var(--ink)}
 .muted{color:var(--ink3)}
 code{font-family:var(--mono);font-size:.92em;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:5px}
 footer{padding:40px 0 60px;color:var(--ink4);font-size:13px}
-@media (max-width:1100px){.stage{grid-template-columns:1fr}.hero{grid-template-columns:1fr}.grid3{grid-template-columns:1fr}.grid2{grid-template-columns:1fr}}
+@media (max-width:1100px){.stage{grid-template-columns:1fr}.view{position:relative;top:auto;height:72vh}.hero{grid-template-columns:1fr}.grid3{grid-template-columns:1fr}.grid2{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -679,7 +679,7 @@ class Rig {
     if (w && !o.real) {
       if (d.state === 'drawing' || d.state === 'sheathing') d.t = Math.min(1, d.t + dt / 0.95);
       if (d.state === 'drawing' && d.t >= 1) d.state = 'drawn';
-      if (d.state === 'sheathing' && d.t >= 1) { d.state = 'back'; d.rel = null; }
+      if (d.state === 'sheathing' && d.t >= 1) { d.state = 'back'; d.rel = null; this.g.arc = null; }
     }
     const drawing = w && !o.real && d.state !== 'back';
     let W = this.bones(p);
@@ -733,7 +733,7 @@ class Rig {
     let weapon = [], held = [];
     if (w) {
       const g = this.g, colliders = [...body, ...armor.map((a) => a.ob), ...wings.map((x) => x.ob)];
-      const excl = (c) => drawing && (c.tag.bone === FAR || c.tag.bone === UAR);
+      const excl = (c) => drawing && gripArm(c);
       g.bv += (-(p.sway * 1.6) - g.br) * 90 * dt - g.bv * 11 * dt; g.br += g.bv * dt; g.br = clamp(g.br, -0.14, 0.14);
       const bob = o.still ? 0 : g.br;
       const tz = -(this.backZ() + 1.6 + (o.wings ? 1.4 : 0));
@@ -766,19 +766,35 @@ class Rig {
           // перенос из-за спины в руку
           const k2 = d.state === 'drawing' ? d.t : 1 - d.t;
           if (k2 > 0.4) {
-            const hand = M.mul(W[FAR], M.T(0, -5.2, 0)), hold = M.mul(hand, M.Rx(-Math.PI / 2 + 0.25));
-            const back = this.mountM(W, g.roll, g.push, bob, g.slide), rel0 = M.mul(M.inv(hand), M.mul(back, M.T(0, w.grab, 0)));
-            const relG = M.mul(M.inv(hand), M.mul(hold, M.T(0, 0, 0)));
+            const hand = M.mul(W[FAR], M.T(0, -5.2, 0)), hold = M.mul(hand, M.Rx(Math.PI / 2 + 0.4));
             const kk = ease(clamp((k2 - 0.4) / 0.4, 0, 1));
-            const rel = blendM(M.mul(rel0, M.T(0, -w.grab, 0)), relG, kk);
-            const mm = M.mul(hand, rel);
+            const back = this.mountM(W, g.roll, g.push, bob, g.slide), toI = M.inv(W[TO]);
+            // сначала вытягиваем вдоль собственной оси (как из ножен) — к тому концу, что смотрит вверх, потом проносим над плечом в руку
+            if (w.len == null) { let lo = 1e9, hi = -1e9; for (const bx of w.items) { lo = Math.min(lo, bx.c[1] - bx.s[1] / 2); hi = Math.max(hi, bx.c[1] + bx.s[1] / 2); } w.len = hi - lo; }
+            const ax0 = M.pt(toI, M.pt(back, [0, 0, 0])), ax1 = M.pt(toI, M.pt(back, [0, 1, 0])), dir = ax1[1] >= ax0[1] ? 1 : -1;
+            const u = ease(clamp(kk / 0.45, 0, 1)), v = ease(clamp((kk - 0.3) / 0.7, 0, 1));
+            const rel0 = M.mul(M.inv(hand), M.mul(back, M.T(0, dir * w.len * 0.55 * u, 0))), relG = M.mul(M.inv(hand), hold);
+            const mm = M.mul(hand, blendM(rel0, relG, v));
             const quiver = weapon.slice(w.items.length);
-            weapon = w.items.map((bx) => { const m2 = M.mul(mm, M.mul(M.T(...bx.c), M.E(...bx.r))); return { bx, m: m2, ob: obb(m2, [bx.s[0] / 2, bx.s[1] / 2, bx.s[2] / 2], { weapon: true, held: kk > 0.05 }) }; }).concat(quiver);
+            // дуга переноса: лезвие уходит вверх и от тела настолько, насколько нужно, чтобы не пройти сквозь голову/шлем/крылья
+            const s = Math.sin(Math.PI * kk), toR = toI;
+            const at = (a) => { const off = M.mul(W[TO], M.mul(M.T(-a[0] * s, a[1] * s, -a[2] * s), toR)), m0 = M.mul(off, mm); return w.items.map((bx) => { const m2 = M.mul(m0, M.mul(M.T(...bx.c), M.E(...bx.r))); return { bx, m: m2, ob: obb(m2, [bx.s[0] / 2, bx.s[1] / 2, bx.s[2] / 2], { weapon: true }) }; }); };
+            let arc = ARC_STEPS[0], cur = at(g.arc || arc);
+            if (!o.noGuard) {
+              // ткань (по прошлому кадру) тоже обходим: оружие идёт поверх неё, а не сквозь
+              const pc = (this.out && this.out.cloth || []).map((x) => x.ob), wA = (set) => { let d = worst(set); for (const it of set) for (const c of pc) { const x = depth(it.ob, c); if (x > d) d = x; } return d; };
+              let bw = 1e9; for (const c of ARC_STEPS) { const x = wA(at(c)); if (x < bw) { bw = x; arc = c; } if (x <= 0.2) break; }
+              const kA = 1 - Math.exp(-dt * 14), pa = g.arc || ARC_STEPS[0];
+              let na = pa.map((x, i) => lerp(x, arc[i], kA));
+              if (wA(at(na)) > Math.max(0.2, bw)) na = arc; // сглаживание не должно вести сквозь тело
+              g.arc = na; cur = at(na);
+            }
+            weapon = cur.concat(quiver);
           }
         }
       }
       if (o.real || d.state === 'drawn') {
-        const hand = M.mul(W[FAR], M.T(0, -5.2, 0)), hold = M.mul(hand, M.Rx(-Math.PI / 2 + 0.25));
+        const hand = M.mul(W[FAR], M.T(0, -5.2, 0)), hold = M.mul(hand, M.Rx(Math.PI / 2 + 0.4));
         const src = o.real ? buildWeapon('sword', { pal: { g: '#8a8f99', glow: '#fff', m: '#ccc', cl: '#555' }, id: 'grove' }).items : w.items;
         held = src.map((bx) => { const m2 = M.mul(hold, M.mul(M.T(...bx.c), M.E(...bx.r))); return { bx, m: m2 }; });
       }
@@ -819,7 +835,7 @@ class Rig {
     const legs = new Set([THR, SHR, THL, SHL]);
     const coll = [...body.filter((b) => c.bone === HE ? b.tag.bone === HE : legs.has(b.tag.bone) || (c.dir < 0 && b.tag.bone === TO)),
       ...armor.filter((a) => a.bx.part === 'greaves' || a.bx.part === 'boots' || (c.bone !== HE && c.dir < 0 && (a.bx.part === 'chest' || a.bx.part === 'belt')) || (a.bx.part === 'belt' && a.bx.bone !== TO)).map((a) => a.ob),
-      ...(c.dir < 0 && c.bone !== HE ? weapon.map((x) => x.ob) : [])];
+      ...(c.bone !== HE ? weapon.map((x) => x.ob) : [])];
     let pt = c.origin.slice(); const segs = [];
     for (let i = 0; i < c.n; i++) {
       const ti = tgt + (this.o.still ? 0 : 0.07 * Math.sin(this.t * 3.2 - i * 0.9)) + i * 0.03;
@@ -844,7 +860,7 @@ class Rig {
   hits() { // что сейчас пересекается (порог 0,5 px)
     const { body, armor, wings, weapon, cloth } = this.out, H = [], TOL = 0.5, drawing = this.draw.state !== 'back';
     const colliders = [...body, ...armor.map((a) => a.ob), ...wings.map((x) => x.ob)];
-    for (const it of weapon) { if (it.ob.tag.held) continue; for (const c of colliders) { if (drawing && (c.tag.bone === FAR || c.tag.bone === UAR)) continue; const d = depth(it.ob, c); if (d > TOL) H.push({ what: 'оружие', with: c.tag.bone != null ? BONE_NAMES[c.tag.bone] : c.tag.wing ? 'крыло' : 'броня: ' + partName(c.tag.armor.part), d, a: it }); } }
+    for (const it of weapon) { if (it.ob.tag.held) continue; for (const c of colliders) { if (drawing && gripArm(c)) continue; const d = depth(it.ob, c); if (d > TOL) H.push({ what: 'оружие', with: c.tag.bone != null ? BONE_NAMES[c.tag.bone] : c.tag.wing ? 'крыло' : 'броня: ' + partName(c.tag.armor.part), d, a: it }); } }
     for (const a of armor) {
       const own = new Set([a.bx.bone, a.bx.b ? a.bx.b[0] : -9]);
       for (const b of body) { const bb = b.tag.bone; if (own.has(bb)) continue; if (a.bx.j && [...own].some((o) => adj(o, bb))) continue; const d = depth(a.ob, b); if (d > TOL) H.push({ what: 'броня: ' + partName(a.bx.part), with: BONE_NAMES[bb], d, a }); }
@@ -862,8 +878,12 @@ class Rig {
 function jointR(i, x, y, z) { return i === UAR || i === UAL ? M.mul(M.mul(M.Rx(x), M.Ry(y)), M.Rz(z)) : M.E(x, y, z); }
 const PAULDRON_STEPS = (() => { const r = []; for (let i = 0; i <= 10; i++) for (const sl of [0, 0.6, 1.2, 1.8]) if (i || sl) r.push([1 - i * 0.1, sl, i * 0.1 + sl * 0.3]); return r.sort((a, b) => a[2] - b[2]); })();
 const ARM_STEPS = (() => { const r = []; for (let i = 0; i <= 24; i++) for (const dx of [0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36, 0.5, -0.5]) r.push([i * 0.06, dx, i * 0.06 + Math.abs(dx) * 1.3]); return r.sort((a, b) => a[2] - b[2]); })();
+// рука, которая держит оружие при доставании (с её наручем): касание рукояти — это хват
+const gripArm = (c) => { const b = c.tag.bone ?? c.tag.armor?.bone; return b === FAR || b === UAR; };
 const partName = (id) => (PARTS.find((p) => p[0] === id) || [0, 'деталь'])[1];
 // варианты защиты оружия по цене: поворот на ремне (рад) и отход от спины (px)
+// дуга переноса оружия при доставании: [вбок от правого плеча, вверх, назад от спины], по возрастанию размаха
+const ARC_STEPS = (() => { const r = []; for (const x of [0, 1.5, 3, 4.5, 6, 8, 10, 12]) for (const y of [-3, 0, 1.5, 3, 4.5, 6, 8, 10]) for (const z of [-4, -2, 0, 1.5, 3, 4.5, 6, 8, 10]) r.push([x, y, z]); return r.sort((p, q) => Math.hypot(...p) - Math.hypot(...q)); })();
 const GUARD_STEPS = (() => { const r = []; for (let i = -8; i <= 8; i++) for (const pu of [0, 0.8, 1.6, 2.4, 3.2, 4.0]) for (const sl of [0, 1.5, 3, 4.5, 6, 7.5]) r.push([i * 0.08, pu, sl, Math.abs(i * 0.08) + pu * 0.11 + sl * 0.05]); return r.sort((a, b) => a[3] - b[3]); })();
 // двухзвенная рука к точке (плечо 4 px до локтя, предплечье 5,2 px до ладони): плоскость y-z + отведение по x
 function ik(x, y, z) {
@@ -889,16 +909,16 @@ const BOX_VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm;
 layout(location=2) in vec4 iM0; layout(location=3) in vec4 iM1; layout(location=4) in vec4 iM2; layout(location=5) in vec4 iM3;
 layout(location=6) in vec4 iCol; layout(location=7) in vec4 iPar;
-uniform mat4 uVP; out vec3 vN; out vec3 vW; out vec3 vL; out vec3 vLN; out vec4 vCol; out vec4 vPar;
+uniform mat4 uVP; out vec3 vN; out vec3 vW; out vec3 vL; out vec3 vLN; flat out vec4 vCol; flat out vec4 vPar;
 void main(){ mat4 M=mat4(iM0,iM1,iM2,iM3); vec4 w=M*vec4(aPos,1.); vW=w.xyz; vN=normalize(mat3(M)*aNrm); vL=aPos*iPar.xyz; vLN=aNrm; vCol=iCol; vPar=iPar; gl_Position=uVP*w; }`;
 const BOX_FS = `#version 300 es
-precision highp float; in vec3 vN; in vec3 vW; in vec3 vL; in vec3 vLN; in vec4 vCol; in vec4 vPar; uniform vec3 uEye; uniform float uRed; out vec4 o;
+precision highp float; in vec3 vN; in vec3 vW; in vec3 vL; in vec3 vLN; flat in vec4 vCol; flat in vec4 vPar; uniform vec3 uEye; uniform float uRed; out vec4 o;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 void main(){
   vec3 n=normalize(vN); vec3 a=abs(vLN);
   vec2 uv = a.x>.5? vL.zy : a.y>.5? vL.xz : vL.xy;
   vec2 hs = (a.x>.5? vPar.zy : a.y>.5? vPar.xz : vPar.xy)*.5;
-  float mat=floor(vPar.w+.5); float red=fract(vPar.w)>.3?1.:0.;
+  float mat=floor(vPar.w+.1); float red=(vPar.w-mat)>.3?1.:0.;
   float tex=h(floor(uv*1.0+hs)+vec2(mat*3.1,dot(vLN,vec3(1.,2.,3.))));
   vec2 e=hs-abs(uv); float edge=min(e.x,e.y);
   vec3 base=vCol.rgb*(mat>3.5? .82+.3*tex : mat>2.5? .88+.2*tex : .9+.14*tex);
@@ -973,7 +993,7 @@ const parts = [];
 function emit(x, y, z, kind) { if (parts.length > 220) return; const r = Math.random; parts.push(kind === 'ember' ? { x, y, z, vx: (r() - 0.5) * 1.2, vy: 2.2 + r() * 2.5, vz: (r() - 0.5) * 1.2, life: 0, max: 1.1 + r() * 0.9, kind, s: 0.9 + r() * 0.9 } : { x, y, z, vx: (r() - 0.5) * 1.6, vy: -1.6 - r(), vz: (r() - 0.5) * 1.6, life: 0, max: 2.6 + r(), kind, s: 1.6 + r() * 0.6, ph: r() * 6 }); }
 
 // камера
-let camYaw = 0.6, camPitch = 0.16, camDist = 66, drag = null, lastInteract = -10;
+let camYaw = 0.6, camPitch = 0.16, camDist = 92, drag = null, lastInteract = -10;
 cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, yaw: camYaw, pitch: camPitch }; cv.setPointerCapture(e.pointerId); lastInteract = performance.now() / 1000; });
 cv.addEventListener('pointermove', (e) => { if (!drag) return; camYaw = drag.yaw - (e.clientX - drag.x) * 0.008; camPitch = clamp(drag.pitch + (e.clientY - drag.y) * 0.005, -0.15, 0.9); lastInteract = performance.now() / 1000; });
 cv.addEventListener('pointerup', () => (drag = null));
@@ -995,7 +1015,7 @@ function frame(now) {
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   gl.viewport(0, 0, cv.width, cv.height);
   if (!drag && !MOTION_OFF && now / 1000 - lastInteract > 4) camYaw += dt * (REDUCED ? 0.06 : 0.14);
-  const air = !rig.pose.ground, ty = air ? 10 : 15, dist = S.far ? 150 : camDist;
+  const air = !rig.pose.ground, ty = air ? 10 : 14, dist = S.far ? 150 : camDist;
   const eye = [Math.sin(camYaw) * Math.cos(camPitch) * dist, ty + Math.sin(camPitch) * dist, Math.cos(camYaw) * Math.cos(camPitch) * dist];
   const VP = M.mul(M.persp(0.62, w / h, 1, 600), M.look(eye, [0, ty, 0]));
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -1041,7 +1061,7 @@ function frame(now) {
   fpsAcc += dt; fpsN++; msShow = msShow * 0.9 + cpu * 0.1;
   if (fpsAcc > 0.5) {
     const armorN = out.armor.length + out.cloth.length + out.weapon.length;
-    document.getElementById('stats').innerHTML = `кадр <b>${Math.round(fpsN / fpsAcc)}</b> к/с · расчёт <b>${msShow.toFixed(2)}</b> мс<br>коробок брони и оружия <b>${armorN}</b> · всего <b>${n}</b> (${n * 12} треуг.)<br>вызовов отрисовки <b>${calls}</b> · частиц <b>${parts.length}</b>${S.far ? ' · <b>дальний LOD</b>' : ''}`;
+    document.getElementById('stats').innerHTML = `кадр <b>${Math.round(fpsN / fpsAcc)}</b> к/с · расчёт вместе с проверкой пересечений <b>${msShow.toFixed(2)}</b> мс<br>коробок брони и оружия <b>${armorN}</b> · всего <b>${n}</b> (${n * 12} треуг.)<br>вызовов отрисовки <b>${calls}</b> · частиц <b>${parts.length}</b>${S.far ? ' · <b>дальний LOD</b>' : ''}`;
     fpsAcc = 0; fpsN = 0;
   }
   const hb = document.getElementById('hitBadge'), worst = hits.reduce((m, x) => Math.max(m, x.d), 0);
