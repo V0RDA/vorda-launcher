@@ -19,8 +19,8 @@ schedule clear vorda:take/t200
 scoreboard players set #cam vorda.s 0
 scoreboard players set @a[tag=vorda_bot] vorda.dance 0
 kill @e[type=minecraft:interaction,tag=vorda_knock]
-execute if entity @a[name=VordaTim] run player VordaTim stop
-execute if entity @a[name=VordaLexa] run player VordaLexa stop
-execute if entity @a[name=VordaMira] run player VordaMira stop
-execute if entity @a[name=VordaKostya] run player VordaKostya stop
-execute if entity @a[name=VordaZhenya] run player VordaZhenya stop
+execute if entity @a[name=vordatim] run player vordatim stop
+execute if entity @a[name=vordalexa] run player vordalexa stop
+execute if entity @a[name=vordamira] run player vordamira stop
+execute if entity @a[name=vordakostya] run player vordakostya stop
+execute if entity @a[name=vordazhenya] run player vordazhenya stop
