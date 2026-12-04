@@ -960,7 +960,8 @@ impl Game {
             agent,
             joined.clone(),
             // 30.11 (владелец: «галочка VORDA Link у кнопки Играть»): включён у сборки — мир сам открывается друзьям при входе
-            eligible && (options.open_world || deps.prefs.auto_open_world || settings.link == "on"),
+            // 04.12: «VORDA Съёмка» снимают одни с ботами Carpet — мир-сцену открываем только по явной кнопке.
+            eligible && (options.open_world || (slug != crate::filming::SLUG && (deps.prefs.auto_open_world || settings.link == "on"))),
         );
         let mut host = host;
         // Друзей без лицензии (link-host.json) пускаем только в сборки с Nexus 1.1.1+: без мода мир слушает все
