@@ -109,6 +109,9 @@ describe('снятые движения (retired)', () => {
     expect(marked).toEqual(expect.arrayContaining(['samurai-draw', 'sword-combo', 'blade-flurry', 'heavy-cleave', 'twin-fangs', 'parry-riposte', 'cis-victory', 'shinobi-dance']));
     const shown = buildItems(file, { shop: true, balance: { vords: 0 }, items: [], equipped: {} }, 0).map((i) => i.id);
     for (const id of marked) expect(shown).not.toContain(id);
+    // 05.12: «Бег шиноби» вернулся (без ножен), «Танец теней» — нет
+    expect(marked).not.toContain('ninja-run');
+    expect(shown).toContain('ninja-run');
     const mine = buildItems(file, { shop: true, balance: { vords: 0 }, items: [{ key: 'emote:blade-flurry', price: null, owned: true }], equipped: {} }, 0);
     expect(mine.find((i) => i.id === 'blade-flurry')?.owned).toBe(true);
     expect(mine.find((i) => i.id === 'sword-dance')).toBeUndefined();
