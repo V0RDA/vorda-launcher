@@ -299,6 +299,20 @@ fn body_limit(route: &str) -> usize {
     }
 }
 
+/// «Сайт недоступен» с причиной и советом: игрок присылает скриншот в поддержку, и по нему видно, что чинить
+/// (04.12, обращение №6: «нет связи», хотя интернет есть — без причины не понять, DNS, антивирус или блокировка).
+fn offline_text(error: &reqwest::Error) -> String {
+    let code = net::error_code(error);
+    let why = match code {
+        "DNS" => "не находится адрес playvorda.ru. Перезагрузи роутер или поставь DNS 1.1.1.1 / 8.8.8.8 в настройках сети",
+        "TLS" => "защищённое соединение не установилось. Проверь дату и время на ПК; если антивирус проверяет HTTPS (Kaspersky, ESET, Avast, Dr.Web) — добавь VORDA в исключения",
+        "ETIMEDOUT" => "сайт не ответил вовремя. Проверь интернет; если включены VPN или прокси — попробуй без них",
+        "ECONNREFUSED" => "подключение не прошло. Разреши VORDA в брандмауэре Windows и антивирусе; если не поможет — попробуй через VPN",
+        _ => "связь оборвалась. Повтори; если снова — разреши VORDA в антивирусе или отключи VPN/прокси",
+    };
+    format!("Лаунчер не достучался до playvorda.ru: {why}. Код ошибки: {code}.")
+}
+
 fn timeout_for(route: &str) -> Duration {
     match route.split('?').next().unwrap_or_default() {
         "assistant" | "assistant/fix-plan" | "support/crash-report" | "museum/media" => Duration::from_secs(120),
@@ -413,7 +427,7 @@ impl Accounts {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request.send().await.map_err(|_| "Сайт VORDA недоступен. Проверь интернет и повтори.".to_string())?;
+        let response = request.send().await.map_err(|e| offline_text(&e))?;
         let status = response.status().as_u16();
         let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
         let bytes = response.bytes().await.map_err(|_| "Ответ сайта VORDA оборвался.".to_string())?;
@@ -577,7 +591,8 @@ impl Accounts {
         let device = reply.data["device"].as_str().filter(|d| d.len() <= 120).ok_or("Сайт VORDA выдал неверный код.")?.to_string();
         let expires = reply.data["expiresAt"].as_str().and_then(util::ms_from_iso).unwrap_or(util::time_ms() + 600_000);
         let interval = reply.data["interval"].as_u64().unwrap_or(5).clamp(5, 60);
-        let url = format!("{}/designs/night.html#link={code}", self.0.origin);
+        // 04.12: /designs/night.html убрали с сайта 29.11 — страница входа по коду теперь /link (хеш не уходит на сервер и в логи).
+        let url = format!("{}/link#{code}", self.0.origin);
         let generation = self.0.device.fetch_add(1, Ordering::Relaxed) + 1;
         let this = self.clone();
         tauri::async_runtime::spawn(async move {
@@ -867,6 +882,19 @@ mod tests {
         assert!(!valid_token(&format!("xx_{}", "a".repeat(43))));
         assert!(read_user(&json!({"id": "u1", "nickname": "Steve"})).is_some());
         assert!(read_user(&json!({"id": "u1", "nickname": "S"})).is_none());
+    }
+
+    #[test]
+    fn offline_error_names_the_reason() {
+        // Закрытый порт на этом ПК — отказ в подключении, как у игрока с брандмауэром.
+        let error = reqwest::blocking::Client::new().get("http://127.0.0.1:9/").timeout(Duration::from_secs(5)).send().unwrap_err();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let async_error = rt.block_on(async { reqwest::Client::new().get("http://127.0.0.1:9/").timeout(Duration::from_secs(5)).send().await.unwrap_err() });
+        for e in [error, async_error] {
+            let text = offline_text(&e);
+            assert!(text.starts_with("Лаунчер не достучался до playvorda.ru: "), "{text}");
+            assert!(text.contains("Код ошибки: ECONNREFUSED") || text.contains("Код ошибки: ETIMEDOUT"), "{text}");
+        }
     }
 
     #[test]

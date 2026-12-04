@@ -678,7 +678,7 @@ const h: Handlers = {
   },
   auth_device_start: () => {
     devicePolls = 0;
-    return { userCode: 'VRD-7K2Q', verifyUrl: 'https://playvorda.ru/device', expiresIn: 600, interval: 2 };
+    return { userCode: 'VRD-7K2Q', verifyUrl: 'https://playvorda.ru/link', expiresIn: 600, interval: 2 };
   },
   auth_device_poll: async () => {
     await wait(200);

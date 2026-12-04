@@ -50,6 +50,8 @@
     sfx('page');
     if (s !== 'device') stopPoll();
   }
+  // Ядро отвечает строкой с причиной («не находится адрес… Код ошибки: DNS») — показываем её, а не общее «проверь интернет».
+  const coreText = (e: unknown) => (typeof e === 'string' && e.length < 400 ? e : undefined);
   function fail(code: AuthErrorCode, retryAfter?: number, message?: string) {
     err = authError(code, retryAfter);
     // Ядро присылает готовый русский текст — он точнее общего, кнопка-действие остаётся нашей
@@ -69,8 +71,8 @@
         app.account = r.account;
         await app.afterLogin();
       } else fail(r.code, r.retryAfter, r.message);
-    } catch {
-      fail('offline');
+    } catch (e) {
+      fail('offline', undefined, coreText(e));
     } finally {
       busy = false;
     }
@@ -81,8 +83,8 @@
     try {
       device = await call('auth_device_start');
       pollTimer = setInterval(poll, device.interval * 1000);
-    } catch {
-      fail('offline');
+    } catch (e) {
+      fail('offline', undefined, coreText(e));
     }
   }
   async function poll() {
@@ -146,8 +148,8 @@
       }
       step = nextStep(step);
       sfx('select');
-    } catch {
-      fail('offline');
+    } catch (e) {
+      fail('offline', undefined, coreText(e));
     } finally {
       busy = false;
     }
@@ -239,7 +241,7 @@
         <button type="button" class="back fx tight" onclick={() => to('choose')}><Icon name="back" size={16} />Назад</button>
         <h1 class="disp">Вход через сайт</h1>
         <ol class="steps">
-          <li>Открой <b>{device?.verifyUrl ?? 'playvorda.ru/device'}</b> в браузере, где ты уже вошёл.</li>
+          <li>Открой <b>{device?.verifyUrl ?? 'playvorda.ru/link'}</b> в браузере, где ты уже вошёл.</li>
           <li>Введи код.</li>
         </ol>
         <div class="code mono" aria-live="polite">{device?.userCode ?? '••••-••••'}</div>
