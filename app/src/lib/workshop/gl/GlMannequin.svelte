@@ -37,11 +37,12 @@
   import { sleep } from '../../state/sleep.svelte';
   import { perf } from '../../state/perf.svelte';
   import { lodFor, voxCount, type VModel } from '../vox';
-  import { blendPose, clipTime, sample, turnsOf, unturn, type Clip, type Pose } from '../clip';
+  import { clipTime, type Clip, type Pose } from '../clip';
+  import { ClipTable, PoseBuf, blendInto } from './pose';
   import { isFlexClip } from '../flex';
   import { bodyBoxes, capeExtras, earBoxes, faceBoxes, hairBoxes, hatBoxes, petBoxes, wingExtras, withRarity, type Box } from '../accessories';
   import { loadProps, propFor, propScale, summonAt, type PropsFile } from '../props';
-  import { buildRig, clipFor, fade, loadPets, parseAnims, poseRig, type PetClip, type PetSpecies, type PetState } from '../pets';
+  import { buildRig, clipFor, fade, loadPets, parseAnims, poseRig, type Layer as PetLayer, type PetClip, type PetSpecies, type PetState } from '../pets';
   import { loadWearFx, wearLayers, type WearFx } from '../wearFx';
   import { rarest, rarityLayer } from '../rarityFx';
   import { capacity, emit, layersOf, STRIDE as FX_STRIDE } from '../auraFx';
@@ -249,9 +250,18 @@
   $effect(() => (canvas ? texJob('pet', petSp?.tex) : undefined));
   $effect(() => (canvas && fxLayers.length ? texJob('atlas', '/nexus/aura-fx.png') : undefined));
 
-  // ---- клип: вход из показанной позы за 0,28 с, выход — концовка и возврат в стойку за 0,36 с (как Mannequin)
+  // ---- клип: вход из показанной позы за 0,28 с, выход — концовка и возврат в стойку за 0,36 с (как Mannequin).
+  // Позы — таблицей клипа и готовыми буферами (pose.ts): в кадре ни одного нового объекта.
   const ease = (x: number) => x * x * x * (x * (x * 6 - 15) + 10);
-  let cur: Clip | null = null, turns: ReturnType<typeof turnsOf> = {}, entry: Pose | null = null, shown: Pose | null = null;
+  const tables = new WeakMap<Clip, ClipTable>();
+  const tableOf = (c: Clip) => {
+    let t = tables.get(c);
+    if (!t) tables.set(c, (t = new ClipTable(c)));
+    return t;
+  };
+  const rawB = new PoseBuf(), poseB = new PoseBuf(), shownB = new PoseBuf(), entryB = new PoseBuf(), tmpB = new PoseBuf();
+  let hasShown = false, hasEntry = false;
+  let cur: Clip | null = null;
   let elapsed = 0, exitFrom: Clip | null = null, exitT = 0, exitAt = 0, born = 0;
   let pose: Pose | null = null;
   function clipStep(dt: number) {
@@ -265,8 +275,8 @@
       } else exitFrom = null;
       cur = c;
       if (c) {
-        turns = turnsOf(c);
-        entry = shown;
+        hasEntry = hasShown;
+        if (hasShown) entryB.copy(shownB);
         elapsed = 0;
         born = frame.t;
       }
@@ -274,17 +284,17 @@
     frame.flex = false;
     if (c) {
       frame.flex = isFlexClip(c);
+      const T = tableOf(c);
       if (seek !== null || paused) {
-        const t0 = seek !== null ? seek * c.len : clipTime(c, elapsed);
-        const b = blendPose(entry, unturn(sample(c, t0), turns), 1);
-        pose = b.pose;
-        shown = b.shown;
+        T.at(seek !== null ? seek * c.len : clipTime(c, elapsed), rawB);
+        blendInto(hasEntry ? entryB : null, rawB, 1, poseB, shownB, tmpB);
       } else {
         elapsed += dt * rate;
-        const b = blendPose(entry, unturn(sample(c, clipTime(c, elapsed)), turns), ease(Math.min(1, elapsed / 0.28)));
-        pose = b.pose;
-        shown = b.shown;
+        T.at(clipTime(c, elapsed), rawB);
+        blendInto(hasEntry ? entryB : null, rawB, ease(Math.min(1, elapsed / 0.28)), poseB, shownB, tmpB);
       }
+      hasShown = true;
+      pose = poseB.asPose;
       return true;
     }
     if (exitFrom) {
@@ -296,12 +306,14 @@
       frame.flex = isFlexClip(exitFrom);
       const tt = exitT < outLen ? (from ?? 0) + exitT : hold;
       const w = exitT < outLen ? 1 : 1 - ease(Math.min(1, (exitT - outLen) / 0.36));
-      pose = blendPose(null, unturn(sample(exitFrom, tt), turnsOf(exitFrom)), w).pose;
-      if (w <= 0) (exitFrom = null), (pose = null), (shown = null), (frame.flex = false);
+      tableOf(exitFrom).at(tt, rawB);
+      blendInto(null, rawB, w, poseB, shownB, tmpB);
+      pose = poseB.asPose;
+      if (w <= 0) (exitFrom = null), (pose = null), (hasShown = false), (frame.flex = false);
       return !!exitFrom;
     }
     pose = null;
-    shown = null;
+    hasShown = false;
     return false;
   }
 
@@ -311,6 +323,9 @@
   const pw: Record<PetState, number> = { idle: 1, move: 0, sit: 0, happy: 0 };
   const pt: Record<PetState, number> = { idle: 0, move: 0, sit: 0, happy: 0 };
   let blinkT = 0, petAuto = 0, petPose: Float64Array | null = null;
+  const PET_STATES: PetState[] = ['idle', 'move', 'sit', 'happy'];
+  const petPool: PetLayer[] = Array.from({ length: 5 }, () => ({ clip: null as unknown as PetClip, t: 0, w: 0 }));
+  const petLayers: PetLayer[] = [];
   function petStep(dt: number) {
     const P = look.pet;
     if (!P || !petSp) return (frame.petPose = null);
@@ -320,13 +335,24 @@
     const dancing = !!move && move.id !== 'walk' && !paused;
     const want: PetState = dancing ? 'happy' : move?.id === 'walk' && !paused ? 'move' : petAuto % 15 > 8 ? 'sit' : 'idle';
     fade(pw, want, dt);
-    const layers = [];
-    for (const s of ['idle', 'move', 'sit', 'happy'] as PetState[]) {
+    // слои — готовые объекты и один массив (без новых в кадре)
+    const layers = petLayers;
+    layers.length = 0;
+    let li = 0;
+    for (const s of PET_STATES) {
       pt[s] += dt;
       const c = clipFor(petClips, s);
-      if (c && pw[s] > 0.001) layers.push({ clip: c, t: pt[s], w: pw[s] });
+      if (c && pw[s] > 0.001) {
+        const L = petPool[li++];
+        (L.clip = c), (L.t = pt[s]), (L.w = pw[s]);
+        layers.push(L);
+      }
     }
-    if (petClips.blink) layers.push({ clip: petClips.blink, t: blinkT, w: 1 });
+    if (petClips.blink) {
+      const L = petPool[li++];
+      (L.clip = petClips.blink), (L.t = blinkT), (L.w = 1);
+      layers.push(L);
+    }
     petPose = poseRig(P.rig, layers, petPose ?? undefined);
     frame.petPose = petPose;
     frame.petLift = (petSp.sp.hover ?? 0) * (1 - pw.sit * (petSp.sp.kind === 'fly' ? 1 : 0.5));
@@ -336,6 +362,8 @@
   // ---- частицы
   let auraT = 2.3, auraQ = 1, slowFrames = 0, frames = 0;
   const fxCount = [0, 0];
+  const FXI = { normal: 0, add: 0, shadow: 0 };
+  const EMIT = { t: 0, q: 1, e: 0 };
   function draw(now: number, dt: number) {
     const r = renderer, s = scene;
     if (!r || !s || !canvas || r.lost) return;
@@ -357,17 +385,20 @@
     petStep(animated ? dt : 0);
     const world = s.update(frame);
     // аура: время ауры идёт быстрее в танце; при долгих кадрах подряд частиц меньше (как Aura.svelte)
-    let fxInfo: { normal: number; add: number; shadow: number } | null = null;
+    const fxInfo = FXI;
     const n0 = fxLayers.length ? capacity(fxLayers) : 0;
     const { f, u } = r.fxBuffer(n0);
     if (fxLayers.length && r.hasTexture('atlas')) {
       auraT += dt * (1 + (clip && !paused ? 0.6 : 0));
       if (dt > 0.03) slowFrames++;
       if (++frames % 60 === 0) (slowFrames > 20 && (auraQ = Math.max(0.35, auraQ * 0.7)), (slowFrames = 0));
-      const n = emit(fxLayers, { t: auraT, q: perf.rich ? auraQ : Math.min(auraQ, 0.6), e: clip && !paused ? 1 : 0 }, fxBuf);
+      EMIT.t = auraT;
+      EMIT.q = perf.rich ? auraQ : Math.min(auraQ, 0.6);
+      EMIT.e = clip && !paused ? 1 : 0;
+      const n = emit(fxLayers, EMIT, fxBuf);
       writeSprites(fxBuf, n, world, s.auraBone * 16, f, u, s.defs.length, fxCount);
-      fxInfo = { normal: fxCount[0], add: fxCount[1], shadow: n0 };
-    } else fxInfo = { normal: 0, add: 0, shadow: n0 };
+      (fxInfo.normal = fxCount[0]), (fxInfo.add = fxCount[1]), (fxInfo.shadow = n0);
+    } else (fxInfo.normal = 0), (fxInfo.add = 0), (fxInfo.shadow = n0);
     writeShadow(f, u, fxInfo.shadow, s.defs.length);
     const dpr = Math.min(perf.rich ? 1.5 : 1, window.devicePixelRatio || 1);
     r.render(CW * px, CH * px, dpr, px, world, s.defs.length, ghost ? 0.25 : 1, fxInfo);

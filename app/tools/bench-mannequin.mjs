@@ -11,6 +11,7 @@ import path from 'node:path';
 const BROWSERS = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'];
 const exe = BROWSERS.find((p) => fs.existsSync(p));
 if (!exe) throw new Error('нет Chrome/Edge');
+// аргументы: движок или движок:сцена (full | skinplus | minis), например css:skinplus gl:skinplus
 const engines = process.argv.slice(2).length ? process.argv.slice(2) : ['css', 'gl'];
 const port = 9333;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vorda-bench-'));
@@ -49,7 +50,8 @@ try {
   const c = await client(await target());
   await c.send('Performance.enable', { timeDomain: 'timeTicks' });
   for (const engine of engines) {
-    await c.send('Page.navigate', { url: `http://127.0.0.1:1420/cos-lab.html?row=bench&engine=${engine}` });
+    const [eng, scene = 'full'] = engine.split(':');
+    await c.send('Page.navigate', { url: `http://127.0.0.1:1420/cos-lab.html?row=bench&engine=${eng}&scene=${scene}` });
     await sleep(6000); // загрузка моделей и клипов, разгон
     const a = await metrics(c);
     await sleep(5000);

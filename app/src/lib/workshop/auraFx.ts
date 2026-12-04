@@ -305,17 +305,20 @@ export function capacity(layers: AuraLayer[]): number {
  * Все частицы ауры в момент inp.t → out (по STRIDE чисел на частицу). Возвращает число частиц.
  * Порядок — слой за слоем; для частицы: след (от старого к новому), ореол, сама частица.
  */
+// буфер и счётчик текущего emit — на уровне модуля, чтобы кадр не создавал замыкание (WebGL2-манекен, cosmetics-hd)
+let EM_OUT: Float32Array = new Float32Array(0), EM_CAP = 0, EM_COUNT = 0;
+function put(x: number, y: number, z: number, dx: number, dy: number, dz: number, size: number, alpha: number, color: number, cell: number, ang: number, flags: number, sx: number, sy: number) {
+  if (EM_COUNT >= EM_CAP) return;
+  const out = EM_OUT, o = EM_COUNT * STRIDE;
+  out[o] = x; out[o + 1] = y; out[o + 2] = z; out[o + 3] = dx; out[o + 4] = dy; out[o + 5] = dz;
+  out[o + 6] = size; out[o + 7] = alpha; out[o + 8] = color; out[o + 9] = cell; out[o + 10] = ang; out[o + 11] = flags; out[o + 12] = sx; out[o + 13] = sy;
+  EM_COUNT++;
+}
 export function emit(layers: AuraLayer[], inp: EmitInput, out: Float32Array): number {
   const q = inp.q ?? 1, vx = inp.vx ?? 0, vz = inp.vz ?? 0, e = inp.e ?? 0;
-  const capN = Math.floor(out.length / STRIDE);
-  let count = 0;
-  const put = (x: number, y: number, z: number, dx: number, dy: number, dz: number, size: number, alpha: number, color: number, cell: number, ang: number, flags: number, sx: number, sy: number) => {
-    if (count >= capN) return;
-    const o = count * STRIDE;
-    out[o] = x; out[o + 1] = y; out[o + 2] = z; out[o + 3] = dx; out[o + 4] = dy; out[o + 5] = dz;
-    out[o + 6] = size; out[o + 7] = alpha; out[o + 8] = color; out[o + 9] = cell; out[o + 10] = ang; out[o + 11] = flags; out[o + 12] = sx; out[o + 13] = sy;
-    count++;
-  };
+  EM_OUT = out;
+  EM_CAP = Math.floor(out.length / STRIDE);
+  EM_COUNT = 0;
   for (let li = 0; li < layers.length; li++) {
     const L = layers[li];
     const n = L.n > 1 ? Math.max(1, Math.round(L.n * q)) : L.n;
@@ -379,7 +382,7 @@ export function emit(layers: AuraLayer[], inp: EmitInput, out: Float32Array): nu
       }
     }
   }
-  return count;
+  return EM_COUNT;
 }
 
 /** Вид ауры: слои по id (новые ауры), иначе — один слой из старого описания {e, s, c, n}. */

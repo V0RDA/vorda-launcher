@@ -27,7 +27,8 @@ void main() {
   gl_Position = uViewProj * (M * vec4(aPos, 1.0));
 }`;
 // uMode: 0 — цвет со светом; 1 — текстура со светом и вырезом; 2 — цвет без света (свечение); 3 — текстура без света;
-// 4 — частица (атлас × цвет); 5 — тень (круг по UV); 6 — ореол (цвет, сложение)
+// 4 — частица (атлас × цвет); 5 — тень (круг по UV); 6 — ореол (цвет, сложение); 7 — картинка без света с прозрачностью
+// (SVG-крылья). След предмета танца — режимом 6.
 const FS = `#version 300 es
 precision mediump float;
 in vec3 vN; in vec2 vUv; in vec4 vCol;
@@ -49,6 +50,11 @@ void main() {
     c *= t;
   }
   if (uMode == 0 || uMode == 1) c.rgb *= light(vN);
+  if (uMode == 7) {
+    vec4 t = texture(uTex, vUv);
+    if (t.a < 0.02) discard;
+    c *= t;
+  }
   if (uMode == 4) {
     vec4 t = texture(uTex, vUv);
     c = vec4(t.rgb * c.rgb, t.a * c.a);
@@ -74,10 +80,10 @@ function norm(v: number[]) {
   return v.map((x) => x / l);
 }
 
-export type TexSlot = 'skin' | 'cape' | 'pet' | 'atlas';
-const MAT_TEX: Partial<Record<Mat, TexSlot>> = { skin: 'skin', cape: 'cape', pet: 'pet', petGlow: 'pet', petGlass: 'pet' };
-const MAT_MODE: Record<Mat, number> = { color: 0, skin: 1, cape: 1, pet: 1, petGlow: 3, glow: 2, glass: 0, petGlass: 1, halo: 6 };
-const BLENDED = new Set<Mat>(['glass', 'petGlass', 'halo']);
+export type TexSlot = 'skin' | 'cape' | 'pet' | 'atlas' | 'sptex' | 'face' | 'wing';
+const MAT_TEX: Partial<Record<Mat, TexSlot>> = { skin: 'skin', cape: 'cape', pet: 'pet', petGlow: 'pet', petGlass: 'pet', spskin: 'sptex', face: 'face', wing: 'wing' };
+const MAT_MODE: Record<Mat, number> = { color: 0, skin: 1, cape: 1, pet: 1, petGlow: 3, glow: 2, glass: 0, petGlass: 1, halo: 6, spskin: 1, face: 1, wing: 7 };
+const BLENDED = new Set<Mat>(['glass', 'petGlass', 'halo', 'wing']);
 
 interface Part {
   vao: WebGLVertexArrayObject;
@@ -211,6 +217,8 @@ export class GlRenderer {
   }
 
   /** Буфер частиц на cap спрайтов (+1 — тень); растёт по требованию */
+  /** Буфер частиц (тот же объект каждый кадр — без аллокаций) */
+  readonly fx2 = { f: new Float32Array(0), u: new Uint8Array(0) };
   fxBuffer(cap: number): { f: Float32Array; u: Uint8Array } {
     if (cap + 1 > this.fxCap) {
       this.fxCap = Math.max(64, cap + 1);
@@ -226,14 +234,16 @@ export class GlRenderer {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
       gl.bindVertexArray(null);
     }
-    return { f: this.fxF, u: this.fxU };
+    this.fx2.f = this.fxF;
+    this.fx2.u = this.fxU;
+    return this.fx2;
   }
 
   /**
    * Кадр: размер холста (CSS-пиксели), масштаб px (экранных пикселей на пиксель скина), мировые матрицы костей,
    * частицы: [0, nNormal) — обычные, [nNormal, nNormal + nAdd) — со сложением; тень — последний спрайт буфера.
    */
-  render(cssW: number, cssH: number, dpr: number, px: number, world: Float32Array, nBones: number, fade: number, fx: { normal: number; add: number; shadow: number } | null) {
+  render(cssW: number, cssH: number, dpr: number, px: number, world: Float32Array, nBones: number, fade: number, fx: { normal: number; add: number; trail: number; shadow: number } | null) {
     const gl = this.gl;
     const W = Math.max(1, Math.round(cssW * dpr)), H = Math.max(1, Math.round(cssH * dpr));
     const cv = this.canvas as HTMLCanvasElement;
@@ -275,6 +285,8 @@ export class GlRenderer {
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.draw('glass');
     this.draw('petGlass');
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // крылья-картинки: цвет умножен на альфу в шейдере (режим 7)
+    this.draw('wing');
     gl.blendFunc(gl.ONE, gl.ONE); // ореол: цвет уже умножен на альфу в шейдере (режим 6)
     this.draw('halo');
     if (fx) {
@@ -282,6 +294,7 @@ export class GlRenderer {
       if (fx.normal) this.drawFx(4, 0, fx.normal, 'atlas');
       gl.blendFunc(gl.ONE, gl.ONE);
       if (fx.add) this.drawFx(4, fx.normal, fx.add, 'atlas');
+      if (fx.trail) this.drawFx(6, fx.normal + fx.add, fx.trail, null); // след взмаха предмета (сложение)
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);

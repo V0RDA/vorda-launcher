@@ -6,8 +6,9 @@ import { faceShade, halos, jitter, occupancy, HALO_ALPHA } from '../voxShade';
 
 export const STRIDE = 40;
 /** Материалы — по одному draw call на каждый */
-export type Mat = 'color' | 'glow' | 'glass' | 'halo' | 'skin' | 'cape' | 'pet' | 'petGlow' | 'petGlass';
-export const MATS: Mat[] = ['color', 'skin', 'cape', 'pet', 'petGlow', 'glow', 'glass', 'petGlass', 'halo'];
+export type Mat = 'color' | 'glow' | 'glass' | 'halo' | 'skin' | 'cape' | 'pet' | 'petGlow' | 'petGlass' | 'spskin' | 'face' | 'wing';
+// порядок отрисовки: непрозрачные, потом со смешением (стекло, крылья-картинки, ореолы)
+export const MATS: Mat[] = ['color', 'skin', 'spskin', 'face', 'cape', 'pet', 'petGlow', 'glow', 'glass', 'petGlass', 'wing', 'halo'];
 
 /** Растущий буфер вершин и индексов одного материала */
 export class Builder {

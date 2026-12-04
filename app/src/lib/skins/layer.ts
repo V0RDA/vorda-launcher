@@ -118,3 +118,45 @@ export function shapeBoxes(cat: Catalog, sel: Selection, attach: Attach, px: num
   }
   return out;
 }
+
+/**
+ * Те же грани формы тела, что shapeBoxes, числами для WebGL2-манекена (cosmetics-hd): 4 угла каждой грани в осях
+ * манекена (x вправо, y вниз, z к зрителю; пиксели скина от точки крепления) — по часовой от верх-лево, как картинка
+ * грани видна снаружи, — и прямоугольник текстуры [u0, v0, u1, v1] в текселях скина 64×64.
+ */
+export interface ShapeQuad { pts: [Vec3, Vec3, Vec3, Vec3]; uv: [number, number, number, number] }
+export function shapeQuads(cat: Catalog, sel: Selection, attach: Attach, slim: boolean): ShapeQuad[] {
+  const body = cat.bodies[sel.body];
+  if (!body) return [];
+  const out: ShapeQuad[] = [];
+  for (const pc of body.pieces) {
+    if (body.replaces.includes(pc.bone)) continue;
+    const a = ATTACH[pc.bone];
+    if (!a || a[0] !== attach) continue;
+    const [x0, y0, z0, x1, y1, z1] = pc.box, o = a[1];
+    const X0 = x0 + o[0], X1 = x1 + o[0], Y0 = y0 + o[1], Y1 = y1 + o[1], Zf = -z0, Zb = -z1;
+    const front = pc.proj === 'front';
+    // грань: углы (как трансформы граней в shapeBoxes) и углы в кадре кости для UV
+    const faces: [number, [Vec3, Vec3, Vec3, Vec3], Vec3, Vec3][] = [
+      [4, [[X0, Y0, Zf], [X1, Y0, Zf], [X1, Y1, Zf], [X0, Y1, Zf]], [x0, y0, z0], [x1, y1, z0]],
+      [5, [[X1, Y0, Zb], [X0, Y0, Zb], [X0, Y1, Zb], [X1, Y1, Zb]], [x0, y0, z1], [x1, y1, z1]],
+      [0, [[X0, Y0, Zb], [X0, Y0, Zf], [X0, Y1, Zf], [X0, Y1, Zb]], [x0, y0, z0], [x0, y1, z1]],
+      [1, [[X1, Y0, Zf], [X1, Y0, Zb], [X1, Y1, Zb], [X1, Y1, Zf]], [x1, y0, z0], [x1, y1, z1]],
+      [2, [[X0, Y0, Zb], [X1, Y0, Zb], [X1, Y0, Zf], [X0, Y0, Zf]], [x0, y0, z0], [x1, y0, z1]],
+      [3, [[X0, Y1, Zf], [X1, Y1, Zf], [X1, Y1, Zb], [X0, Y1, Zb]], [x0, y1, z0], [x1, y1, z1]],
+    ];
+    for (const [f, pts, lo, hi] of faces) {
+      const A = texAt(pc.bone, slim, front ? 4 : f, lo[0], lo[1], lo[2]), B = texAt(pc.bone, slim, front ? 4 : f, hi[0], hi[1], hi[2]);
+      let u0 = Math.min(A[0], B[0]), u1 = Math.max(A[0], B[0]), v0 = Math.min(A[1], B[1]), v1 = Math.max(A[1], B[1]);
+      if (u1 - u0 < 1) (u0 = Math.floor(u0)), (u1 = u0 + 1);
+      if (v1 - v0 < 1) (v0 = Math.floor(v0)), (v1 = v0 + 1);
+      out.push({ pts, uv: [u0, v0, u1, v1] });
+    }
+  }
+  return out;
+}
+/** Детали Skin+ (причёска, аксессуары) одной точки крепления — для сцены WebGL2 (как layerTree, без CSS) */
+export function attachPieces(cat: Catalog, sel: Selection, attach: Attach): Piece[] {
+  const pieces: Piece[] = [...(sel.hair && cat.hair[sel.hair] ? cat.hair[sel.hair].pieces : []), ...sel.acc.flatMap((a) => cat.acc[a]?.pieces ?? [])];
+  return pieces.filter((p) => ATTACH[p.bone]?.[0] === attach);
+}

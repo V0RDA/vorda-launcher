@@ -10,6 +10,10 @@ import type { Pose } from '../clip';
 import type { Box } from '../accessories';
 import type { PropModel, PropsFile } from '../props';
 import type { Rig } from '../pets';
+import type { SkinPlusView } from '../../skins/SkinPlusLayer.svelte';
+import { attachPieces, ATTACH, shapeQuads, type Attach } from '../../skins/layer';
+import { tintPal, type Piece as SpPiece } from '../../skins/skinplus';
+import type { WingShape } from '../accessories';
 import { builders, colorCube, mcUV, rgba, texCube, voxChunk, type Builders, type FaceUV } from './mesh';
 import { ident, m4, mulAt, poseBone, take, rotModel, rotX, rotY, rotZ, rotXr, rotYr, rotZr, scale, translate, type M4 } from './mat';
 
@@ -32,10 +36,12 @@ export interface Frame {
   propR: number;
   /** позы питомца Bedrock: матрицы костей (three), высота парения, поворот */
   petPose: Float64Array | null;
+  /** кадр лица Skin+: 0 — открыто, 1 — полуприкрыто, 2 — закрыто (skinplus.ts blink) */
+  blink: number;
   petLift: number;
   petYaw: number;
 }
-export const newFrame = (): Frame => ({ t: 0, yaw: -24, pitch: 0, pose: null, flex: false, walk: false, live: true, propS: 1, propR: 0, petPose: null, petLift: 0, petYaw: 0 });
+export const newFrame = (): Frame => ({ t: 0, yaw: -24, pitch: 0, pose: null, flex: false, walk: false, live: true, propS: 1, propR: 0, petPose: null, petLift: 0, petYaw: 0, blink: 0 });
 
 type Local = (o: M4, f: Frame) => void;
 interface BoneDef {
@@ -67,6 +73,10 @@ export interface LookInput {
   fx: boolean;
   /** укрупнение вокселей (vox.ts lodFor) */
   lod: number;
+  /** VORDA Skin+: причёски, аксессуары, форма тела, лицо */
+  skinplus?: SkinPlusView | null;
+  /** крылья без модели мода — плоские SVG-формы (как .mq-wings у CSS-манекена) */
+  svgWings?: { shape: WingShape; small: boolean; rank: number } | null;
 }
 
 /** Готовая сцена: кости (родители и локальные матрицы), геометрия по материалам, кости-якоря для ауры и тени */
@@ -76,6 +86,8 @@ export class Scene {
   B: Builders = builders();
   /** кость пространства ауры (ступни, y вверх) */
   auraBone = 0;
+  /** кости предмета танца (по руке) — точки следа и частиц PropFx */
+  propBones: number[] = [];
   private scratch = m4();
   constructor(public look: LookInput) {
     build(this, look);
@@ -183,12 +195,14 @@ function prop(S: Scene, joint: number, model: PropModel, file: PropsFile, offset
   const root = S.bone(joint, null, (o, f) => {
     translate(o, offset[0], offset[1], offset[2]);
     if (mirror) scale(o, -1, 1, 1);
+    if (f.propS <= 0) scale(o, 0, 0, 0);
     translate(o, grip[0], grip[1], -grip[2]);
     const ax = model.fx?.summon?.axis ?? 'x';
     if (f.propR) (ax === 'x' ? rotX : ax === 'y' ? rotY : rotZ)(o, f.propR);
     scale(o, f.propS, f.propS, f.propS);
     translate(o, -grip[0], -grip[1], grip[2]);
   });
+  S.propBones.push(root);
   const groups = [root, ...(model.g ?? []).map((g) =>
     S.bone(root, null, (o, f) => {
       const t = f.live ? f.t : 0;
@@ -352,6 +366,8 @@ function build(S: Scene, L: LookInput) {
     }
   }
   for (const j of joints.head) boxes(S, L.headBoxes, j, L.fx);
+  if (L.skinplus) skinPlus(S, L.skinplus, { head: joints.head[0], chest: joints.body[0], armR: joints.armR[0], armL: joints.armL[0], legR: joints.legR[0], legL: joints.legL[0] });
+  if (L.svgWings) for (const j of joints.body) svgWings(S, j, L.svgWings);
   for (const j of joints.body) boxes(S, L.torsoBoxes, j, L.fx);
   if (L.cape)
     for (const j of joints.body) {
@@ -422,5 +438,95 @@ function build(S: Scene, L: LookInput) {
     });
     for (const part of L.petVox) voxPart(S, root, part, [0, 0, 0], false, 1, 1, L.fx, 0.75);
     if (L.petBoxes) boxes(S, L.petBoxes, root, L.fx, 0.75);
+  }
+}
+
+/* ---------- VORDA Skin+ (skins/layer.ts, SkinPlusLayer.svelte): детали, форма тела, лицо ---------- */
+const FACE_Z = 4.15;
+function skinPlus(S: Scene, v: SkinPlusView, joint: Record<Attach, number>) {
+  for (const at of Object.keys(joint) as Attach[]) {
+    const mine = attachPieces(v.cat, v.sel, at);
+    const build = (p: SpPiece, parent: number, depth: number, root: boolean) => {
+      const off = ATTACH[p.bone][1], pv = p.pivot ?? [0, 0, 0];
+      const a = root ? [off[0] + pv[0], off[1] + pv[1], off[2] + pv[2]] : pv;
+      const place = (o: M4) => {
+        translate(o, a[0], a[1], -a[2]);
+        if (p.rot) rotModel(o, p.rot[0], p.rot[1], p.rot[2]);
+      };
+      // раскачка прядей (как .sway / .sway.moving): в покое — едва заметно, в танце — с запаздыванием по цепочке
+      const sway = p.sway ? { amp: Math.min(p.sway.max, 4 + p.sway.lag * 4) * (p.sway.bounce ? 0.5 : 1), delay: depth * 0.09 } : null;
+      const node = S.bone(parent, sway ? null : fixed(place), sway ? (o, f) => {
+        place(o);
+        if (!f.live) return;
+        const t = f.t - sway.delay;
+        if (f.pose) {
+          const c = -Math.cos((Math.PI * t) / 0.62);
+          rotX(o, 0.6 * sway.amp * c);
+          rotZ(o, -0.45 * sway.amp * c);
+        } else {
+          const k = 0.5 - 0.5 * Math.cos((2 * Math.PI * t) / 3.2);
+          rotX(o, sway.amp * 0.12 * k);
+          rotZ(o, -sway.amp * 0.08 * k);
+        }
+      } : null);
+      const ch = p.chunk, sc = ch.s;
+      const bone = S.bone(node, fixed((o) => (scale(o, p.mirror ? -1 : 1, 1, -1), scale(o, sc, sc, sc))));
+      voxChunk(S.B, bytes(ch.vox), tintPal(ch, v.colors), sc, bone, true);
+      for (const c of mine) if (c.parent === p.piece && c.bone === p.bone) build(c, node, depth + 1, false);
+    };
+    for (const p of mine) if (!p.parent) build(p, joint[at], 0, true);
+    // коробки формы тела — текстура склейки скина Skin+ (view.tex)
+    const B = S.B.spskin;
+    for (const q of shapeQuads(v.cat, v.sel, at, v.slim)) {
+      const [a, b, , d] = q.pts;
+      const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+      let nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+      const l = Math.hypot(nx, ny, nz) || 1;
+      (nx /= -l), (ny /= -l), (nz /= -l);
+      const [u0, v0, u1, v1] = q.uv;
+      const uv = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+      B.reserve(4);
+      const vi = q.pts.map((p, k) => B.vert(p[0], p[1], p[2], nx, ny, nz, uv[k][0] / 64, uv[k][1] / 64, -1, joint[at]));
+      B.quad(vi[0], vi[1], vi[2], vi[3]);
+    }
+    // лицо 8×8 перед гранью головы: три кадра (открыто, полуприкрыто, закрыто), виден один — по морганию
+    if (at === 'head' && v.sel.face && v.cat.faces[v.sel.face]) {
+      for (let ph = 0; ph < 3; ph++) {
+        const fb = S.bone(joint.head, null, (o, f) => void (f.blink !== ph && scale(o, 0, 0, 0)));
+        const F = S.B.face;
+        F.reserve(4);
+        const v0 = ph / 3, v1 = (ph + 1) / 3;
+        const vi = [[-4, -8, 0, v0], [4, -8, 1, v0], [4, 0, 1, v1], [-4, 0, 0, v1]].map(([x, y, u, vv]) => F.vert(x, y, FACE_Z, 0, 0, 1, u, vv, -1, fb));
+        F.quad(vi[0], vi[1], vi[2], vi[3]);
+      }
+    }
+  }
+}
+
+/* ---------- крылья без модели (SVG-формы CSS-манекена: .mq-wings, анимация mq-flapR/L) ---------- */
+function svgWings(S: Scene, joint: number, w: { shape: WingShape; small: boolean; rank: number }) {
+  const W = w.small ? 9 : 14, H = w.small ? 7 : 11, oy = 0.2 * H;
+  const group = S.bone(joint, fixed((o) => translate(o, 0, 2, -2.6)));
+  const ease = (x: number) => x * x * (3 - 2 * x);
+  for (const side of [1, -1]) {
+    // правое крыло (на экране слева от спины) открывается от x = 0 вправо, левое — зеркально; петля 2,8 с, в танце 0,5 с
+    const bone = S.bone(group, null, (o, f) => {
+      const per = f.pose ? 0.5 : 2.8;
+      const k = f.live ? ease(1 - Math.abs(((f.t % per) / per) * 2 - 1)) : 0;
+      translate(o, 0, oy, 0);
+      rotY(o, side * (-28 - 20 * k));
+      rotZ(o, side * -4 * k);
+      translate(o, 0, -oy, 0);
+    });
+    const B = S.B.wing;
+    const layer = (x0: number, y0: number, ww: number, hh: number, z: number, vA: number, vB: number) => {
+      B.reserve(4);
+      const xs = side > 0 ? [x0, x0 + ww] : [-x0, -x0 - ww];
+      // у левого крыла картинка отражена (svg scaleX(−1)) — u идёт от корня крыла наружу у обоих
+      const vi = [[xs[0], y0, 0, vA], [xs[1], y0, 1, vA], [xs[1], y0 + hh, 1, vB], [xs[0], y0 + hh, 0, vB]].map(([x, y, u, vv]) => B.vert(x, y, z, 0, 0, -1, u, vv, -1, bone));
+      B.quad(vi[0], vi[1], vi[2], vi[3]);
+    };
+    layer(0, 0, W, H, 0, 0, 0.5);
+    if (w.rank >= 3) layer(W * 0.06, H * 0.18, W * 0.7, H * 0.72, -0.15, 0.5, 1);
   }
 }

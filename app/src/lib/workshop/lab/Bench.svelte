@@ -57,9 +57,14 @@
   import { loadModels, type VModel } from '../vox';
   import { withProcWings } from '../procWings';
   import { loadClips, type Clip } from '../clip';
+  import { colorsOf, loadCatalog, type Catalog, type Selection } from '../../skins/skinplus';
+  import type { SkinPlusView } from '../../skins/SkinPlusLayer.svelte';
+  import GlThumb from '../gl/GlThumb.svelte';
 
   const q = new URLSearchParams(location.search);
   const engine = q.get('engine') ?? 'css';
+  // full — полный образ и танец; skinplus — Skin+ (причёска, аксессуары, лицо, форма тела) и танец; minis — 12 мини-образов
+  const sceneKind = q.get('scene') ?? 'full';
   const dance = q.get('dance') ?? 'liquid-arms';
   const LOOK: Record<string, string> = { hat: 'crown', hair: 'long-sunset', body: 'neon-armor', wings: 'dragon-void', pet: 'dragonling', aura: 'soulfire' };
 
@@ -74,24 +79,42 @@
   const models = $derived(raw ? withProcWings(raw, all) : null);
   const items = $derived(Object.fromEntries(Object.entries(LOOK).map(([s, id]) => [s, byKey.get(s + ':' + id) ?? null])) as Record<string, WItem | null>);
   const clip = $derived(clips?.[dance] ?? null);
+  let spCat = $state<Catalog | null>(null);
+  if (sceneKind === 'skinplus') void loadCatalog().then((c) => (spCat = c));
+  const spView = $derived.by<SkinPlusView | null>(() => {
+    if (!spCat) return null;
+    const L = spCat.looks['look-ranger'];
+    const sel: Selection = { v: 1, look: 'look-ranger', body: L.body, hair: L.hair ?? null, face: L.face ?? null, expr: L.expr ?? 'neutral', acc: L.acc ?? [], colors: {} };
+    return { cat: spCat, sel, colors: colorsOf(sel, spCat), tex: '/skinplus/looks/look-ranger.png', slim: true, skinTone: null, moving: true, seed: 7 };
+  });
+  const SKINS = ['explorer', 'arcanist', 'sakura', 'explorer', 'arcanist', 'sakura', 'explorer', 'arcanist', 'sakura', 'explorer', 'arcanist', 'sakura'];
   let host = $state<HTMLElement>();
   let result = $state<BenchResult | null>(null);
   $effect(() => {
-    if (!host || !models || !clip) return;
+    if (!host || !models || !clip || (sceneKind === 'skinplus' && !spView)) return;
     const id = setTimeout(() => void measure(host!).then((r) => ((result = r), ((window as unknown as { __bench: BenchResult }).__bench = r))), 2500);
     return () => clearTimeout(id);
   });
 </script>
 
 <main bind:this={host}>
-  {#if file && models && clip}
+  {#if sceneKind === 'minis' && file && models && clip}
+    <div class="minis">
+      {#each SKINS as s, i (i)}
+        {#if engine === 'gl'}<GlThumb skin="/skins/{s}.png" px={3} yaw={-24} />{:else}<Mannequin skin="/skins/{s}.png" px={3} yaw={-24} still />{/if}
+      {/each}
+    </div>
+    {#if engine === 'gl'}<GlMannequin skin="/skins/explorer.png" px={4} yaw={-20} move={{ id: dance, sub: '' }} {clip} />{:else}<Mannequin skin="/skins/explorer.png" px={4} yaw={-20} move={{ id: dance, sub: '' }} {clip} />{/if}
+  {:else if sceneKind === 'skinplus' && spView && clip}
+    {#if engine === 'gl'}<GlMannequin skin={spView.tex} slim px={13} yaw={-28} skinplus={spView} {clip} move={{ id: dance, sub: '' }} />{:else}<Mannequin skin={spView.tex} slim px={13} yaw={-28} skinplus={spView} {clip} move={{ id: dance, sub: '' }} />{/if}
+  {:else if file && models && clip}
     {#if engine === 'gl'}
       <GlMannequin skin="/skins/explorer.png" px={13} yaw={-28} {items} {models} {clip} move={{ id: dance, sub: '' }} />
     {:else}
       <Mannequin skin="/skins/explorer.png" px={13} yaw={-28} {items} {models} {clip} move={{ id: dance, sub: '' }} />
     {/if}
   {/if}
-  <pre class="res">{engine} · {dance}{result ? '\n' + JSON.stringify(result, null, 1) : '\nзамер…'}</pre>
+  <pre class="res">{engine} · {sceneKind} · {dance}{result ? '\n' + JSON.stringify(result, null, 1) : '\nзамер…'}</pre>
 </main>
 
 <style>
@@ -101,6 +124,14 @@
     display: grid;
     place-items: center;
     background: radial-gradient(ellipse at 50% 35%, #1d2733, #0e1218 70%);
+  }
+  .minis {
+    position: absolute;
+    left: 12px;
+    top: 160px;
+    display: grid;
+    grid-template-columns: repeat(6, 60px);
+    gap: 10px;
   }
   .res {
     position: absolute;

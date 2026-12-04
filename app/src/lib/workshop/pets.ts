@@ -212,15 +212,17 @@ export interface Layer { clip: PetClip; t: number; w: number }
  * Позы костей: смесь слоёв (веса — плавные переходы между состояниями) → мировые матрицы в пространстве three.
  * out: Float64Array(16 × костей).
  */
+// рабочие массивы позы (кадр без аллокаций — WebGL2-манекен зовёт это каждый кадр; cosmetics-hd)
+const PR = { v: [0, 0, 0] as Vec3, r: [0, 0, 0] as Vec3, p: [0, 0, 0] as Vec3, s: [1, 1, 1] as Vec3, rot: [0, 0, 0] as Vec3, tr: [0, 0, 0] as Vec3, local: new Float64Array(16) };
 export function poseRig(rig: Rig, layers: Layer[], out?: Float64Array): Float64Array {
   // буфер от другого вида (сменили питомца) может быть меньше — тогда новый
   if (!out || out.length < rig.bones.length * 16) out = new Float64Array(rig.bones.length * 16);
-  const res = out;
-  const v: Vec3 = [0, 0, 0];
-  const local = new Float64Array(16), world = new Float64Array(16);
-  rig.bones.forEach((b, i) => {
-    const r: Vec3 = [0, 0, 0], p: Vec3 = [0, 0, 0], s: Vec3 = [1, 1, 1];
-    for (const L of layers) {
+  const res = out, { v, r, p, s, rot, tr, local } = PR;
+  for (let i = 0; i < rig.bones.length; i++) {
+    const b = rig.bones[i];
+    r[0] = r[1] = r[2] = 0; p[0] = p[1] = p[2] = 0; s[0] = s[1] = s[2] = 1;
+    for (let li = 0; li < layers.length; li++) {
+      const L = layers[li];
       const chs = L.clip.bones[b.name];
       if (!chs || L.w <= 0) continue;
       const len = L.clip.length, t = L.clip.loop && len > 0 ? ((L.t % len) + len) % len : Math.min(L.t, len);
@@ -229,11 +231,17 @@ export function poseRig(rig: Rig, layers: Layer[], out?: Float64Array): Float64A
       if (chs.position) { sampleTrack(chs.position, t, loopLen, v); p[0] += v[0] * L.w; p[1] += v[1] * L.w; p[2] += v[2] * L.w; }
       if (chs.scale) { sampleTrack(chs.scale, t, loopLen, v); s[0] += (v[0] - 1) * L.w; s[1] += (v[1] - 1) * L.w; s[2] += (v[2] - 1) * L.w; }
     }
-    boneLocal(b.pivot, [b.rest[0] - r[0] * DEG, b.rest[1] - r[1] * DEG, b.rest[2] + r[2] * DEG], [-p[0], p[1], p[2]], s, local);
-    if (b.parent >= 0) mul(res.subarray(b.parent * 16, b.parent * 16 + 16) as M4, local, world);
-    else world.set(local);
-    res.set(world, i * 16);
-  });
+    rot[0] = b.rest[0] - r[0] * DEG; rot[1] = b.rest[1] - r[1] * DEG; rot[2] = b.rest[2] + r[2] * DEG;
+    tr[0] = -p[0]; tr[1] = p[1]; tr[2] = p[2];
+    boneLocal(b.pivot, rot, tr, s, local);
+    const o = i * 16;
+    if (b.parent >= 0) {
+      const q = b.parent * 16; // мир родителя · local, прямо в res (родитель всегда раньше)
+      for (let c = 0; c < 4; c++)
+        for (let rr = 0; rr < 4; rr++)
+          res[o + c * 4 + rr] = res[q + rr] * local[c * 4] + res[q + 4 + rr] * local[c * 4 + 1] + res[q + 8 + rr] * local[c * 4 + 2] + res[q + 12 + rr] * local[c * 4 + 3];
+    } else res.set(local, o);
+  }
   return res;
 }
 
@@ -246,9 +254,10 @@ export function clipFor(clips: Record<string, PetClip>, st: PetState): PetClip |
 }
 
 /** Плавные веса состояний: каждое догоняет цель за ~0,25 с (как в моде, PetFollow). */
+const STATES: PetState[] = ['idle', 'move', 'sit', 'happy'];
 export function fade(weights: Record<PetState, number>, target: PetState, dt: number, time = 0.25): void {
   const k = Math.min(1, dt / time);
-  for (const s of Object.keys(weights) as PetState[]) weights[s] += ((s === target ? 1 : 0) - weights[s]) * k;
+  for (const s of STATES) if (s in weights) weights[s] += ((s === target ? 1 : 0) - weights[s]) * k;
 }
 
 let cache: Promise<PetsBundle | null> | null = null;
