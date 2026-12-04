@@ -76,7 +76,8 @@
   loadClips().then((c) => (clips = c));
   const all = $derived(file ? buildItems(file, null, 0) : []);
   const byKey = $derived(new Map(all.map((i) => [i.key, i])));
-  const models = $derived(raw ? withProcWings(raw, all) : null);
+  // ?nomodels=1 — без моделей мода: вещи коробками, крылья SVG-формой (как до загрузки models.json)
+  const models = $derived(raw ? (q.get('nomodels') ? {} : withProcWings(raw, all)) : null);
   const items = $derived(Object.fromEntries(Object.entries(LOOK).map(([s, id]) => [s, byKey.get(s + ':' + id) ?? null])) as Record<string, WItem | null>);
   const clip = $derived(clips?.[dance] ?? null);
   let spCat = $state<Catalog | null>(null);

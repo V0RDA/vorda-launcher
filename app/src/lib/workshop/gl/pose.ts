@@ -50,7 +50,7 @@ export class ClipTable {
     for (const [bone, tr] of Object.entries(clip.b) as [Bone, { r?: [number, number, number, number, string][] }][]) {
       const k = tr.r?.[0], i = INDEX[bone];
       if (!k || i === undefined) continue;
-      for (let a = 0; a < 3; a++) this.turns[i * 3 + a] = 360 * Math.round(k[a + 1] / 360);
+      for (let a = 0; a < 3; a++) this.turns[i * 3 + a] = 360 * Math.round((k[a + 1] as number) / 360);
     }
   }
   private row(f: number): number {
@@ -115,3 +115,28 @@ export function blendInto(from: PoseBuf | null, raw: PoseBuf, w: number, pose: P
   mixInto(from, tmp, Math.max(0, w), pose);
   shown.copy(pose);
 }
+
+/* ---------- служебные движения без клипа мода: «Шаг» и «Сидит» (были CSS-хореографией dances.css) ---------- */
+// Переведены в клипы того же формата (углы ModelPart, как в моде): CSS rotateX(a) у ноги = r.x = −a (clip.ts cssOf).
+const K = (t: number, x: number, y = 0, z = 0): [number, number, number, number, string] => [t, x, y, z, 'easeInOutSine'];
+const swing = (a: number) => [K(0, a), K(0.4, -a), K(0.8, a)];
+/** mq-walk: ноги и руки ±30° за 0,8 с, руки — в противофазе ногам */
+export const WALK: Clip = {
+  len: 0.8,
+  loop: true,
+  guard: false,
+  b: { rightLeg: { r: swing(-30) }, leftLeg: { r: swing(30) }, rightArm: { r: swing(30) }, leftArm: { r: swing(-30) } },
+};
+/** d-sit: тело ниже на 10 px, ноги вперёд (rotateX 86°) и чуть врозь (rotateZ ±5°) */
+export const SIT: Clip = {
+  len: 1,
+  loop: true,
+  guard: false,
+  b: {
+    root: { p: [K(0, 0, -10, 0), K(1, 0, -10, 0)] },
+    rightLeg: { r: [K(0, -86, 0, 5), K(1, -86, 0, 5)] },
+    leftLeg: { r: [K(0, -86, 0, -5), K(1, -86, 0, -5)] },
+  },
+};
+/** Клип служебного движения (или null — у движения есть свой клип мода) */
+export const builtinClip = (id: string | null | undefined): Clip | null => (id === 'walk' ? WALK : id === 'sit' ? SIT : null);

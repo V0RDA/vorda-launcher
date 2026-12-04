@@ -6,7 +6,8 @@
   import { capeTexture, SCENES } from './texture';
   import { palette } from './palettes';
   import { skinUrl } from './skins';
-  import Mannequin from './Mannequin.svelte';
+  // живая карточка движения — WebGL2-манекен (одна на экран: под курсором или выбранная)
+  import GlMannequin from './gl/GlMannequin.svelte';
   import Aura from './Aura.svelte';
   import { inView } from './inView';
   import { type Clip } from './clip';
@@ -128,7 +129,7 @@
       <!-- Миниатюра — характерная поза движения (бриф: «миниатюра танца показывает его характерную позу»), при наведении — клип -->
       <!-- живой 3D-манекен — только у карточки под курсором или выбранной; остальные — картинка позы -->
       {#if live}
-        <Mannequin {skin} {slim} px={size / 36} yaw={-20} move={{ id: item.id, sub: item.sub }} {clip} label={item.name} />
+        <GlMannequin {skin} {slim} px={size / 36} yaw={-20} move={{ id: item.id, sub: item.sub }} {clip} label={item.name} />
       {:else if poseImg}
         <img class="pose" src={poseImg} alt="" width={size} height={size} />
       {/if}

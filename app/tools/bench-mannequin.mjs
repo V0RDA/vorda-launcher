@@ -19,7 +19,7 @@ const proc = spawn(exe, ['--headless=new', `--remote-debugging-port=${port}`, `-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function target() {
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 150; i++) { // до 30 с: на загруженной машине Chrome поднимается долго
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       const page = list.find((t) => t.type === 'page');

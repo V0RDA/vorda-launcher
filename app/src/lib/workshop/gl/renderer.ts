@@ -102,7 +102,30 @@ export function hasWebGL2(): boolean {
   }
 }
 
+let kind: 'hw' | 'sw' | null | undefined;
+/**
+ * Чем рисует браузер: видеокарта ('hw') или программно ('sw' — SwiftShader/WARP/llvmpipe: ПК без видеокарты или
+ * со старым драйвером). Один пробный контекст за запуск. Программной отрисовке — без сглаживания и меньшая чёткость.
+ */
+export function glKind(): 'hw' | 'sw' | null {
+  if (kind !== undefined) return kind;
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return (kind = null);
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return (kind = /swiftshader|basic render|llvmpipe|software|warp/i.test(name) ? 'sw' : 'hw');
+  } catch {
+    return (kind = null);
+  }
+}
+
 export class GlRenderer {
+  /** программная отрисовка: без сглаживания (MSAA в SwiftShader дорог) */
+  readonly software = glKind() === 'sw';
+  /** ореолы светящихся частей (на слабом — выключены) */
+  halos = true;
   gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
   private u: Record<string, WebGLUniformLocation | null> = {};
@@ -122,7 +145,7 @@ export class GlRenderer {
   lost = false;
 
   constructor(public canvas: HTMLCanvasElement | OffscreenCanvas, opts: { preserve?: boolean } = {}) {
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: !!opts.preserve, powerPreference: 'low-power' }) as WebGL2RenderingContext | null;
+    const gl = canvas.getContext('webgl2', { antialias: glKind() !== 'sw', alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: !!opts.preserve, powerPreference: 'low-power' }) as WebGL2RenderingContext | null;
     if (!gl) throw new Error('webgl2');
     this.gl = gl;
     if ('addEventListener' in canvas) canvas.addEventListener('webglcontextlost', (e) => ((this.lost = true), e.preventDefault()));
@@ -288,7 +311,7 @@ export class GlRenderer {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); // крылья-картинки: цвет умножен на альфу в шейдере (режим 7)
     this.draw('wing');
     gl.blendFunc(gl.ONE, gl.ONE); // ореол: цвет уже умножен на альфу в шейдере (режим 6)
-    this.draw('halo');
+    if (this.halos) this.draw('halo');
     if (fx) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       if (fx.normal) this.drawFx(4, 0, fx.normal, 'atlas');

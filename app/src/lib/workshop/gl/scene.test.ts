@@ -148,3 +148,62 @@ describe('геометрия и частицы', () => {
     expect(f[2 * 40 + 1]).toBeCloseTo(32.05, 4);
   });
 });
+
+describe('Skin+, SVG-крылья, служебные клипы, след предмета (cosmetics-hd, WebGL2 2-й круг)', async () => {
+  const { WALK, SIT, builtinClip, ClipTable, PoseBuf } = await import('./pose');
+  const { Trail } = await import('./sprites');
+  const catalog = (await import('../../../../public/skinplus/catalog.json')).default as unknown as import('../../skins/skinplus').Catalog;
+  it('Skin+: причёска и аксессуары вокселями, форма тела — квадами скина, лицо — три кадра', () => {
+    const L = catalog.looks['look-ranger'];
+    const sel = { v: 1 as const, body: L.body, hair: L.hair ?? null, face: L.face ?? null, expr: L.expr ?? 'neutral', acc: L.acc ?? [], colors: {} };
+    const S = new Scene(look({ skinplus: { cat: catalog, sel, colors: {}, tex: 'x.png', slim: true, skinTone: null, moving: false, seed: 1 }, hideHat: true }));
+    expect(S.B.color.n + S.B.glass.n + S.B.glow.n).toBeGreaterThan(100);
+    expect(S.B.face.ni / 6).toBe(3);
+    const f = newFrame();
+    f.yaw = 0;
+    f.blink = 2;
+    S.update(f);
+    // виден только третий кадр лица (низ картинки, v от 2/3 до 1): у двух других вершины схлопнуты
+    const F = S.B.face, seen = new Set<number>();
+    for (let i = 0; i < F.n; i++) {
+      const b = F.f[i * 10 + 9], w = pt(S, b, F.f[i * 10], F.f[i * 10 + 1], F.f[i * 10 + 2]);
+      if (Math.abs(w[0]) > 0.01) seen.add(b);
+    }
+    expect(seen.size).toBe(1);
+    for (let i = 0; i < F.n; i++) if (seen.has(F.f[i * 10 + 9])) expect(F.f[i * 10 + 7]).toBeGreaterThan(0.66);
+  });
+  it('SVG-крылья: два крыла за спиной, у редких — второй слой', () => {
+    const S = new Scene(look({ svgWings: { shape: 'membrane', small: false, rank: 4 } }));
+    expect(S.B.wing.ni / 6).toBe(4);
+    const f = newFrame();
+    f.yaw = 0;
+    f.live = false;
+    S.update(f);
+    // корни крыльев — за спиной (z −2,6), кончики разведены в стороны (как .mq-wings у CSS-манекена: rotateY ∓28°)
+    for (let i = 0; i < S.B.wing.n; i++) {
+      const x = S.B.wing.f[i * 10], w = pt(S, S.B.wing.f[i * 10 + 9], x, S.B.wing.f[i * 10 + 1], S.B.wing.f[i * 10 + 2]);
+      if (Math.abs(x) < 1) expect(w[2]).toBeLessThan(-2);
+      else expect(Math.abs(w[0])).toBeGreaterThan(4);
+    }
+  });
+  it('«Шаг» и «Сидит» — клипы вместо CSS: ноги в противофазе, сидя ноги вперёд', () => {
+    expect(builtinClip('walk')).toBe(WALK);
+    expect(builtinClip('dab')).toBeNull();
+    const T = new ClipTable(WALK), p = new PoseBuf();
+    T.at(0, p);
+    expect(p.pose.rightLeg.r[0]).toBeCloseTo(-30, 5);
+    expect(p.pose.leftLeg.r[0]).toBeCloseTo(30, 5);
+    new ClipTable(SIT).at(0.5, p);
+    expect(p.pose.rightLeg.r[0]).toBeCloseTo(-86, 5);
+    expect(p.pose.root.p[1]).toBeCloseTo(-10, 5);
+  });
+  it('след предмета: лента между точками истории, гаснет со временем', () => {
+    const tr = new Trail(), f = new Float32Array(20 * 40), u = new Uint8Array(f.buffer);
+    for (let k = 0; k < 5; k++) (tr.push([k, 0, 0], [k, 10, 0]), tr.tick(0.02));
+    const end = tr.write(f, u, 3, 0, 0.2, 0xff0000, 1);
+    expect(end).toBe(4);
+    expect(u[(0 * 4 + 1) * 40 + 32]).toBe(255); // красный
+    tr.tick(1);
+    expect(tr.write(f, u, 3, 0, 0.2, 0xff0000, 1)).toBe(0);
+  });
+});

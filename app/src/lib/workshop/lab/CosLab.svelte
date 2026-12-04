@@ -40,7 +40,8 @@
   loadModels().then((m) => (raw = m));
   const all = $derived(file ? buildItems(file, null, 0) : []);
   const byKey = $derived(new Map(all.map((i) => [i.key, i])));
-  const models = $derived(raw ? withProcWings(raw, all) : null);
+  // ?nomodels=1 — без моделей мода (коробки, SVG-крылья)
+  const models = $derived(raw ? (q.get('nomodels') ? {} : withProcWings(raw, all)) : null);
   const itemsOf = (c: Cell) => Object.fromEntries(Object.entries(c.items).map(([s, id]) => [s, byKey.get(s + ':' + id) ?? null])) as Record<string, WItem | null>;
   const capeOf = (c: Cell) => (c.cape ? byKey.get('cape:' + c.cape) : undefined);
 </script>

@@ -4,7 +4,8 @@
   // Классические PNG-скины — третьим разделом (их сетку передаёт Workshop). Данные — public/skinplus (каталог мода).
   import type { Snippet } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
-  import Mannequin from '../workshop/Mannequin.svelte';
+  // WebGL2-манекен со слоем Skin+ (cosmetics-hd); без WebGL2 — CSS-манекен без анимации
+  import GlMannequin from '../workshop/gl/GlMannequin.svelte';
   import { RARITY, type Rarity } from '../workshop/catalog';
   import { isFlexClip } from '../workshop/flex';
   import type { Clip } from '../workshop/clip';
@@ -163,7 +164,7 @@
     <div class="st" role="img" aria-label="Примерка образа">
       <div class="fig">
         {#if view}
-          <Mannequin skin={skinData || lookSkin} {slim} px={8} {yaw} still={!dance} clip={dance ? (clips[dance] ?? null) : null} skinplus={view} label="Примерка образа VORDA Skin+" />
+          <GlMannequin skin={skinData || lookSkin} {slim} px={8} {yaw} still={!dance} clip={dance ? (clips[dance] ?? null) : null} skinplus={view} label="Примерка образа VORDA Skin+" />
         {:else}
           <div class="skel"></div>
         {/if}

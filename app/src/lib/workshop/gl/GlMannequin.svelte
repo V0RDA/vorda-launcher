@@ -29,20 +29,23 @@
   // Один общий цикл кадров (ticker.ts); вне экрана, в фоне и во сне лаунчера — стоит. Пропсы — как у Mannequin.svelte.
   import { untrack } from 'svelte';
   import Mannequin from '../Mannequin.svelte';
-  import { GlRenderer } from './renderer';
+  import { GlRenderer, type TexSlot } from './renderer';
+  import { integratedGpu } from '../../logic/boost';
+  import { app } from '../../state/app.svelte';
   import { Scene, newFrame, type LookInput } from './scene';
   import { subscribe, kick, setPause } from './ticker';
-  import { writeShadow, writeSprites } from './sprites';
   import { watchVisible } from '../inView';
   import { sleep } from '../../state/sleep.svelte';
   import { perf } from '../../state/perf.svelte';
-  import { lodFor, voxCount, type VModel } from '../vox';
+  import type { VModel } from '../vox';
+  import { faceTexture, lookOf, petSpeciesOf, wingPalette, wingTexture } from './look';
+  import { blink } from '../../skins/skinplus';
+  import { writePass, writeShadow, Trail, TRAIL_N } from './sprites';
   import { clipTime, type Clip, type Pose } from '../clip';
-  import { ClipTable, PoseBuf, blendInto } from './pose';
+  import { ClipTable, PoseBuf, blendInto, builtinClip } from './pose';
   import { isFlexClip } from '../flex';
-  import { bodyBoxes, capeExtras, earBoxes, faceBoxes, hairBoxes, hatBoxes, petBoxes, wingExtras, withRarity, type Box } from '../accessories';
   import { loadProps, propFor, propScale, summonAt, type PropsFile } from '../props';
-  import { buildRig, clipFor, fade, loadPets, parseAnims, poseRig, type Layer as PetLayer, type PetClip, type PetSpecies, type PetState } from '../pets';
+  import { clipFor, fade, loadPets, parseAnims, poseRig, type Layer as PetLayer, type PetClip, type PetSpecies, type PetState } from '../pets';
   import { loadWearFx, wearLayers, type WearFx } from '../wearFx';
   import { rarest, rarityLayer } from '../rarityFx';
   import { capacity, emit, layersOf, STRIDE as FX_STRIDE } from '../auraFx';
@@ -96,15 +99,9 @@
     if (!sleep.asleep) kick();
   });
 
-  // Skin+ (причёски, аксессуары, форма тела, лицо с морганием) пока рисует CSS-манекен — без него WebGL2
-  const useGl = $derived(webgl2() && !skinplus);
+  const useGl = $derived(webgl2());
 
-  /* ---------- образ → входные данные сцены (как производные Mannequin.svelte) ---------- */
-  const modelOf = (it: WItem | null | undefined) => (it && models ? (models[it.key] ?? null) : null);
-  const proc = (slot: string) => {
-    const it = items[slot];
-    return it && !modelOf(it) ? it : null;
-  };
+  /* ---------- образ → входные данные сцены (общий lookOf: те же решения, что у Mannequin.svelte) ---------- */
   let propsF = $state<PropsFile | null>(null);
   $effect(() => {
     if (move || clip) void loadProps().then((f) => (propsF = f));
@@ -114,48 +111,10 @@
   $effect(() => {
     if (items.pet && !pets) void loadPets().then((b) => (pets = b));
   });
-  const petSp = $derived.by(() => {
-    const id = items.pet?.id;
-    const p = id && pets ? pets.pets[id] : null;
-    const sp = p ? pets!.species[p.species] : null;
-    return sp && p ? { sp, tex: `/nexus/pets/${p.texture}${pets!.rev ? `?v=${pets!.rev}` : ''}` } : null;
-  });
-  const look = $derived.by<LookInput>(() => {
-    const parts: LookInput['parts'] = [];
-    for (const it of Object.values(items)) {
-      const m = modelOf(it);
-      if (m && it) parts.push({ key: it.key, slot: it.slot, model: m });
-    }
-    const headBoxes: Box[] = [
-      ...(proc('hair') ? hairBoxes(proc('hair')!.m, proc('hair')!.p) : []),
-      ...(proc('ears') ? withRarity(earBoxes(proc('ears')!.m, proc('ears')!.p), proc('ears')!.rarity, proc('ears')!.p, 'grey') : []),
-      ...(proc('face') ? withRarity(faceBoxes(proc('face')!.m, proc('face')!.p), proc('face')!.rarity, proc('face')!.p, 'black') : []),
-      ...(proc('hat') ? withRarity(hatBoxes(proc('hat')!.m, proc('hat')!.p), proc('hat')!.rarity, proc('hat')!.p) : []),
-    ];
-    const torsoBoxes: Box[] = [
-      ...(proc('body') ? withRarity(bodyBoxes(proc('body')!.m, proc('body')!.p, proc('body')!.sub), proc('body')!.rarity, proc('body')!.p) : []),
-      ...(cape && capeItem ? capeExtras(capeItem.rarity, capeItem.p, capeItem.m) : []),
-      ...(proc('wings') ? wingExtras(proc('wings')!.rarity, proc('wings')!.p) : []),
-    ];
-    const petIt = items.pet;
-    const petModel = petIt && !petSp ? modelOf(petIt) : null;
-    const fly = !!petIt && petIt.sub !== 'ground';
-    return {
-      slim,
-      hideHat: !!skinplus?.sel.hair,
-      parts: parts.filter((p) => p.slot !== 'pet'),
-      headBoxes,
-      torsoBoxes,
-      petBoxes: petIt && !petSp && !petModel ? withRarity(petBoxes(petIt.m, petIt.p, petIt.sub === 'flying' || petIt.sub === 'spirits'), petIt.rarity, petIt.p, 'ginger') : null,
-      cape: !!cape,
-      pet: petSp ? { rig: buildRig(petSp.sp.geo), scale: petSp.sp.scale ?? 0.6, fly: petSp.sp.kind !== 'ground' } : null,
-      petVox: petModel ? petModel.parts.filter((p) => p.bone === 'pet') : [],
-      petFly: fly,
-      prop: prop && propsF ? { model: prop.model, file: propsF } : null,
-      fx,
-      lod: lodFor(Object.values(items).reduce((s, it) => s + (modelOf(it) ? voxCount(modelOf(it)!) : 0), 0)) > 2 ? 2 : 1,
-    };
-  });
+  const petSp = $derived(petSpeciesOf(items, pets));
+  const look = $derived<LookInput>(
+    lookOf({ slim, items, models, cape, capeItem, skinplus, fx, pets, prop: prop && propsF ? { model: prop.model, file: propsF } : null }),
+  );
   const scene = $derived(useGl ? new Scene(look) : null);
 
   // аура и лёгкие эффекты вещей + искры редкости (тот же лимит четырёх слоёв, что в моде)
@@ -188,6 +147,9 @@
     if (!cv) return;
     try {
       renderer = new GlRenderer(cv);
+      // качество: без видеокарты — 0, встроенная или слабый ПК — 1, иначе 2 (дальше снижается по долгим кадрам)
+      tier = renderer.software ? 0 : integratedGpu(app.system) || !perf.rich ? 1 : 2;
+      renderer.halos = tier >= 1;
     } catch {
       failed = true;
       return;
@@ -237,7 +199,7 @@
       ready++;
     });
   });
-  const texJob = (slot: 'skin' | 'cape' | 'pet' | 'atlas', url: string | null | undefined) => {
+  const texJob = (slot: TexSlot, url: string | null | undefined) => {
     if (!url) return;
     let live = true;
     void image(url).then((img) => {
@@ -248,7 +210,14 @@
   $effect(() => (canvas ? texJob('skin', skin) : undefined));
   $effect(() => (canvas ? texJob('cape', cape) : undefined));
   $effect(() => (canvas ? texJob('pet', petSp?.tex) : undefined));
-  $effect(() => (canvas && fxLayers.length ? texJob('atlas', '/nexus/aura-fx.png') : undefined));
+  $effect(() => (canvas ? texJob('sptex', skinplus?.tex) : undefined));
+  // текстуры, которые рисует код: три кадра лица Skin+ и SVG-крылья вещи без модели
+  const canvasTex = (slot: TexSlot, c: HTMLCanvasElement | null) => {
+    if (c && renderer) (renderer.setTexture(slot, c), untrack(() => ready++), kick()); // untrack: эффект не читает ready
+  };
+  $effect(() => (canvas ? canvasTex('face', faceTexture(skinplus)) : undefined));
+  $effect(() => (canvas && look.svgWings ? canvasTex('wing', wingTexture(look.svgWings.shape, wingPalette(items.wings))) : undefined));
+  $effect(() => (canvas && (fxLayers.length || prop?.model.fx) ? texJob('atlas', '/nexus/aura-fx.png') : undefined));
 
   // ---- клип: вход из показанной позы за 0,28 с, выход — концовка и возврат в стойку за 0,36 с (как Mannequin).
   // Позы — таблицей клипа и готовыми буферами (pose.ts): в кадре ни одного нового объекта.
@@ -264,8 +233,10 @@
   let cur: Clip | null = null;
   let elapsed = 0, exitFrom: Clip | null = null, exitT = 0, exitAt = 0, born = 0;
   let pose: Pose | null = null;
+  // «Шаг» и «Сидит» без клипа мода — свои клипы (pose.ts WALK, SIT) вместо CSS-хореографии
+  const effClip = $derived(clip ?? builtinClip(move?.id));
   function clipStep(dt: number) {
-    const c = clip;
+    const c = effClip;
     if (c !== cur) {
       if (cur && !c) {
         // выход: концовка (sections.outro), потом плавно в стойку
@@ -361,19 +332,95 @@
 
   // ---- частицы
   let auraT = 2.3, auraQ = 1, slowFrames = 0, frames = 0;
-  const fxCount = [0, 0];
-  const FXI = { normal: 0, add: 0, shadow: 0 };
+  const FXI = { normal: 0, add: 0, trail: 0, shadow: 0 };
+  let tier = 2, avgDt = 0.016, sinceTier = 0;
+  // предмет танца (PropFx.svelte): частицы с точек предмета и след взмаха — в мировых координатах, пул без аллокаций
+  const PMAX = 160;
+  const pBuf = new Float32Array(PMAX * FX_STRIDE), pBits = new Uint32Array(pBuf.buffer), pVel = new Float32Array(PMAX * 4);
+  let pN = 0;
+  const IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  const trails = [new Trail(), new Trail()];
+  const owed = new Float32Array(16);
+  const PA = [0, 0, 0], PB = [0, 0, 0];
+  const at3 = (W: Float32Array, o: number, x: number, y: number, z: number, out: number[]) => {
+    out[0] = W[o] * x + W[o + 4] * y + W[o + 8] * z + W[o + 12];
+    out[1] = W[o + 1] * x + W[o + 5] * y + W[o + 9] * z + W[o + 13];
+    out[2] = W[o + 2] * x + W[o + 6] * y + W[o + 10] * z + W[o + 14];
+    return out;
+  };
+  function propFx(dt: number, W: Float32Array, s: Scene) {
+    const pfx = prop?.model.fx;
+    if (!pfx || !cur || !fx || paused || seek !== null || still) {
+      pN = 0;
+      for (const t of trails) t.clear();
+      return;
+    }
+    for (let bi = 0; bi < s.propBones.length && bi < 2; bi++) {
+      const o = s.propBones[bi] * 16, tr = trails[bi];
+      tr.tick(dt);
+      if (frame.propS < 0.3) {
+        tr.clear();
+        continue;
+      }
+      if (pfx.trail) tr.push(at3(W, o, pfx.trail.a[0], pfx.trail.a[1], -pfx.trail.a[2], PA), at3(W, o, pfx.trail.b[0], pfx.trail.b[1], -pfx.trail.b[2], PB));
+      const em = pfx.emit ?? [];
+      for (let ei = 0; ei < em.length && ei < 8; ei++) {
+        const e = em[ei], k = bi * 8 + ei;
+        owed[k] += e.rate * dt;
+        while (owed[k] >= 1) {
+          owed[k] -= 1;
+          if (pN >= PMAX) continue;
+          const m = Math.random(), q = e.q ?? e.p;
+          at3(W, o, e.p[0] + (q[0] - e.p[0]) * m, e.p[1] + (q[1] - e.p[1]) * m, -(e.p[2] + (q[2] - e.p[2]) * m), PA);
+          const i = pN++, b = i * FX_STRIDE;
+          pBuf[b] = PA[0]; pBuf[b + 1] = PA[1]; pBuf[b + 2] = PA[2]; pBuf[b + 4] = pBuf[b + 5] = 0;
+          pBuf[b + 3] = (e.spin ?? 0) * (Math.random() < 0.5 ? -1 : 1); // скорость вращения (спрайт поле 3 не читает)
+          pBuf[b + 6] = e.sz[0] + Math.random() * (e.sz[1] - e.sz[0]);
+          pBuf[b + 7] = e.a ?? 1;
+          pBits[b + 8] = e.c[Math.floor(Math.random() * e.c.length)] & 0xffffff;
+          pBuf[b + 9] = e.cell;
+          pBuf[b + 10] = Math.random() * Math.PI * 2;
+          pBuf[b + 11] = (e.add ? 1 : 0) | (e.flat ? 2 : 0);
+          pBuf[b + 12] = pBuf[b + 13] = 1;
+          pVel[i * 4] = (Math.random() - 0.5) * e.spread * 2;
+          pVel[i * 4 + 1] = -e.up + (Math.random() - 0.5) * e.spread;
+          pVel[i * 4 + 2] = 0; // возраст
+          pVel[i * 4 + 3] = e.life * (0.75 + Math.random() * 0.5);
+        }
+      }
+    }
+    // жизнь частиц: дрейф по скорости, гаснут к концу; умершие — на место последней
+    for (let i = 0; i < pN; i++) {
+      const b = i * FX_STRIDE, v = i * 4;
+      pVel[v + 2] += dt;
+      const age = pVel[v + 2], life = pVel[v + 3];
+      if (age >= life) {
+        pN--;
+        if (i < pN) {
+          pBuf.copyWithin(b, pN * FX_STRIDE, pN * FX_STRIDE + FX_STRIDE);
+          pVel.copyWithin(v, pN * 4, pN * 4 + 4);
+        }
+        i--;
+        continue;
+      }
+      pBuf[b] += pVel[v] * dt;
+      pBuf[b + 1] += pVel[v + 1] * dt;
+      pBuf[b + 10] += pBuf[b + 3] * dt;
+      pBuf[b + 7] = Math.min(1, (1 - age / life) * 1.4);
+    }
+  }
   const EMIT = { t: 0, q: 1, e: 0 };
   function draw(now: number, dt: number) {
     const r = renderer, s = scene;
     if (!r || !s || !canvas || r.lost) return;
-    const animated = !still && (perf.motion || !!clip);
+    const animated = !still && (perf.motion || !!effClip);
     frame.t += animated ? dt : 0;
     frame.yaw = yaw;
     frame.pitch = pitch;
     frame.live = animated;
     frame.walk = move?.id === 'walk' && !paused;
-    clipStep(animated || clip ? dt : 0);
+    frame.blink = skinplus?.sel.face && animated ? blink(skinplus.seed, now) : 0;
+    clipStep(animated || effClip ? dt : 0);
     frame.pose = pose;
     // предмет танца: призыв (вырастает с оборотами) и окно показа по времени клипа
     if (prop && cur) {
@@ -386,23 +433,41 @@
     const world = s.update(frame);
     // аура: время ауры идёт быстрее в танце; при долгих кадрах подряд частиц меньше (как Aura.svelte)
     const fxInfo = FXI;
-    const n0 = fxLayers.length ? capacity(fxLayers) : 0;
+    const nA = fxLayers.length ? capacity(fxLayers) : 0;
+    const n0 = nA + PMAX + 2 * TRAIL_N; // аура, предмет, след; тень — последней
     const { f, u } = r.fxBuffer(n0);
+    // долгие кадры подряд (>45 мс в среднем, ~1 с) — качество на ступень ниже: чёткость, частицы, след
+    if (animated && dt > 0) {
+      avgDt = avgDt * 0.95 + dt * 0.05;
+      if (++sinceTier > 60 && avgDt > 0.045 && tier > 0) (tier--, (sinceTier = 0), (r.halos = tier >= 1));
+    }
+    propFx(animated && tier === 2 ? dt : 0, world, s);
+    let n = 0;
     if (fxLayers.length && r.hasTexture('atlas')) {
       auraT += dt * (1 + (clip && !paused ? 0.6 : 0));
       if (dt > 0.03) slowFrames++;
       if (++frames % 60 === 0) (slowFrames > 20 && (auraQ = Math.max(0.35, auraQ * 0.7)), (slowFrames = 0));
       EMIT.t = auraT;
-      EMIT.q = perf.rich ? auraQ : Math.min(auraQ, 0.6);
+      EMIT.q = Math.min(auraQ, tier === 2 ? 1 : tier === 1 ? 0.6 : 0.35);
       EMIT.e = clip && !paused ? 1 : 0;
-      const n = emit(fxLayers, EMIT, fxBuf);
-      writeSprites(fxBuf, n, world, s.auraBone * 16, f, u, s.defs.length, fxCount);
-      (fxInfo.normal = fxCount[0]), (fxInfo.add = fxCount[1]), (fxInfo.shadow = n0);
-    } else (fxInfo.normal = 0), (fxInfo.add = 0), (fxInfo.shadow = n0);
+      n = emit(fxLayers, EMIT, fxBuf);
+    }
+    // слоты: обычные (аура, предмет) → со сложением (аура, предмет) → след → … → тень
+    const atlas = r.hasTexture('atlas'), id = s.defs.length;
+    let slot = 0;
+    if (atlas) slot = writePass(pBuf, pN, IDENT, 0, f, u, id, false, writePass(fxBuf, n, world, s.auraBone * 16, f, u, id, false, 0));
+    fxInfo.normal = slot;
+    if (atlas) slot = writePass(pBuf, pN, IDENT, 0, f, u, id, true, writePass(fxBuf, n, world, s.auraBone * 16, f, u, id, true, slot));
+    fxInfo.add = slot - fxInfo.normal;
+    const tc = prop?.model.fx?.trail;
+    const t0 = slot;
+    if (tc && tier === 2) for (const tr of trails) slot = tr.write(f, u, id, slot, 0.2 * (tc.w ?? 1), tc.c[0] ?? 0xffffff, 0.9);
+    fxInfo.trail = slot - t0;
+    fxInfo.shadow = n0;
     writeShadow(f, u, fxInfo.shadow, s.defs.length);
-    const dpr = Math.min(perf.rich ? 1.5 : 1, window.devicePixelRatio || 1);
+    // без видеокарты холст рисуется в 0,75 чёткости и растягивается — заливка пикселей там главная цена кадра
+    const dpr = tier === 2 ? Math.min(1.5, window.devicePixelRatio || 1) : tier === 1 ? Math.min(1, window.devicePixelRatio || 1) : 0.75;
     r.render(CW * px, CH * px, dpr, px, world, s.defs.length, ghost ? 0.25 : 1, fxInfo);
-    void now;
   }
   // подписка на общий цикл: живёт, пока виден и есть что двигать; иначе — один кадр после изменений
   let dirty = true;
@@ -416,7 +481,7 @@
     return subscribe({
       live: () => {
         if (!visible || !renderer) return false;
-        const moving = (!still && perf.motion) || (!!clip && !paused && seek === null) || !!exitFrom || frame.walk;
+        const moving = (!still && perf.motion) || (!!effClip && !paused && seek === null) || !!exitFrom || frame.walk || pN > 0;
         return moving || dirty;
       },
       frame: (now, dt) => {

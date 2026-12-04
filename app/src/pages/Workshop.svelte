@@ -6,9 +6,10 @@
   // Своё надевается сразу и уходит в игру (мод VORDA Nexus); чужое — примерка, видна только тебе.
   // Покупка — за ворды с подтверждением; не хватает — пополнение через страницу оплаты сайта.
   import Icon from '$lib/icons/Icon.svelte';
-  import Mannequin from '$lib/workshop/Mannequin.svelte';
   // WebGL2-манекен (cosmetics-hd): одна сцена вместо сотен 3D-слоёв; без WebGL2 — неподвижный CSS-манекен
   import GlMannequin from '$lib/workshop/gl/GlMannequin.svelte';
+  // мини-образы — общим WebGL2-контекстом в картинки (gl/thumbs.ts), а не по своему манекену на каждый
+  import GlThumb from '$lib/workshop/gl/GlThumb.svelte';
   import SkinsTab from '$lib/skins/SkinsTab.svelte';
   import type { SkinPlusView } from '$lib/skins/SkinPlusLayer.svelte';
   import { colorsOf, EMPTY as SP_EMPTY, items as spItemsOf, loadCatalog as loadSkinPlus, toBuy as spToBuy, toWire as spToWire, withPlus, type Catalog as SpCatalog, type Selection as SpSelection } from '$lib/skins/skinplus';
@@ -610,7 +611,7 @@
           </div>
           {#each outfits as o (o.name)}
             <div class="look">
-              <span class="lk-mini"><Mannequin skin={o.look.skin === 'custom' && o.look.customSkin ? o.look.customSkin : skinUrl(byKey.get('skin:' + o.look.skin) ?? { id: 'explorer', m: 'png', p: '' })} slim={o.look.model === 'slim'} px={3} yaw={-24} still /></span>
+              <span class="lk-mini"><GlThumb skin={o.look.skin === 'custom' && o.look.customSkin ? o.look.customSkin : skinUrl(byKey.get('skin:' + o.look.skin) ?? { id: 'explorer', m: 'png', p: '' })} slim={o.look.model === 'slim'} px={3} yaw={-24} /></span>
               <b>{o.name}</b>
               <span class="muted">{LOOK_SLOTS.filter((s) => o.look[s] !== 'none').length} вещей</span>
               <button class="btn sm fx" onclick={() => ((look = o.look), sfx('select'))}>Надеть</button>
