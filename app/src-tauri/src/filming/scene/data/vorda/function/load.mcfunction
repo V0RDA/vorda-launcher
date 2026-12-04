@@ -2,6 +2,10 @@
 # Сцену строит tick — когда участок вокруг точки 0 0 прогружен (см. internal/origin).
 scoreboard objectives add vorda.s dummy
 scoreboard objectives add vorda.n dummy
+# образ (0 — обычный, 1 — яркий), танец (номер из film.json) и тик его начала — их читает Nexus на ПК хозяина
+scoreboard objectives add vorda.look dummy
+scoreboard objectives add vorda.dance dummy
+scoreboard objectives add vorda.dt dummy
 difficulty peaceful
 gamerule doDaylightCycle false
 gamerule doWeatherCycle false

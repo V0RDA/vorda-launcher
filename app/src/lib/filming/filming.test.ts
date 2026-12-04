@@ -29,10 +29,14 @@ describe('VORDA Съёмка: интерфейс', () => {
     await h.filming_start({ friend: true });
     await h.filming_status(undefined);
     await h.filming_cancel(undefined);
+    await h.filming_dress({ on: true });
+    await h.filming_dressed(undefined);
     expect(calls).toEqual([
       ['filming_start', { friend: true }],
       ['filming_status', undefined],
       ['filming_cancel', undefined],
+      ['filming_dress', { on: true }],
+      ['filming_dressed', undefined],
     ]);
   });
 
@@ -43,7 +47,7 @@ describe('VORDA Съёмка: интерфейс', () => {
       const first = await m.filming_start({ friend: false });
       expect(first.slug).toBe(FILMING_SLUG);
       expect(first.world).toBe(FILMING_WORLD);
-      expect(first.parts.map((p) => p.id)).toEqual(['pack', 'P7dR8mSH', 'AANobbMI', 'YL57xq9U', 'HVnmMxH1', 'izsIPI7a', 'world']);
+      expect(first.parts.map((p) => p.id)).toEqual(['pack', 'P7dR8mSH', 'AANobbMI', 'YL57xq9U', 'TQTTVgYE', 'HVnmMxH1', 'izsIPI7a', 'world']);
       await vi.advanceTimersByTimeAsync(150);
       expect((await m.filming_start({ friend: true })).friend).toBe(false);
       let st = (await m.filming_status(undefined)) as FilmingStatus;
@@ -64,6 +68,15 @@ describe('VORDA Съёмка: интерфейс', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('«Нарядить» и «Вернуть мой образ» (мок)', async () => {
+    const m = filmingMock();
+    expect(await m.filming_dressed(undefined)).toBe(false);
+    expect((await m.filming_dress({ on: true })).dressed).toBe(true);
+    expect(await m.filming_dressed(undefined)).toBe(true);
+    expect((await m.filming_dress({ on: false })).dressed).toBe(false);
+    expect(await m.filming_dressed(undefined)).toBe(false);
   });
 
   it('отмена останавливает установку', async () => {

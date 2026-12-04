@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "about": "VORDA Съёмка (filming-kit 04.12): образы ролей, танцы и камера дубля vorda:take. Читает VORDA Nexus только в мире VORDA-Semka на ПК хозяина. Координаты — от точки сцены (маркер vorda_origin). Время планов — секунды от старта дубля: F01–F04 = 1 · 2,95 · 4,9 · 6,85 с (удары звука 0 · 1,95 · 3,9 · 5,85 с + 1 с запаса).",
+  "looks": {
+    "hero": [
+      { "skin": "knight", "wings": "angel-gold", "hat": "royal", "aura": "sun-rays", "pet": "phoenix-chick" }
+    ],
+    "friend": [
+      { "skin": "builder" },
+      { "skin": "builder", "wings": "angel", "hat": "halo", "aura": "sakura" }
+    ],
+    "crew1": [
+      { "skin": "elf", "wings": "seraph-dawn", "hat": "tiara-sakura", "aura": "halo-light", "pet": "fox-snow" }
+    ],
+    "crew2": [
+      { "skin": "nether-knight", "wings": "flame-wings", "hat": "flame-crown", "aura": "fireworks", "pet": "dragonling" }
+    ],
+    "crew3": [
+      { "skin": "frost-mage", "wings": "ice-wings", "hat": "frost-crown", "aura": "galaxy" }
+    ],
+    "crew4": [
+      { "skin": "ninja", "wings": "dragon", "aura": "comets" }
+    ]
+  },
+  "dances": ["trend-dancefloor", "duo-sync-steps", "villager-hmm"],
+  "shots": [
+    { "id": "F01", "start": 0, "length": 2.95, "from": [-3.6, 1.45, 5.6], "to": [-2.7, 1.3, 4.5], "look": [0.0, 1.0, 0.5], "lookTo": [1.2, 1.1, 0.5] },
+    { "id": "F02", "start": 2.95, "length": 1.95, "from": [-1.1, 1.8, 1.35], "to": [-0.6, 1.72, 1.2], "look": [2.8, 1.55, 0.5] },
+    { "id": "F03", "start": 4.9, "length": 1.95, "from": [2.55, 1.45, 0.5], "to": [2.4, 1.85, 0.5], "look": [-4.5, 1.0, 0.5], "lookTo": [-4.5, 0.8, 0.5] },
+    { "id": "F04", "start": 6.85, "length": 2.95, "from": [1.5, 0.45, 0.5], "to": [-1.8, 0.65, 0.5], "look": [-8.0, 1.25, 0.5], "lookTo": [-14.0, 1.45, 0.5] }
+  ]
+}

@@ -33,6 +33,10 @@ export interface FilmingCommands {
   filming_start: [{ friend: boolean }, FilmingStatus];
   filming_status: [void, FilmingStatus | null];
   filming_cancel: [void, boolean];
+  /** «Нарядить»: образ героя ролика на свой аккаунт (путь «Надеть»: сверка прав) или вернуть прежний образ */
+  filming_dress: [{ on: boolean }, { dressed: boolean; written: number }];
+  /** Надет ли образ ролика (есть что вернуть) */
+  filming_dressed: [void, boolean];
 }
 
 type Call = <R>(cmd: string, args?: Record<string, unknown>) => Promise<R>;
@@ -43,6 +47,8 @@ export function filmingTauri(call: Call): Handlers {
     filming_start: ({ friend }) => call('filming_start', { friend }),
     filming_status: () => call('filming_status'),
     filming_cancel: () => call('filming_cancel'),
+    filming_dress: ({ on }) => call('filming_dress', { on }),
+    filming_dressed: () => call('filming_dressed'),
   };
 }
 
@@ -53,6 +59,7 @@ const PARTS: [string, string][] = [
   ['P7dR8mSH', 'Fabric API'],
   ['AANobbMI', 'Sodium'],
   ['YL57xq9U', 'Iris'],
+  ['TQTTVgYE', 'Carpet — боты-актёры'],
   ['HVnmMxH1', 'Шейдеры Complementary Reimagined'],
   ['izsIPI7a', 'Шейдеры MakeUp Ultra Fast'],
   ['world', 'Мир-сцена «VORDA Съёмка»: дом друга, поляна, закат'],
@@ -61,6 +68,7 @@ const PARTS: [string, string][] = [
 export function filmingMock(step = 700): Handlers {
   let st: FilmingStatus | null = null;
   let cancel = false;
+  let dressed = false;
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   async function drive(s: FilmingStatus) {
     for (const p of s.parts) {
@@ -100,6 +108,13 @@ export function filmingMock(step = 700): Handlers {
       if (st?.state !== 'running') return false;
       cancel = true;
       return true;
+    },
+    async filming_dress({ on }) {
+      dressed = on;
+      return { dressed: on, written: 3 };
+    },
+    async filming_dressed() {
+      return dressed;
     },
   };
 }

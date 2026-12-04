@@ -1,0 +1,25 @@
+# Снять все запланированные шаги дубля (новый дубль, reset, stop).
+schedule clear vorda:take/ready
+schedule clear vorda:take/t010
+schedule clear vorda:take/t036
+schedule clear vorda:take/t040
+schedule clear vorda:take/t047
+schedule clear vorda:take/t054
+schedule clear vorda:take/t058
+schedule clear vorda:take/t062
+schedule clear vorda:take/t090
+schedule clear vorda:take/t092
+schedule clear vorda:take/t098
+schedule clear vorda:take/t108
+schedule clear vorda:take/t128
+schedule clear vorda:take/t137
+schedule clear vorda:take/t196
+schedule clear vorda:take/t200
+scoreboard players set #cam vorda.s 0
+scoreboard players set @a[tag=vorda_bot] vorda.dance 0
+kill @e[type=minecraft:interaction,tag=vorda_knock]
+execute if entity @a[name=Tim] run player Tim stop
+execute if entity @a[name=Lexa] run player Lexa stop
+execute if entity @a[name=Mira] run player Mira stop
+execute if entity @a[name=Kostya] run player Kostya stop
+execute if entity @a[name=Zhenya] run player Zhenya stop

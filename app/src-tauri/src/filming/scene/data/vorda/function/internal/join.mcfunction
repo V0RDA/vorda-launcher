@@ -1,4 +1,5 @@
 # Новый игрок (as @s at @s). Роль навсегда (теги хранятся в мире): первый — ты, второй — друг, дальше — компания.
+execute if function vorda:bot/is_actor run return run function vorda:bot/join
 tag @s add vorda_seen
 execute unless entity @a[tag=vorda_host] run tag @s add vorda_host
 execute if entity @s[tag=!vorda_host] unless entity @a[tag=vorda_friend] run tag @s add vorda_friend

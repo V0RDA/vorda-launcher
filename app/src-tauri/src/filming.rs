@@ -5,7 +5,8 @@
 //! Файл `VORDA-Съёмка.cmd` открывает ссылку `vorda://filming` (второй ПК — `vorda://filming/friend`), лаунчер ставит
 //! **обычную** сборку «VORDA Съёмка» в Библиотеку (не служебную: после игры не удаляется):
 //!
-//! 1. Fabric 1.21.1 + Fabric API, Sodium, Iris — `modinstall` с Modrinth (SHA-1 каждого файла сверяет загрузчик);
+//! 1. Fabric 1.21.1 + Fabric API, Sodium, Iris и Carpet (боты-актёры `/player` для дубля `vorda:take`) — `modinstall`
+//!    с Modrinth (SHA-1 каждого файла сверяет загрузчик);
 //! 2. шейдеры Complementary Reimagined и MakeUp Ultra Fast — с Modrinth, по SHA-1 из ответа Modrinth; включён
 //!    Complementary (на втором ПК — лёгкий MakeUp), `config/iris.properties`;
 //! 3. VORDA Nexus и Link — как во всех сборках (`link::nexus::want_for_pack`, Link ставит запуск);
@@ -14,6 +15,12 @@
 //!    читы, «золотой час», циклы дня и погоды выключены) и пакет данных `datapacks/vorda-scene` — его функции сами
 //!    строят дом друга, поляну, деревья и метки при первом входе (`/function vorda:scene`, `vorda:reset`,
 //!    `vorda:clear_hints`…). Мир создаётся один раз (дубли игрока не стираются), пакет данных обновляется всегда.
+//!
+//! 6. `vorda-filming.json` рядом с `level.dat`: образы ролей, танцы и камера для VORDA Nexus (режим съёмки — только в
+//!    этом мире и только на ПК хозяина). `/function vorda:take` играет весь ролик ботами-актёрами по шот-листу.
+//!
+//! «Нарядить»: `filming_dress` надевает на свой аккаунт образ героя ролика тем же путём, что «Надеть» в Мастерской
+//! (`wardrobe_sync`: сверка прав, всё не купленное отбрасывается); прежний образ запоминается и возвращается.
 //!
 //! Повторный запуск ссылки только доставляет недостающее. Состояние — опросом `filming_status`.
 use crate::library;
@@ -43,7 +50,11 @@ pub const GOLDEN_HOUR: i64 = 11_700;
 pub const DATAPACK: &str = "vorda-scene";
 
 /// Моды с Modrinth: id проекта и имя для экрана.
-pub const MODS: &[(&str, &str)] = &[("P7dR8mSH", "Fabric API"), ("AANobbMI", "Sodium"), ("YL57xq9U", "Iris")];
+pub const MODS: &[(&str, &str)] = &[("P7dR8mSH", "Fabric API"), ("AANobbMI", "Sodium"), ("YL57xq9U", "Iris"), ("TQTTVgYE", "Carpet — боты-актёры")];
+/// Образы ролей, танцы и камера дубля `vorda:take` — для VORDA Nexus, рядом с `level.dat` мира-сцены. Файл — ещё и
+/// флаг: без него мод в этом мире ничего не меняет (Nexus: NexusFilming, только мир `VORDA-Semka` на ПК хозяина).
+pub const FILM: &str = include_str!("filming/film.json");
+pub const FILM_FILE: &str = "vorda-filming.json";
 /// Шейдеры с Modrinth: id проекта и имя. Первый — для съёмки (RTX 4060 тянет), второй — лёгкий, для второго ПК.
 pub const SHADERS: &[(&str, &str)] = &[("HVnmMxH1", "Complementary Reimagined"), ("izsIPI7a", "MakeUp Ultra Fast")];
 
@@ -80,6 +91,41 @@ pub const SCENE: &[(&str, &str)] = &[
     ("data/vorda/function/build/door.mcfunction", include_str!("filming/scene/data/vorda/function/build/door.mcfunction")),
     ("data/vorda/function/build/yard.mcfunction", include_str!("filming/scene/data/vorda/function/build/yard.mcfunction")),
     ("data/vorda/function/build/hints.mcfunction", include_str!("filming/scene/data/vorda/function/build/hints.mcfunction")),
+    ("data/vorda/function/bot/is_actor.mcfunction", include_str!("filming/scene/data/vorda/function/bot/is_actor.mcfunction")),
+    ("data/vorda/function/bot/join.mcfunction", include_str!("filming/scene/data/vorda/function/bot/join.mcfunction")),
+    ("data/vorda/function/bot/off.mcfunction", include_str!("filming/scene/data/vorda/function/bot/off.mcfunction")),
+    ("data/vorda/function/bot/park.mcfunction", include_str!("filming/scene/data/vorda/function/bot/park.mcfunction")),
+    ("data/vorda/function/bot/spawn.mcfunction", include_str!("filming/scene/data/vorda/function/bot/spawn.mcfunction")),
+    ("data/vorda/function/cam/f01.mcfunction", include_str!("filming/scene/data/vorda/function/cam/f01.mcfunction")),
+    ("data/vorda/function/cam/f02.mcfunction", include_str!("filming/scene/data/vorda/function/cam/f02.mcfunction")),
+    ("data/vorda/function/cam/f03.mcfunction", include_str!("filming/scene/data/vorda/function/cam/f03.mcfunction")),
+    ("data/vorda/function/cam/f04.mcfunction", include_str!("filming/scene/data/vorda/function/cam/f04.mcfunction")),
+    ("data/vorda/function/cam/off.mcfunction", include_str!("filming/scene/data/vorda/function/cam/off.mcfunction")),
+    ("data/vorda/function/dress_friend.mcfunction", include_str!("filming/scene/data/vorda/function/dress_friend.mcfunction")),
+    ("data/vorda/function/internal/origin_scores.mcfunction", include_str!("filming/scene/data/vorda/function/internal/origin_scores.mcfunction")),
+    ("data/vorda/function/internal/undress.mcfunction", include_str!("filming/scene/data/vorda/function/internal/undress.mcfunction")),
+    ("data/vorda/function/take.mcfunction", include_str!("filming/scene/data/vorda/function/take.mcfunction")),
+    ("data/vorda/function/take/cancel.mcfunction", include_str!("filming/scene/data/vorda/function/take/cancel.mcfunction")),
+    ("data/vorda/function/take/door_open.mcfunction", include_str!("filming/scene/data/vorda/function/take/door_open.mcfunction")),
+    ("data/vorda/function/take/end.mcfunction", include_str!("filming/scene/data/vorda/function/take/end.mcfunction")),
+    ("data/vorda/function/take/go.mcfunction", include_str!("filming/scene/data/vorda/function/take/go.mcfunction")),
+    ("data/vorda/function/take/ready.mcfunction", include_str!("filming/scene/data/vorda/function/take/ready.mcfunction")),
+    ("data/vorda/function/take/stop.mcfunction", include_str!("filming/scene/data/vorda/function/take/stop.mcfunction")),
+    ("data/vorda/function/take/t010.mcfunction", include_str!("filming/scene/data/vorda/function/take/t010.mcfunction")),
+    ("data/vorda/function/take/t036.mcfunction", include_str!("filming/scene/data/vorda/function/take/t036.mcfunction")),
+    ("data/vorda/function/take/t040.mcfunction", include_str!("filming/scene/data/vorda/function/take/t040.mcfunction")),
+    ("data/vorda/function/take/t047.mcfunction", include_str!("filming/scene/data/vorda/function/take/t047.mcfunction")),
+    ("data/vorda/function/take/t054.mcfunction", include_str!("filming/scene/data/vorda/function/take/t054.mcfunction")),
+    ("data/vorda/function/take/t058.mcfunction", include_str!("filming/scene/data/vorda/function/take/t058.mcfunction")),
+    ("data/vorda/function/take/t062.mcfunction", include_str!("filming/scene/data/vorda/function/take/t062.mcfunction")),
+    ("data/vorda/function/take/t090.mcfunction", include_str!("filming/scene/data/vorda/function/take/t090.mcfunction")),
+    ("data/vorda/function/take/t092.mcfunction", include_str!("filming/scene/data/vorda/function/take/t092.mcfunction")),
+    ("data/vorda/function/take/t098.mcfunction", include_str!("filming/scene/data/vorda/function/take/t098.mcfunction")),
+    ("data/vorda/function/take/t108.mcfunction", include_str!("filming/scene/data/vorda/function/take/t108.mcfunction")),
+    ("data/vorda/function/take/t128.mcfunction", include_str!("filming/scene/data/vorda/function/take/t128.mcfunction")),
+    ("data/vorda/function/take/t137.mcfunction", include_str!("filming/scene/data/vorda/function/take/t137.mcfunction")),
+    ("data/vorda/function/take/t196.mcfunction", include_str!("filming/scene/data/vorda/function/take/t196.mcfunction")),
+    ("data/vorda/function/take/t200.mcfunction", include_str!("filming/scene/data/vorda/function/take/t200.mcfunction")),
 ];
 
 // ---------- состояние ----------
@@ -372,6 +418,7 @@ pub fn write_world(game_dir: &Path, now_ms: u64) -> Res<bool> {
     if created {
         util::atomic_write(&world.join("level.dat"), &level_dat(now_ms)?)?;
     }
+    util::atomic_write(&world.join(FILM_FILE), FILM.as_bytes())?;
     let pack = world.join("datapacks").join(DATAPACK);
     if pack.exists() {
         std::fs::remove_dir_all(&pack).map_err(|_| "Не удалось обновить пакет данных сцены (закрой игру и повтори).")?;
@@ -527,6 +574,77 @@ pub fn start(core: Arc<crate::Core>, friend: bool) -> Res<Value> {
         }
     });
     Ok(view().unwrap_or(Value::Null))
+}
+
+// ---------- «Нарядить»: образ героя ролика на свой аккаунт ----------
+
+/// Что надевается на свой аккаунт для ролика (слоты Мастерской; скин и остальное остаются как были). Те же вещи носит
+/// роль «ты» в film.json. Не купленное отбросит сверка прав — как у «Надеть» в Мастерской.
+pub const HERO: &[(&str, &str)] = &[("wings", "angel-gold"), ("hat", "royal"), ("aura", "sun-rays"), ("pet", "phoenix-chick"), ("cape", "none")];
+/// Образ до «Нарядить» (в профиле лаунчера): «Вернуть мой образ» кладёт его обратно.
+const BEFORE: &str = "filming-look-before.json";
+/// Последний сохранённый образ и Skin+ (файлы wardrobe.rs: `STATE`, `SKINPLUS_STATE`).
+const SAVED: &str = "wardrobe.json";
+const SAVED_SKINPLUS: &str = "skinplus.json";
+
+/// Образ «как у нового игрока» (modLook(DEFAULT_LOOK) Мастерской): скин аккаунта, ничего не надето.
+fn default_wardrobe() -> Value {
+    json!({"version": 1, "skin": "explorer", "hat": "none", "cape": "none", "emote": "Idle", "model": "default", "aura": "none",
+        "extended": {"hat": "none", "hair": "none", "face": "none", "ears": "none", "body": "none", "cape": "none", "wings": "none", "pet": "none", "aura": "none", "emote": "Idle", "skin": "account"}})
+}
+
+/// Образ для мода с вещами героя поверх `saved`. Поля старых модов (hat, cape, aura) — «none»: вещей героя там нет.
+pub fn dressed(saved: &Value) -> Value {
+    let mut w = if saved.get("version").is_some() && saved.is_object() { saved.clone() } else { default_wardrobe() };
+    if !w["extended"].is_object() {
+        w["extended"] = json!({});
+    }
+    for (slot, id) in HERO {
+        w["extended"][*slot] = json!(id);
+    }
+    for legacy in ["hat", "cape", "aura"] {
+        w[legacy] = json!("none");
+    }
+    w
+}
+
+fn read_value(path: &Path) -> Option<Value> {
+    util::read_json::<Value>(path, 256 * 1024).ok().flatten()
+}
+
+/// Надет ли сейчас образ ролика (есть что вернуть).
+pub fn is_dressed(profile: &Path) -> bool {
+    profile.join(BEFORE).is_file()
+}
+
+#[tauri::command]
+pub async fn filming_dress(core: CoreState<'_>, on: bool) -> Res<Value> {
+    let profile = core.profile.clone();
+    let before_file = profile.join(BEFORE);
+    let saved = read_value(&profile.join(SAVED)).unwrap_or(Value::Null);
+    let skin_plus = read_value(&profile.join(SAVED_SKINPLUS));
+    let owned_of = |v: &Value| if v["owned"].is_object() { v["owned"].clone() } else { json!({"version": 1, "moves": []}) };
+    let (wardrobe, owned) = if on {
+        // Прежний образ запоминаем один раз: повторное «Нарядить» не затирает его образом ролика.
+        if !before_file.is_file() {
+            util::write_json(&before_file, &json!({"wardrobe": saved["wardrobe"], "owned": saved["owned"], "at": util::iso_now()}))?;
+        }
+        (dressed(&saved["wardrobe"]), owned_of(&saved))
+    } else {
+        let Some(before) = read_value(&before_file) else { return Ok(json!({"dressed": false, "written": 0})) };
+        let wardrobe = if before["wardrobe"].is_object() { before["wardrobe"].clone() } else { default_wardrobe() };
+        (wardrobe, owned_of(&before))
+    };
+    let r = crate::wardrobe_sync(core, wardrobe, owned, skin_plus).await?;
+    if !on {
+        let _ = std::fs::remove_file(&before_file);
+    }
+    Ok(json!({"dressed": on, "written": r["written"]}))
+}
+
+#[tauri::command]
+pub fn filming_dressed(core: CoreState<'_>) -> bool {
+    is_dressed(&core.profile)
 }
 
 // ---------- команды ----------
@@ -755,6 +873,86 @@ mod tests {
         assert_eq!(crate::parse_deep_link("vorda://filming/"), Some(json!({"kind": "filming", "friend": false})));
         assert_eq!(crate::parse_deep_link("vorda://filming/friend"), Some(json!({"kind": "filming", "friend": true})));
         assert_eq!(crate::parse_deep_link("vorda://filming/other"), None);
+    }
+
+    #[test]
+    fn film_file_matches_the_take_and_the_mod() {
+        let film: Value = serde_json::from_str(FILM).unwrap();
+        assert_eq!(film["version"], 1);
+        // роли, которые раздаёт пакет данных (теги + vorda.n): у друга — «до» и «после»
+        for role in ["hero", "friend", "crew1", "crew2", "crew3"] {
+            assert!(film["looks"][role].as_array().is_some_and(|v| !v.is_empty()), "нет образа {role}");
+        }
+        assert_eq!(film["looks"]["friend"].as_array().unwrap().len(), 2);
+        // у героя в мире то же, что «Нарядить» надевает на аккаунт
+        for (slot, id) in HERO.iter().filter(|(_, id)| *id != "none") {
+            assert_eq!(film["looks"]["hero"][0][*slot], *id, "герой: {slot}");
+        }
+        // танцы: номер в vorda.dance = место в списке; дубль зовёт 1 «Танцпол» и 3 «Хмм…»
+        let dances: Vec<&str> = film["dances"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(dances.first(), Some(&"trend-dancefloor"));
+        assert_eq!(dances.get(2), Some(&"villager-hmm"));
+        // планы: склейки на ударах 0 · 1,95 · 3,9 · 5,85 с после секунды запаса — тики 20 · 59 · 98 · 137 дубля
+        let shots = film["shots"].as_array().unwrap();
+        let ids: Vec<&str> = shots.iter().filter_map(|s| s["id"].as_str()).collect();
+        assert_eq!(ids, ["F01", "F02", "F03", "F04"]);
+        for (shot, tick) in shots.iter().skip(1).zip([59, 98, 137]) {
+            assert!((shot["start"].as_f64().unwrap() - tick as f64 / 20.0).abs() < 1e-6, "{shot}");
+            assert!(SCENE.iter().any(|(p, _)| *p == format!("data/vorda/function/take/t{tick:03}.mcfunction")), "нет шага дубля на тике {tick}");
+        }
+        for shot in shots {
+            for key in ["from", "look"] {
+                assert_eq!(shot[key].as_array().map(Vec::len), Some(3), "{shot}");
+            }
+        }
+        // вещи и танцы есть в моде (каталоги Nexus в проекте; в чужой сборке без папки mod/ — пропуск)
+        let res = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mod/src/main/resources/assets/vorda_nexus");
+        if let (Ok(items), Ok(moves)) = (std::fs::read_to_string(res.join("cosmetics/catalog.json")), std::fs::read_to_string(res.join("dances/catalog.json"))) {
+            for look in film["looks"].as_object().unwrap().values().flat_map(|v| v.as_array().unwrap()) {
+                for (slot, id) in look.as_object().unwrap() {
+                    assert!(items.contains(&format!("\"{}\"", id.as_str().unwrap())), "{slot}: {id} нет в каталоге Nexus");
+                }
+            }
+            for d in &dances {
+                assert!(moves.contains(&format!("\"id\":\"{d}\"")) || moves.contains(&format!("\"id\": \"{d}\"")), "танца {d} нет в Nexus");
+            }
+        }
+    }
+
+    #[test]
+    fn take_needs_carpet_and_the_film_file_is_written() {
+        assert!(MODS.iter().any(|(id, _)| *id == "TQTTVgYE"), "Carpet (боты /player) в сборке");
+        let bots: Vec<&str> = SCENE.iter().filter(|(_, t)| t.lines().any(|l| l.trim_start().starts_with("player ") || l.contains(" run player "))).map(|(p, _)| *p).collect();
+        assert!(bots.iter().all(|p| p.contains("/take") || p.contains("/bot/")), "/player только в дубле и ботах: {bots:?}");
+        let dir = std::env::temp_dir().join(format!("vorda-filming-film-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_world(&dir, 1).unwrap();
+        let file = dir.join("saves").join(WORLD).join(FILM_FILE);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), FILM);
+        std::fs::write(&file, "{}").unwrap();
+        write_world(&dir, 2).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), FILM, "файл съёмки обновляется вместе с пакетом");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dressed_puts_the_hero_items_over_the_saved_look() {
+        let saved = json!({"version": 1, "skin": "custom", "customSkin": "data:image/png;base64,AA", "hat": "crown", "cape": "aurora", "emote": "Idle", "model": "slim", "aura": "stars",
+            "extended": {"hat": "crown", "cape": "aurora", "wings": "none", "aura": "stars", "skin": "custom", "body": "scarf"}});
+        let w = dressed(&saved);
+        for (slot, id) in HERO {
+            assert_eq!(w["extended"][*slot], *id);
+        }
+        // свой скин, модель и прочее — как было; старые поля без вещей героя
+        assert_eq!((w["skin"].as_str(), w["model"].as_str(), w["extended"]["body"].as_str()), (Some("custom"), Some("slim"), Some("scarf")));
+        assert_eq!(w["customSkin"], saved["customSkin"]);
+        assert_eq!((w["hat"].as_str(), w["cape"].as_str(), w["aura"].as_str()), (Some("none"), Some("none"), Some("none")));
+        // образа ещё не было — основа «как у нового игрока» со скином аккаунта
+        let fresh = dressed(&Value::Null);
+        assert_eq!(fresh["extended"]["skin"], "account");
+        assert_eq!(fresh["extended"]["wings"], "angel-gold");
+        assert!(crate::wardrobe::validate(&fresh, &json!({"version": 1, "moves": []})).is_ok());
+        assert!(crate::wardrobe::validate(&w, &json!({"version": 1, "moves": []})).is_ok());
     }
 
     #[test]

@@ -14,6 +14,11 @@
   let st = $state<FilmingStatus | null>(null);
   let error = $state<string | null>(null);
   let refreshed = false;
+  /** Образ ролика надет на аккаунт (есть что вернуть); note — что сказать после «Нарядить» */
+  let dressed = $state(false);
+  let note = $state<string | null>(null);
+  let busy = $state(false);
+  void call('filming_dressed').then((d) => (dressed = d)).catch(() => undefined);
 
   const friend = $derived(st?.friend ?? filmingUi.friend);
   const count = $derived(st ? progress(st.parts) : { done: 0, total: 0 });
@@ -61,9 +66,31 @@
     refreshed = false;
     await begin();
   }
+  // «Играть»: сначала образ героя на свой аккаунт — как «Надеть» в Мастерской (что не куплено, не наденется), потом игра.
+  // Не вышло (нет сети) — играем всё равно: в мире-сцене Nexus и так покажет образы ролей на этом ПК.
   async function play() {
+    busy = true;
+    try {
+      await call('filming_dress', { on: true });
+      dressed = true;
+    } catch {
+      /* без интернета образ не сверить — в мире-сцене образы ролей всё равно видны */
+    }
+    busy = false;
     filmingUi.close();
     await app.launch(FILMING_SLUG, FILMING_WORLD);
+  }
+  async function undress() {
+    busy = true;
+    note = null;
+    try {
+      const r = await call('filming_dress', { on: false });
+      dressed = r.dressed;
+      note = 'Твой прежний образ вернулся во все сборки с VORDA Nexus.';
+    } catch (e) {
+      note = (e as Error).message;
+    }
+    busy = false;
   }
   function friends() {
     filmingUi.close();
@@ -96,8 +123,8 @@
         Ставим ту же сборку, что у друга: Fabric 1.21.1, Sodium, Iris, лёгкие шейдеры MakeUp, VORDA Nexus и Link. Дальше друг позовёт
         тебя в свой мир-сцену.
       {:else}
-        Ставим сборку для съёмки: Fabric 1.21.1, Sodium, Iris, шейдеры Complementary, VORDA Nexus и Link — и мир-сцену: дом друга с
-        дверью, поляна с цветами, вид на закат. Сцена построится сама, когда войдёшь в мир.
+        Ставим сборку для съёмки: Fabric 1.21.1, Sodium, Iris, шейдеры Complementary, VORDA Nexus, Link и Carpet (боты-актёры) — и
+        мир-сцену: дом друга с дверью, поляна с цветами, вид на закат. Сцена построится сама, когда войдёшь в мир.
       {/if}
     </p>
 
@@ -147,15 +174,17 @@
       <div class="done">
         <b>Готово — сборка «VORDA Съёмка» в Библиотеке.</b>
         <ol>
-          <li>Включи запись: <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> (Xbox Game Bar) или OBS, 60 кадров/с. Один длинный файл — нормально.</li>
-          <li>«Играть в мире-сцене» — дом, поляна и метки построятся сами за пару секунд.</li>
-          <li>Позови друга: «Открыть мир друзьям» → «Позвать». Он появится в доме за дверью.</li>
-          <li>Перед дублями — <kbd>F1</kbd> (без интерфейса) и <kbd>F5</kbd> (вид сзади). Новый дубль — <code>/function vorda:reset</code>, убрать метки — <code>/function vorda:clear_hints</code>.</li>
+          <li>«Играть в мире-сцене» — дом, поляна и метки построятся сами за пару секунд. На тебя наденется образ героя ролика (крылья, корона, аура).</li>
+          <li>Включи запись: <kbd>Win</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> (Xbox Game Bar) или OBS, 60 кадров/с.</li>
+          <li>Можно одному: <code>/function vorda:take</code> — боты-актёры в образах играют весь ролик, камера сама снимает планы F01–F04 (~10 с). Повтор — та же команда.</li>
+          <li>С живым другом: «Открыть мир друзьям» → «Позвать» — он появится в доме за дверью. Все команды — <code>/function vorda:help</code>.</li>
         </ol>
         <span class="muted small">Шейдеры: {shaderName(st.shader)}. Файлы клади в Desktop\VORDA-footage — нарежем сами.</span>
       </div>
+      {#if note}<p class="muted small">{note}</p>{/if}
       <div class="acts">
-        <button class="btn primary fx" onclick={play} disabled={app.game.state !== 'idle'}><Icon name="play" size={16} />Играть в мире-сцене</button>
+        {#if dressed}<button class="btn fx grow-left" onclick={undress} disabled={busy}>Вернуть мой образ</button>{/if}
+        <button class="btn primary fx" onclick={play} disabled={busy || app.game.state !== 'idle'}><Icon name="play" size={16} />Играть в мире-сцене</button>
         <button class="btn fx" onclick={close}>Закрыть</button>
       </div>
     {/if}
@@ -336,5 +365,8 @@
   }
   .grow {
     flex: 1;
+  }
+  .grow-left {
+    margin-right: auto;
   }
 </style>

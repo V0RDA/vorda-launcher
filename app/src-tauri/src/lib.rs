@@ -3400,7 +3400,7 @@ pub fn run() {
             game_accounts, game_account_add_offline, game_account_microsoft_start, game_account_microsoft_cancel, game_account_elyby_login, game_account_select, game_account_remove,
             link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, trial_start, trial_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending,
             selftest::selftest_status, selftest::selftest_start, selftest::selftest_cancel, selftest::selftest_skip, selftest::selftest_voice, selftest::selftest_guest, selftest::selftest_report, selftest::selftest_open_report, selftest::selftest_send, selftest::selftest_clear,
-            filming::filming_start, filming::filming_status, filming::filming_cancel,
+            filming::filming_start, filming::filming_status, filming::filming_cancel, filming::filming_dress, filming::filming_dressed,
             clips_status, clips_list, clips_settings, clips_render, clips_cancel, clips_media, clips_export, clips_reveal, clips_copy, clips_delete, clips_pin,
             download_status,
             content_catalog::catalog_search, content_catalog::catalog_project, content_catalog::catalog_sets, content_catalog::catalog_target,
