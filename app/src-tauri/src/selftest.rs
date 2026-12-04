@@ -1236,7 +1236,7 @@ async fn system_checks(core: &CoreArc) -> (Vec<Check>, Value, bool) {
     let prefs = core.prefs.get();
     let (info, gl, free) = tokio::task::spawn_blocking({
         let root = layout.as_ref().map(|l| l.root.clone());
-        move || (crate::system::info(), crate::gl_check::info(), root.and_then(|r| crate::platform::disks::free_space(&r)))
+        move || (crate::system::info(), crate::gl_check::info(), root.and_then(|r| crate::migrate::free_space(&r)))
     })
     .await
     .unwrap_or_else(|_| (crate::system::info(), crate::gl_check::GlInfo { version: String::new(), renderer: String::new(), vendor: String::new(), major: 0, minor: 0, remote: false, software: false, failed: true }, None));
@@ -1516,7 +1516,7 @@ async fn pack(core: &CoreArc, layout: &crate::runtime::Layout, spec: &PackSpec, 
     let (mut menu_at, mut world_at) = (None::<u64>, None::<u64>);
     let mut fps: Option<Value> = None;
     let mut shot: Option<Vec<u8>> = None;
-    let mut ended = "";
+    let mut ended: &str;
     let want_fps = options.fps && spec.nexus;
     let closed = |events: &Arc<Mutex<Vec<GameEvent>>>| lock(events).iter().any(|e| e.phase == "closed");
     loop {
@@ -1862,7 +1862,6 @@ pub fn selftest_clear() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read as _;
 
     /// Мини-читатель NBT для проверки level.dat: (тип, имя) верхнего уровня и плоский список имён → значение.
     fn read_nbt(bytes: &[u8]) -> Vec<(String, String)> {

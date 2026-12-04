@@ -19,6 +19,7 @@
 <div class="card st-{st} r-{item.rarity}" class:sel={selected} class:top style:--rc={r.color} style:--d="{delay}ms" onpointerenter={() => (hover = true)} onpointerleave={() => (hover = false)} role="presentation">
   <button class="pick" onclick={onpick} aria-pressed={selected} aria-label="{item.name}, {r.name}, {STATE_TEXT[st]}{item.price && st === 'buy' ? ` за ${item.price} вордов` : ''}">
     <span class="plinth" aria-hidden="true"></span>
+    {#if item.rarity === 'mythic'}<span class="pearl" aria-hidden="true"></span>{/if}
     <span class="th"><ItemThumb {item} size={80} {skin} {slim} {clip} {model} live={hover || selected} /></span>
     <span class="nm">{item.name}</span>
     <span class="meta">
@@ -154,6 +155,96 @@
       background-position: -60% 0;
     }
   }
+  /* ---- язык редкостей (cosmetics-hd, rarityFx.ts / core/Rarity): чем реже, тем больше света ----
+     В покое — только статичные градиенты (сотни карточек в сетке ничего не пересчитывают каждый кадр);
+     движение — лишь у карточки под мышью или выбранной. */
+  .r-rare .pick {
+    box-shadow: inset 0 -36px 44px -38px color-mix(in srgb, var(--rc) 40%, transparent);
+  }
+  .r-epic .pick {
+    box-shadow: inset 0 -40px 50px -36px color-mix(in srgb, var(--rc) 55%, transparent);
+  }
+  .r-legendary .pick,
+  .r-mythic .pick {
+    box-shadow:
+      inset 0 -44px 54px -34px color-mix(in srgb, var(--rc) 62%, transparent),
+      0 0 18px -8px color-mix(in srgb, var(--rc) 60%, transparent);
+  }
+  /* легендарное: лучи за вещью; мифическое: перламутровая рамка */
+  .r-legendary .plinth::before,
+  .r-mythic .plinth::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 120px;
+    height: 120px;
+    margin: -96px 0 0 -60px;
+    border-radius: 50%;
+    background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--rc) 34%, transparent) 0 6deg, transparent 6deg 22deg);
+    -webkit-mask: radial-gradient(closest-side, #000 20%, transparent);
+    mask: radial-gradient(closest-side, #000 20%, transparent);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+  .r-mythic .pearl {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: conic-gradient(from var(--ang, 0deg), #ff6b9a, #b98cff, #5bd0ff, #9dffd0, #ffd36b, #ff6b9a);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: 0.75;
+    pointer-events: none;
+  }
+  .r-epic .pick:hover::after {
+    opacity: 1;
+    animation: glint 1100ms var(--ease) both;
+  }
+  .r-epic .pick::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(115deg, transparent 35%, color-mix(in srgb, var(--rc) 85%, #fff) 50%, transparent 65%) 200% 0 / 250% 100% no-repeat;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .r-legendary .pick:hover .plinth::before,
+  .r-mythic .pick:hover .plinth::before,
+  .r-legendary.sel .plinth::before,
+  .r-mythic.sel .plinth::before {
+    animation: rays 14s linear infinite;
+    opacity: 0.8;
+  }
+  .r-mythic .pick:hover .pearl,
+  .r-mythic.sel .pearl {
+    animation: pearl 6s linear infinite;
+  }
+  @property --ang {
+    syntax: '<angle>';
+    inherits: false;
+    initial-value: 0deg;
+  }
+  @keyframes rays {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  @keyframes pearl {
+    to {
+      --ang: 360deg;
+    }
+  }
   .sel .pick {
     border-color: var(--ac);
     box-shadow: 0 0 0 1px var(--ac);
@@ -270,6 +361,19 @@
     .card,
     .top .pick:hover::after {
       animation: none;
+    }
+  }
+  /* «меньше движения»: лучи и перламутр не выключаются, а еле идут */
+  @media (prefers-reduced-motion: reduce) {
+    .r-legendary .pick:hover .plinth::before,
+    .r-mythic .pick:hover .plinth::before,
+    .r-legendary.sel .plinth::before,
+    .r-mythic.sel .plinth::before {
+      animation-duration: 40s;
+    }
+    .r-mythic .pick:hover .pearl,
+    .r-mythic.sel .pick::before {
+      animation-duration: 18s;
     }
   }
 </style>

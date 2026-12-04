@@ -1,4 +1,6 @@
 <script lang="ts">
+  import RarityReveal from '../lib/workshop/RarityReveal.svelte';
+  import { tier as rarityTier } from '../lib/workshop/rarityFx';
   // Мастерская: слева — сцена с персонажем (вращение, приближение, примерка, превью эмоций и танцев),
   // справа — витрина: разделы старой Мастерской (~890 вещей), фильтры, избранное, образы.
   // Своё надевается сразу и уходит в игру (мод VORDA Nexus); чужое — примерка, видна только тебе.
@@ -295,14 +297,19 @@
     walletOpen = true;
   }
   let celebrate = $state(0);
+  // Открытие по редкости (cosmetics-hd): самая редкая из купленных вещей
+  let opened = $state<{ tier: number; name: string } | null>(null);
   async function confirmBuy() {
     if (!buying) return;
     busy = true;
     const got: string[] = [];
+    let best: { tier: number; name: string } | null = null;
     for (const i of buying) {
       const r = await call('cosmetics_buy', { key: i.key }).catch((e) => ({ ok: false as const, code: 'error' as const, message: String(e) }));
       if (r.ok) {
         got.push(i.name);
+        const t = rarityTier(i.rarity);
+        if (!best || t > best.tier) best = { tier: t, name: i.name };
         wallet.setBalance(r.balance);
         continue;
       }
@@ -317,6 +324,7 @@
     await Promise.all([loadShowcase(), wallet.refresh()]);
     if (got.length) {
       buying = null;
+      opened = best;
       celebrate++;
       sfx('ready');
       toasts.ok(got.length === 1 ? `«${got[0]}» теперь твоя` : `Куплено вещей: ${got.length}`, 'Уже на персонаже и в игре. Вещь остаётся в аккаунте навсегда.');
@@ -424,7 +432,7 @@
     <div class="stage" bind:clientWidth={stageW} bind:clientHeight={stageH} style:background={neutral ? SCENES.studio : scene} role="slider" tabindex="0" aria-label="Персонаж: тяни мышью или ← → чтобы повернуть, колесо или + − — приблизить" aria-valuenow={Math.round(yaw)} aria-valuemin={-180} aria-valuemax={180} onpointerdown={down} onpointermove={move} onpointerup={() => (dragX = null)} onwheel={wheel} onkeydown={key}>
       <!-- за манекеном — лёгкий CSS-градиент сцены: живой 3D-фон убран вместе с разделом «Фон» (27.11, лагало) -->
       <div class="floor" aria-hidden="true"></div>
-      {#key celebrate}{#if celebrate}<div class="confetti" aria-hidden="true">{#each Array(24) as _, k (k)}<i style:--k={k}></i>{/each}</div>{/if}{/key}
+      {#key celebrate}{#if celebrate && opened}<RarityReveal tier={opened.tier} name={opened.name} />{:else if celebrate}<div class="confetti" aria-hidden="true">{#each Array(24) as _, k (k)}<i style:--k={k}></i>{/each}</div>{/if}{/key}
       <div class="fig" bind:this={figEl} style:transform={fitY ? `translateY(${fitY}px)` : null}>
         <Mannequin {skin} slim={look.model === 'slim'} {px} {yaw} items={worn} models={allModels} {cape} capeItem={capeItem ?? null} move={anim === 'walk' ? { id: 'walk', sub: '' } : playing && emoteItem ? { id: emoteItem.id, sub: emoteItem.sub } : null} still={!perf.rich} skinplus={spView} clip={playing && emoteItem ? (clips[emoteItem.id] ?? null) : null} rate={speed} paused={paused} seek={scrub} fx={fxOn} ghost={onlyItem} />
       </div>

@@ -44,12 +44,15 @@
     { id: 'gg', icon: null, label: 'GG' },
   ];
 
+  let { hidden = false }: { hidden?: boolean } = $props();
   let sentinel = $state<HTMLDivElement | null>(null);
   let list = $state<HTMLDivElement | null>(null);
   let playing = $state<string | null>(null);
   let now = $state(Date.now());
   // первая страница — после отрисовки списка друзей (свободное время браузера), а не вместе с ним
+  // скрытая лента не грузится; показали — первая страница сразу
   $effect(() => {
+    if (hidden) return;
     const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
     const id = ric ? ric(() => void feed.open(), { timeout: 600 }) : window.setTimeout(() => void feed.open(), 150);
     const t = setInterval(() => (now = Date.now()), 60_000);
@@ -96,7 +99,7 @@
   }
 </script>
 
-<aside class="feed" aria-label="Что нового у друзей">
+<aside class="feed" aria-label="Что нового у друзей" aria-hidden={hidden} inert={hidden}>
   <div class="fh">
     <div class="ft"><h2>Что нового у друзей</h2><span class="dim">за две недели</span></div>
     <div class="seg" role="tablist" aria-label="Что показывать">
@@ -180,9 +183,16 @@
   .feed {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
+    overflow: hidden;
     border-left: 1px solid var(--line);
     background: var(--bg-2);
+  }
+  .fh,
+  .fl {
+    /* ширина своя: при скрытии колонка сужается, а содержимое не переливается — просто уходит за край */
+    width: var(--feed-w, 420px);
   }
   .fh {
     flex: none;

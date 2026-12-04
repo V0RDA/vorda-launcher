@@ -51,16 +51,17 @@
     };
   });
   const fav = $derived(friendsHub.favs.has(f.id));
-  const items = $derived(
-    [
-      { a: 'chat' as const, icon: 'message' as IconName, label: 'Написать' },
-      f.presence === 'playing' ? { a: 'ask' as const, icon: 'send' as IconName, label: friendsHub.askedRecently(f.id) ? 'Попросили приглашение' : 'Попросить приглашение', off: friendsHub.askedRecently(f.id) } : null,
-      f.presence !== 'offline' ? { a: 'invite' as const, icon: 'plus' as IconName, label: 'Позвать к себе' } : null,
-      canWatch ? { a: 'watch' as const, icon: 'eye' as IconName, label: canWatch === 'ask' ? 'Попросить показать игру' : 'Смотреть игру' } : null,
-      f.presence !== 'offline' ? { a: 'call' as const, icon: 'phone' as IconName, label: 'Позвонить' } : null,
-      { a: 'gift' as const, icon: 'gift' as IconName, label: 'Подарить' },
-    ].filter((x): x is { a: MenuAct; icon: IconName; label: string; off?: boolean } => !!x),
-  );
+  type Item = { a: MenuAct; icon: IconName; label: string; off?: boolean };
+  const items = $derived.by(() => {
+    const asked = friendsHub.askedRecently(f.id);
+    const out: Item[] = [{ a: 'chat', icon: 'message', label: 'Написать' }];
+    if (f.presence === 'playing') out.push({ a: 'ask', icon: 'send', label: asked ? 'Попросили приглашение' : 'Попросить приглашение', off: asked });
+    if (f.presence !== 'offline') out.push({ a: 'invite', icon: 'plus', label: 'Позвать к себе' });
+    if (canWatch) out.push({ a: 'watch', icon: 'eye', label: canWatch === 'ask' ? 'Попросить показать игру' : 'Смотреть игру' });
+    if (f.presence !== 'offline') out.push({ a: 'call', icon: 'phone', label: 'Позвонить' });
+    out.push({ a: 'gift', icon: 'gift', label: 'Подарить' });
+    return out;
+  });
   function toggleGroup(id: string) {
     const g = friendsHub.groups.find((x) => x.id === id);
     if (!g) return;

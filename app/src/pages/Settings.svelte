@@ -24,7 +24,13 @@
   import { sfx, audio } from '$lib/sound/audio';
   import { win } from '$lib/state/window.svelte';
   import { tour } from '$lib/tour/state.svelte';
+  import { selftestUi } from '$lib/selftest/state.svelte';
   import { UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS, UI_SCALE_STEP, clampUiScale } from '$lib/logic/uiScale';
+
+  // «Проверка VORDA»: пятый щелчок по номеру версии открывает скрытый пункт
+  function tapVersion() {
+    if (selftestUi.tap()) toasts.show({ title: 'Проверка VORDA', text: 'Пункт открыт — он ниже, под версией.', icon: 'gauge' });
+  }
 
   let W = $state.raw<typeof WatchMod | null>(null);
   void loadWatch?.().then((m) => (W = m));
@@ -328,7 +334,7 @@
         {:else}
           <section class="box panel">
             {@render hd('cube', 'Версия лаунчера')}
-            <div class="kv"><Icon name="cube" /><span>VORDA Launcher <b class="mono">{upd?.current ?? '…'}</b></span></div>
+            <div class="kv"><Icon name="cube" /><span>VORDA Launcher <button class="vtap mono" onclick={tapVersion} aria-label="Версия лаунчера">{upd?.current ?? '…'}</button></span></div>
             {#if upd && !upd.configured}
               {#if app.system?.platform === 'linux'}
                 <!-- Linux: автообновление только для установщика Windows (updater.rs); здесь — пакет с сайта -->
@@ -356,13 +362,32 @@
               <p class="muted small">Установлена последняя версия.</p>
             {/if}
           </section>
+          {#if selftestUi.unlocked}
+            <!-- 04.12: «Проверка VORDA» для тестеров (selftest.rs). Пункт скрыт: ссылка vorda://selftest или 5 щелчков по версии -->
+            <section class="box panel">
+              {@render hd('gauge', 'Проверка VORDA')}
+              <div class="kv"><Icon name="gamepad" /><span>Лаунчер сам запустит тестовые сборки, проверит игру, шейдеры, Nexus и голос и соберёт отчёт для команды</span><button class="btn sm primary fx" onclick={() => selftestUi.show()}>Открыть</button></div>
+            </section>
+          {/if}
         {/if}
       </div>
     {/key}
   </div>
 </div>
 
+{#if selftestUi.open}
+  {#await import('$lib/selftest/SelfTest.svelte') then M}<M.default />{/await}
+{/if}
+
 <style>
+  .vtap {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-weight: 700;
+    cursor: default;
+  }
   .secret-warn {
     display: flex;
     gap: 8px;

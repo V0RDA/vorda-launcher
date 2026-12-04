@@ -304,6 +304,7 @@
       ]}
     />
     <span class="grow"></span>
+    {#if tab === 'friends'}<button class="btn sm ghost fx" onclick={() => friendsHub.toggleFeed()} aria-pressed={!friendsHub.feedHidden} title={friendsHub.feedHidden ? 'Показать ленту друзей справа' : 'Скрыть ленту — список друзей на всю ширину'}><Icon name={friendsHub.feedHidden ? 'eye' : 'layers'} size={16} />{friendsHub.feedHidden ? 'Показать ленту' : 'Скрыть ленту'}</button>{/if}
     <!-- Приглашение по ссылке (docs/features/invite-link.md): для тех, кого ещё нет в друзьях и даже нет лаунчера -->
     <button class="btn sm ghost fx" onclick={() => ((linkOpen = true), sfx('open'))} title="Позвать по ссылке"><Icon name="link" size={16} />Ссылка-приглашение</button>
     <div class="addw" bind:this={addBox}>
@@ -330,7 +331,7 @@
   </div>
 
   {#if tab === 'friends'}
-    <div class="fv2">
+    <div class="fv2" class:nofeed={friendsHub.feedHidden}>
       <section class="fmain" aria-label="Список друзей">
         {#if friends === null}
           <div class="load" aria-busy="true">{#each Array.from({ length: 8 }, (_, k) => k) as k (k)}<i style:--k={k}></i>{/each}</div>
@@ -357,7 +358,7 @@
         {/if}
         <PartyBar {V} onmore={() => ((morePeople = true), sfx('open'))} oncreate={() => ((wizard = true), sfx('open'))} onsearch={() => setTab('party')} />
       </section>
-      <FeedColumn />
+      <FeedColumn hidden={friendsHub.feedHidden} />
     </div>
   {:else}
     <div class="body scroll">
@@ -584,12 +585,23 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 420px;
+    --feed-w: 420px;
+    grid-template-columns: minmax(0, 1fr) var(--feed-w);
     border-top: 1px solid var(--line);
+    /* скрыть/показать ленту — колонка плавно сужается до нуля, список занимает всю ширину */
+    transition: grid-template-columns var(--t-panel, 0.32s) var(--ease, ease);
+  }
+  .fv2.nofeed {
+    grid-template-columns: minmax(0, 1fr) 0px;
   }
   @media (max-width: 1240px) {
     .fv2 {
-      grid-template-columns: minmax(0, 1fr) 340px;
+      --feed-w: 340px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fv2 {
+      transition-duration: 0.18s;
     }
   }
   .fmain {

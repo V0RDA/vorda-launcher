@@ -10,7 +10,7 @@ import { sfx } from '../sound/audio';
 import type { FriendGroup } from './list';
 
 const KEY = 'vorda:friends-v2';
-type Saved = { favs: string[]; groups: FriendGroup[] };
+type Saved = { favs: string[]; groups: FriendGroup[]; feedHidden?: boolean };
 function read(): Saved {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Saved> | null;
@@ -21,7 +21,7 @@ function read(): Saved {
           .slice(0, 20)
           .map((g) => ({ id: g.id, name: g.name.slice(0, 24), members: g.members.filter((x) => typeof x === 'string').slice(0, 500) }))
       : [];
-    return { favs, groups };
+    return { favs, groups, feedHidden: v?.feedHidden === true };
   } catch {
     return { favs: [], groups: [] };
   }
@@ -34,6 +34,8 @@ class FriendsHub {
   groups = $state.raw<FriendGroup[]>([]);
   /** Кого я уже попросил (до ответа): кнопка показывает «Попросили» */
   asked = $state.raw<ReadonlyMap<string, number>>(new Map());
+  /** Лента справа скрыта (владелец 04.12: «ленту в друзьях сделай так, чтобы можно было скрыть»); запоминается */
+  feedHidden = $state(false);
   #loaded = false;
 
   load() {
@@ -42,10 +44,15 @@ class FriendsHub {
     const s = read();
     this.favs = new Set(s.favs);
     this.groups = s.groups;
+    this.feedHidden = !!s.feedHidden;
+  }
+  toggleFeed() {
+    this.feedHidden = !this.feedHidden;
+    this.#save();
   }
   #save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ favs: [...this.favs], groups: this.groups }));
+      localStorage.setItem(KEY, JSON.stringify({ favs: [...this.favs], groups: this.groups, feedHidden: this.feedHidden }));
     } catch {
       /* без хранилища — до перезапуска */
     }

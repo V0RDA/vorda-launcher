@@ -21,6 +21,7 @@ import { chatMock } from './chat';
 import { genesisMock } from './genesis-mock';
 import { hostingMock } from './hosting-mock';
 import { migrateMock } from './migrate';
+import { selftestMock } from './selftest';
 import { pulseMock, pulseMockAfterGame, type PulseMockHandlers } from './pulse-mock';
 
 type Listener = (p: unknown) => void;
@@ -617,6 +618,7 @@ const h: Handlers = {
   // «Друзья» v2 (04.12): 120+ друзей, лента, «Попросить приглашение»
   ...friendsMock,
   // Переезд: перенесённая сборка появляется в мок-Библиотеке
+  ...selftestMock(),
   ...migrateMock(({ name, minecraft, loader, loaderVersion }) => {
     const L = ({ vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt' } as const)[loader];
     const i = inst('mig-' + (Date.now() % 100000), { packId: null, name, phrase: 'Перенесена из другого лаунчера', loader: L, version: minecraft, loaderVersion, cover: null, effect: 'none', modCount: 0 });

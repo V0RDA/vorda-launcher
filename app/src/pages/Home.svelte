@@ -1,6 +1,7 @@
 <script lang="ts">
   // Главная (ТЗ §4.1, максимум 4 блока): сцена дня, персонаж, «Мои сборки», полоса «Сейчас»
   // и одна строка VORDA AI.
+  import { friendsHub } from '$lib/friends/hub.svelte';
   import { onDestroy } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import Avatar from '$lib/components/Avatar.svelte';
@@ -171,7 +172,8 @@
     setTimeout(() => app.launch(slug, w, force, fresh), mode === 'short' ? 380 : 2050);
   }
   const fix = () => cur && (ui.fix = { slug: cur.slug });
-  const join = (f: Friend) => app.joinFriend(f);
+  // 04.12 (правило владельца): к другу в мир — только по приглашению: просим его позвать
+  const join = (f: Friend) => void friendsHub.askInvite(f);
 
   function key(e: KeyboardEvent) {
     if (e.key === 'Enter' && (document.activeElement === document.body || document.activeElement?.closest('.hero'))) {
@@ -337,7 +339,7 @@
               <span class="avl"><Avatar id={friend.avatar} user={friend.id} size={40} /></span>
               <div class="nt"><b>{friend.nick}</b><span>{friend.activity}</span></div>
             </div>
-            <button class="cta fx tight" onclick={() => join(friend!)}><Icon name="arrow" size={15} />Зайти к нему</button>
+            <button class="cta fx tight" disabled={friendsHub.askedRecently(friend.id)} onclick={() => join(friend!)} title="Зайти можно только по приглашению — друг получит запрос"><Icon name="send" size={15} />{friendsHub.askedRecently(friend.id) ? 'Попросили' : 'Попросить приглашение'}</button>
           </div>
         {/if}
         {#if quest}

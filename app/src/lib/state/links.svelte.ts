@@ -8,6 +8,7 @@ import { app } from './app.svelte';
 import { router } from './router.svelte';
 import { toasts } from './toasts.svelte';
 import { catalogRef } from '../logic/sharedPack';
+import { selftestUi } from '../selftest/state.svelte';
 
 class LinksState {
   /** Код ссылки «Друг поделился сборкой» — открыто окно */
@@ -36,6 +37,11 @@ class LinksState {
         // их нет; открываем окно «Друг поделился сборкой» и ставим сборку целиком
         if (catalogRef(l.id)) this.share = l.id;
         else router.go({ name: 'pack', id: l.id });
+        break;
+      case 'selftest':
+        // «Проверка VORDA» (файл VORDA-Проверка.cmd): окно проверки поверх «Настройки → Обновления»
+        router.go({ name: 'settings', group: 'updates' });
+        selftestUi.show(l.guest);
         break;
       case 'join':
         toasts.show({ title: `Сервер ${l.server}`, text: 'Добавь его: «Добавить сборку» → «Сервер по IP» — лаунчер подберёт версию и моды.', icon: 'server' });

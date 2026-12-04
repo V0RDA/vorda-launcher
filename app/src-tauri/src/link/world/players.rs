@@ -102,7 +102,7 @@ mod tests {
     fn offline_uuid_matches_minecraft() {
         // Известные значения: UUID.nameUUIDFromBytes("OfflinePlayer:Notch") и «…:jeb_».
         assert_eq!(offline_uuid("Notch"), "b50ad385-829d-3141-a216-7e7d7539ba7f");
-        assert_eq!(offline_uuid("jeb_"), "1c8a4c6c-41cf-3bc0-92d4-d4b8b3f1d0b3".to_string().chars().collect::<String>().replace('x', ""));
+        assert_eq!(offline_uuid("jeb_"), "a762f560-4fce-3236-812a-b80efff0b62b");
         assert_eq!(normal_uuid("069A79F444E94726A5BEFCA90E38AAF5").unwrap(), "069a79f4-44e9-4726-a5be-fca90e38aaf5");
         assert!(normal_uuid("../../x").is_none());
     }

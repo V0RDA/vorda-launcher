@@ -22,6 +22,7 @@ import { guideTauri } from './guide';
 import { chatTauri } from './chat';
 import { hostingTauri } from './hosting-tauri';
 import { migrateTauri } from './migrate';
+import { selftestTauri } from './selftest';
 import { prefsFromCore, prefsToCore, type CorePrefs } from './prefs-map';
 import { verdictFromCore, verdictFromReport, type CoreIssue } from '../logic/verdict';
 import { msStart, type MsPending } from '../logic/gameAuth';
@@ -500,7 +501,7 @@ async function instance(i: BInstance): Promise<T.Instance> {
 async function libraryList(): Promise<T.Instance[]> {
   const snap = await call<{ instances: (BInstance & { source?: string })[] }>('library_list');
   // служебная сборка испытаний (ядро ставит её само) — не в Библиотеке
-  return Promise.all(snap.instances.filter((i) => i.source !== 'vorda-challenges' && i.id !== 'vorda-challenges').map(instance));
+  return Promise.all(snap.instances.filter((i) => i.source !== 'vorda-challenges' && i.id !== 'vorda-challenges' && i.source !== 'vorda-selftest').map(instance));
 }
 
 function fixToAction(f: BFix, slug: string): T.AiAction {
@@ -559,6 +560,7 @@ const h: H = {
   ...genesisTauri(api, call),
   ...hostingTauri(call, api),
   ...migrateTauri(call),
+  ...selftestTauri(call),
   // Путеводитель — только во внутренней сборке (VITE_VORDA_GUIDE=1), как «Смотреть друга» и Пульс: условие здесь,
   // чтобы Rollup выкинул мост целиком и в публичном tauri-*.js не было команд guide_* и маршрута guide
   ...(import.meta.env.VITE_VORDA_GUIDE === '1' ? guideTauri(call, api) : ({} as ReturnType<typeof guideTauri>)),

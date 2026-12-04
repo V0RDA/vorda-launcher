@@ -15,8 +15,10 @@ import type { GuideCommands } from './guide';
 import type { ChatCommands } from './chat';
 import type { HostingCommands } from './hosting';
 import type { MigrateCommands } from './migrate';
+import type { SelftestCommands } from './selftest';
 import type { GenesisCommands } from '../genesis/types';
 export * from './migrate';
+export * from './selftest';
 export * from './hosting';
 export * from './shop';
 export * from './watch';
@@ -968,7 +970,7 @@ export interface NexusChoice {
 
 /* ---------- Ссылки на сборки (docs/ideas/pack-links.md) ---------- */
 /** Ссылка, с которой открыли лаунчер (vorda://…). Игрок её не видит: делится https-ссылкой playvorda.ru */
-export type DeepLink = { kind: 'pack'; id: string } | { kind: 'invite'; code: string } | { kind: 'join'; server: string } | { kind: 'link'; code: string } | { kind: 'share'; code: string };
+export type DeepLink = { kind: 'pack'; id: string } | { kind: 'invite'; code: string } | { kind: 'join'; server: string } | { kind: 'link'; code: string } | { kind: 'share'; code: string } | { kind: 'selftest'; guest: boolean };
 export interface ShareResult {
   url: string;
   /** Моды, добавленные файлом: в ссылку не попали — друг поставит их сам */
@@ -989,7 +991,7 @@ export interface SharedPack {
   manual: number;
 }
 
-export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands {
+export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands, SelftestCommands {
   system_info: [void, SystemInfo];
   read_preferences: [void, Preferences];
   save_preferences: [{ prefs: Preferences }, Preferences];

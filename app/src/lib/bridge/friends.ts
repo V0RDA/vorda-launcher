@@ -108,7 +108,7 @@ const str = (v: unknown, max = 120) => (typeof v === 'string' ? v.slice(0, max) 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 /** Подписанная ссылка Музея (/api/museum/media/<id>/file|poster?e&s) → полная; чужие адреса не берём */
 export function siteMediaUrl(v: unknown): string | null {
-  return typeof v === 'string' && /^/api/museum/media/[A-Za-z0-9_-]{22}/(file|poster)?[A-Za-z0-9=&_.-]{1,300}$/.test(v) ? 'https://playvorda.ru' + v : null;
+  return typeof v === 'string' && /^\/api\/museum\/media\/[A-Za-z0-9_-]{22}\/(file|poster)\?[A-Za-z0-9=&_.-]{1,300}$/.test(v) ? 'https://playvorda.ru' + v : null;
 }
 export function reactionsOf(v: unknown): Partial<Record<FeedReaction, number>> {
   const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};

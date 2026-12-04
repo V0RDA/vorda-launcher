@@ -299,6 +299,11 @@ impl std::fmt::Debug for RelayTicket {
 }
 
 impl RelayTicket {
+    /// Сам пропуск — для соединений «Мира компании» с тем же ретранслятором (link/world/client.rs).
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// Разбирает ответ POST /api/link/ticket. Узел и порт обязаны быть ретранслятором VORDA.
     pub fn parse(reply: &Value) -> Res<Self> {
         if reply.get("host").and_then(Value::as_str) != Some(PUBLIC_HOST)
@@ -366,7 +371,14 @@ pub struct RelaySession {
     active: Arc<Active>,
     /// Кроссплей: адрес шлюза для друзей с Bedrock («playvorda.ru:19132»), если ретранслятор открыл мир для Bedrock.
     bedrock: Option<String>,
+    /// «Мир компании» (04.12): ответ ретранслятора о мире ({id, epoch, seq, stored, name}), если мир — компании.
+    company: Option<Value>,
+    /// Адрес ретранслятора — для пакетов мира компании (отдельные соединения к тому же узлу).
+    relay: SocketAddr,
 }
+
+/// Сообщения ретранслятора о мире компании (members, changing, handed, alone, rebase, ready, error) — в link/world.
+pub type CompanyMessages = Box<dyn Fn(Value) + Send + 'static>;
 
 /// Версия Minecraft, которую переводит Geyser на шлюзе VORDA (docs/android/CROSSPLAY.md; то же — LINK_BEDROCK_JAVA).
 pub const BEDROCK_JAVA: &str = "26.3";
@@ -445,6 +457,49 @@ impl RelaySession {
         self.target.address()
     }
 
+    /// «Мир компании»: открыть мир хостом с приветствием `world` ({id, epoch, create?, name, mc, nick, uuid}).
+    pub fn connect_company(
+        ticket: RelayTicket,
+        local_port: u16,
+        local_relay: Option<SocketAddr>,
+        world: Value,
+        cancel: &Cancel,
+        on_full: impl Fn(u8) + Send + 'static,
+        on_company: CompanyMessages,
+    ) -> Res<Self> {
+        if local_port == 0 {
+            return Err("Minecraft не сообщил номер своего сетевого порта.".into());
+        }
+        let address = relay_address(local_relay, cancel)?;
+        Self::connect_inner(ticket, address, local_port, None, Some(world), cancel, on_full, Some(on_company))
+    }
+
+    pub fn company(&self) -> Option<&Value> {
+        self.company.as_ref()
+    }
+
+    pub fn relay_address(&self) -> SocketAddr {
+        self.relay
+    }
+
+    /// Строка ретранслятору по управляющему соединению (beat, leave, final, company). false — связи нет.
+    pub fn send_line(&self, message: Value) -> bool {
+        self.is_open() && self.control.try_clone().and_then(|mut stream| send(&mut stream, message)).is_ok()
+    }
+
+    /// «Мир компании»: держатель аренды раз в секунду говорит «жив» — иначе ретранслятор за 4 с передаст мир.
+    pub fn start_beats(&self) {
+        let (active, Ok(mut stream)) = (Arc::clone(&self.active), self.control.try_clone()) else { return };
+        let _ = thread::Builder::new().name("vorda-company-beat".into()).spawn(move || {
+            while active.open.load(Ordering::Acquire) {
+                if send(&mut stream, json!({ "t": "beat" })).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
+        });
+    }
+
     pub fn is_open(&self) -> bool {
         self.active.open.load(Ordering::Acquire)
     }
@@ -467,6 +522,20 @@ impl RelaySession {
         cancel: &Cancel,
         on_full: impl Fn(u8) + Send + 'static,
     ) -> Res<Self> {
+        Self::connect_inner(ticket, address, local_port, crossplay, None, cancel, on_full, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn connect_inner(
+        ticket: RelayTicket,
+        address: SocketAddr,
+        local_port: u16,
+        crossplay: Option<&str>,
+        world: Option<Value>,
+        cancel: &Cancel,
+        on_full: impl Fn(u8) + Send + 'static,
+        on_company: Option<CompanyMessages>,
+    ) -> Res<Self> {
         const SETUP: &str = "Не удалось настроить соединение VORDA Link.";
         if cancel.is_canceled() {
             return Err("Открытие мира отменено.".into());
@@ -477,9 +546,10 @@ impl RelaySession {
         control.set_read_timeout(Some(HANDSHAKE_POLL)).map_err(|_| SETUP)?;
         control.set_write_timeout(Some(Duration::from_secs(3))).map_err(|_| SETUP)?;
         // Старый ретранслятор поля bedrock/mc не знает и просто их не читает — мир откроется как обычно.
-        let hello = match crossplay {
-            Some(minecraft) => json!({ "t": "host", "ticket": ticket.0, "bedrock": true, "mc": minecraft }),
-            None => json!({ "t": "host", "ticket": ticket.0 }),
+        let hello = match (crossplay, &world) {
+            (_, Some(world)) => json!({ "t": "host", "ticket": ticket.0, "world": world }),
+            (Some(minecraft), None) => json!({ "t": "host", "ticket": ticket.0, "bedrock": true, "mc": minecraft }),
+            (None, None) => json!({ "t": "host", "ticket": ticket.0 }),
         };
         send(&mut control, hello)
             .map_err(|_| "VORDA Link не принял запрос на открытие мира.")?;
@@ -487,7 +557,7 @@ impl RelaySession {
         let mut reader = BufReader::new(read_socket);
         let mut pending = Vec::new();
         let until = Instant::now() + Duration::from_secs(12);
-        let (target, bedrock) = loop {
+        let (target, bedrock, company) = loop {
             if cancel.is_canceled() {
                 return Err("Открытие мира отменено.".into());
             }
@@ -508,7 +578,14 @@ impl RelaySession {
                         let port = b.get("port").and_then(Value::as_u64).filter(|p| (19132..=19199).contains(p))?;
                         (crossplay.is_some() && host == PUBLIC_HOST).then(|| format!("{host}:{port}"))
                     });
-                    break (JoinTarget::from_port(port)?, bedrock);
+                    let company = message.get("company").filter(|c| c.is_object() && world.is_some()).cloned();
+                    break (JoinTarget::from_port(port)?, bedrock, company);
+                }
+                // Мир компании: причина от ретранслятора (мир у другого хоста, сначала «Продолжить»…) — игроку как есть.
+                Some("error") if world.is_some() => {
+                    let text = message.get("error").and_then(Value::as_str).map(|t| util::clean_text(t, 200)).unwrap_or_default();
+                    let code = message.get("code").and_then(Value::as_str).unwrap_or("error");
+                    return Err(format!("{}{}", if text.is_empty() { "VORDA Link не открыл мир компании." } else { &text }, if code == "error" { String::new() } else { format!(" [{code}]") }));
                 }
                 Some("error") => return Err("VORDA Link не принял пропуск. Повтори открытие мира.".into()),
                 Some("ping") => {
@@ -553,15 +630,28 @@ impl RelaySession {
                                 on_full(friends as u8);
                             }
                         }
-                        Some("error") => break,
-                        _ => {}
+                        Some("error") => {
+                            match &on_company {
+                                Some(on_company) => on_company(message),
+                                // Обычный мир, который хост сделал миром компании («company» → «ready» с миром).
+                                None => super::world::relay_message(message),
+                            }
+                            break;
+                        }
+                        _ => {
+                            match &on_company {
+                                Some(on_company) => on_company(message),
+                                // Обычный мир, который хост сделал миром компании («company» → «ready» с миром).
+                                None => super::world::relay_message(message),
+                            }
+                        }
                     }
                 }
                 worker.stop();
                 let _ = write_socket.shutdown(Shutdown::Both);
             })
             .map_err(|_| "Не удалось запустить соединение VORDA Link.")?;
-        Ok(Self { target, control, active, bedrock })
+        Ok(Self { target, control, active, bedrock, company, relay: address })
     }
 }
 
@@ -569,6 +659,19 @@ impl Drop for RelaySession {
     fn drop(&mut self) {
         self.active.stop();
         let _ = self.control.shutdown(Shutdown::Both);
+    }
+}
+
+/// Адрес ретранслятора: свой для локальных тестов (только 127.0.0.1) или playvorda.ru по IPv4.
+pub(crate) fn relay_address(local_relay: Option<SocketAddr>, cancel: &Cancel) -> Res<SocketAddr> {
+    match local_relay {
+        Some(address) if address.ip().is_loopback() => Ok(address),
+        Some(_) => Err("Неверный адрес локального VORDA Link.".into()),
+        None => join::resolve(PUBLIC_HOST, CONTROL_PORT, cancel, join::DNS_LIMIT)
+            .map_err(|_| "Узел VORDA Link недоступен. Проверь интернет.")?
+            .into_iter()
+            .find(SocketAddr::is_ipv4)
+            .ok_or_else(|| "Узел VORDA Link недоступен.".into()),
     }
 }
 
