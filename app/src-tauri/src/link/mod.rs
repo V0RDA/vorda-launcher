@@ -7,6 +7,7 @@ pub mod join;
 pub mod lifecycle;
 pub mod linkmod;
 pub mod nexus;
+pub mod world;
 
 pub use host::{agent_argument, RelayTicket};
 pub use join::{JoinTarget, LaunchArgs};

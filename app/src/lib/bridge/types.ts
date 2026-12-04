@@ -16,9 +16,11 @@ import type { ChatCommands } from './chat';
 import type { HostingCommands } from './hosting';
 import type { MigrateCommands } from './migrate';
 import type { SelftestCommands } from './selftest';
+import type { CompanyCommands } from './company';
 import type { GenesisCommands } from '../genesis/types';
 export * from './migrate';
 export * from './selftest';
+export * from './company';
 export * from './hosting';
 export * from './shop';
 export * from './watch';
@@ -991,7 +993,7 @@ export interface SharedPack {
   manual: number;
 }
 
-export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands, SelftestCommands {
+export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands, SelftestCommands, CompanyCommands {
   system_info: [void, SystemInfo];
   read_preferences: [void, Preferences];
   save_preferences: [{ prefs: Preferences }, Preferences];

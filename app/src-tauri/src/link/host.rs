@@ -364,6 +364,23 @@ impl Active {
     }
 }
 
+/// Строки ретранслятору из другого потока («Мир компании»: beat, leave, final, company).
+#[derive(Clone)]
+pub struct LineSender {
+    stream: Arc<Mutex<TcpStream>>,
+    active: Arc<Active>,
+}
+
+impl LineSender {
+    pub fn send(&self, message: Value) -> bool {
+        self.is_open() && self.stream.lock().map(|mut stream| send(&mut stream, message).is_ok()).unwrap_or(false)
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.active.open.load(Ordering::Acquire)
+    }
+}
+
 /// Открытый через ретранслятор мир. Drop закрывает управление и все соединения друзей.
 pub struct RelaySession {
     target: JoinTarget,
@@ -472,6 +489,10 @@ impl RelaySession {
         }
         let address = relay_address(local_relay, cancel)?;
         Self::connect_inner(ticket, address, local_port, None, Some(world), cancel, on_full, Some(on_company))
+    }
+
+    pub fn line_sender(&self) -> Option<LineSender> {
+        Some(LineSender { stream: Arc::new(Mutex::new(self.control.try_clone().ok()?)), active: Arc::clone(&self.active) })
     }
 
     pub fn company(&self) -> Option<&Value> {

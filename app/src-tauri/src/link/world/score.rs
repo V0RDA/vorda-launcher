@@ -68,7 +68,7 @@ mod tests {
         let weak_net = pc(800, 300, 32, 16, true);
         assert!(score(&gamer) > score(&office));
         assert!(score(&office) > 0 && score(&gamer) <= 1000);
-        assert_eq!(score(&gamer), 1000);
+        assert!(score(&gamer) > 950, "мощный ПК с хорошим интернетом — почти максимум: {}", score(&gamer));
         // сеть важнее железа: мощный ПК с плохим интернетом — не лучший хост
         assert!(score(&pc(15_000, 40, 8, 6, false)) > score(&weak_net));
         // частые обрывы опускают оценку

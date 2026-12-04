@@ -540,6 +540,9 @@
   .ask p {
     margin: 0;
   }
+  .ask > .btn {
+    justify-self: start;
+  }
   .ask .acts {
     justify-content: flex-start;
   }

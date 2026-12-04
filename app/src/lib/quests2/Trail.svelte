@@ -198,7 +198,7 @@
           <div class="sd mid"></div>
           <div class="sd"><span class="tt">Бесплатно</span><span>забрано {freeGot} из {pass.levels}</span><span class="m">доступна всем</span></div>
         </div>
-        <div class="lane" bind:this={lane} onwheel={wheel} tabindex="0" role="list" aria-label="Уровни тропы">
+        <div class="lane" bind:this={lane} onwheel={wheel} role="list" aria-label="Уровни тропы">
           <div class="path" style:--done="{(Math.min(pass.level, pass.levels) / pass.levels) * 100}%"></div>
           {#each pass.tiers as t (t.level)}
             {@const fr = friendsAt.get(t.level) ?? []}
@@ -312,6 +312,9 @@
     min-height: 0;
     overflow: auto;
     padding-bottom: var(--s4);
+  }
+  .main > :global(*) {
+    flex-shrink: 0;
   }
   .in {
     animation: rise 0.42s var(--ease) both;
@@ -506,7 +509,7 @@
   }
   .side {
     display: grid;
-    grid-template-rows: 1fr 54px 1fr;
+    grid-template-rows: 1fr 66px 1fr;
     width: 118px;
     flex: none;
   }
@@ -542,16 +545,15 @@
     scrollbar-width: thin;
     border-radius: var(--r2);
     background:
+      radial-gradient(60% 40% at 20% 0%, rgba(107, 224, 196, 0.1), transparent 70%),
+      radial-gradient(50% 35% at 75% 0%, rgba(143, 108, 250, 0.1), transparent 70%),
       radial-gradient(120% 70% at 50% 50%, rgba(91, 198, 250, 0.07), transparent 70%),
       linear-gradient(180deg, rgba(242, 163, 108, 0.04), transparent 40%, rgba(107, 224, 196, 0.04));
-  }
-  .lane:focus-visible {
-    outline: 2px solid var(--ac-line);
   }
   .path {
     position: absolute;
     left: 0;
-    top: calc(50% - 7px);
+    top: calc(50% - 9px);
     height: 4px;
     width: calc(30 * 106px);
     background: linear-gradient(90deg, var(--ac) var(--done), var(--fill-2) var(--done));
@@ -562,7 +564,7 @@
   .col {
     position: relative;
     display: grid;
-    grid-template-rows: 1fr 54px 1fr;
+    grid-template-rows: 1fr 66px 1fr;
     gap: 0;
     width: 96px;
     flex: none;
@@ -595,7 +597,7 @@
   }
   .me {
     position: absolute;
-    top: 38px;
+    top: 44px;
     left: 50%;
     transform: translateX(-50%);
     display: inline-flex;
@@ -898,6 +900,9 @@
     height: 100%;
     width: var(--p);
     background: var(--ac-line);
+  }
+  .src li.boost {
+    flex-direction: row;
   }
   .boost .si {
     color: var(--warn);

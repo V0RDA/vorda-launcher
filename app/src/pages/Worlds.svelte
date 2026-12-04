@@ -4,6 +4,7 @@
   // во вкладке «Сервер 24/7», сюда не дублируются.
   import Icon from '$lib/icons/Icon.svelte';
   import { ui } from '$lib/state/ui.svelte';
+  import CompanyWorlds from '$lib/components/CompanyWorlds.svelte';
 </script>
 
 <div class="wp scroll">
@@ -15,6 +16,9 @@
   {#await import('./ServersVorda.svelte') then m}
     <m.default />
   {/await}
+
+  <!-- «Мир компании» (04.12): общий мир друзей без постоянного хоста (link/world, CompanyWorlds.svelte). -->
+  <CompanyWorlds />
 
   <h2 class="lbl">Свой мир для друзей</h2>
   <div class="oc panel">

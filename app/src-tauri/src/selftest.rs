@@ -1516,7 +1516,7 @@ async fn pack(core: &CoreArc, layout: &crate::runtime::Layout, spec: &PackSpec, 
     let (mut menu_at, mut world_at) = (None::<u64>, None::<u64>);
     let mut fps: Option<Value> = None;
     let mut shot: Option<Vec<u8>> = None;
-    let mut ended: &str;
+    let ended: &str;
     let want_fps = options.fps && spec.nexus;
     let closed = |events: &Arc<Mutex<Vec<GameEvent>>>| lock(events).iter().any(|e| e.phase == "closed");
     loop {
@@ -1928,6 +1928,16 @@ mod tests {
         assert_eq!(get("/Data/initialized"), Some("0"));
         assert_eq!(get("/Data/Difficulty"), Some("0"));
         assert_eq!(get("/Data/GameRules/doMobSpawning"), Some("false"));
+    }
+
+    /// Мир для живой проверки выделенным сервером Minecraft (он открывает `world/level.dat` так же, как игра):
+    /// `VORDA_SELFTEST_WORLD=<папка> cargo test --lib selftest_world_file -- --ignored`.
+    #[test]
+    #[ignore]
+    fn selftest_world_file() {
+        let dir = PathBuf::from(std::env::var("VORDA_SELFTEST_WORLD").expect("VORDA_SELFTEST_WORLD"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("level.dat"), level_dat(WORLD_TITLE, SEED, util::time_ms())).unwrap();
     }
 
     #[test]

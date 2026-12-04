@@ -326,11 +326,17 @@ async fn guest_ticket(accounts: &Accounts, guest: &LinkGuest, host_id: &str, can
         let relay_host = reply.data["host"].as_str().unwrap_or("playvorda.ru").to_string();
         let relay_port = reply.data["port"].as_u64().unwrap_or(25600);
         let c = cancel.clone();
+        let kept = ticket.clone();
         match tokio::task::spawn_blocking(move || link::join::present_guest_ticket(&ticket, &relay_host, relay_port, &c))
             .await
             .map_err(|_| "Подключение прервалось.")?
         {
             Err(error) if attempt == 1 && link::join::ticket_used_elsewhere(&error) => continue,
+            Ok(target) => {
+                // «Мир компании»: с этим пропуском гость станет участником, если мир — компании (link/world).
+                link::world::remember_guest_ticket(target.port(), &kept);
+                return Ok(target);
+            }
             other => return other,
         }
     }
@@ -342,6 +348,7 @@ const JOIN_RUNNING_WAIT: std::time::Duration = std::time::Duration::from_secs(15
 impl Game {
     pub fn new(profile: &Path) -> Self {
         let link_path = profile.join("link-prefs.json");
+        link::world::init(profile);
         Self {
             slot: Arc::new(Mutex::new(Slot::Idle)),
             link_prefs: Arc::new(Mutex::new(link::Preferences::load(&link_path))),
@@ -926,6 +933,8 @@ impl Game {
         }
         let _ = writeln!(log, "[VORDA] {}", launch::describe(&line, &auth.token));
 
+        // «Мир компании»: этот ПК забирает мир — инвентари под игровой аккаунт этого запуска (link/world/session.rs).
+        link::world::before_launch(&dir, options.world.as_deref(), &player.name, &player.uuid);
         let mut command = std::process::Command::new(&line.program);
         command.current_dir(&line.cwd).args(&line.args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
         for key in ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"].iter().chain(crate::platform::process::foreign_env()) {
@@ -968,6 +977,16 @@ impl Game {
         // Без Nexus друзья заходят только с лицензией — предложим добавить его, если сборка подходит.
         // 30.11: друзей без лицензии пускает мод VORDA Link (он есть везде, где был Nexus) — «Добавить Nexus» больше не предлагаем.
         host.nexus_offer = false;
+        link::world::game_started(link::world::GameInfo {
+            slug: slug.to_string(),
+            dir: dir.clone(),
+            root: layout.root.clone(),
+            account: Arc::new(deps.accounts.clone()),
+            owner: vorda.id.clone(),
+            nickname: vorda.nickname.clone(),
+            game_nick: player.name.clone(),
+            game_uuid: player.uuid.clone(),
+        });
         {
             let mut slot = self.lock();
             if !matches!(&*slot, Slot::Preparing { cancel, .. } if !cancel.is_canceled()) {
@@ -1119,6 +1138,7 @@ impl Game {
                 drop(child);
                 (stopped, learned, reached_menu)
             };
+            link::world::game_exited(&dir2);
             // Самообучение: сборка с fatal дошла до главного меню — снимаем вердикт для этой конфигурации.
             if let Some(issues) = learned {
                 library::learn_false_positive(&dir2, &issues, &mc2, loader2.as_deref());
@@ -1211,6 +1231,7 @@ impl Game {
         let Slot::Running(running) = &mut *slot else { return false };
         let allowed = self.link_prefs.lock().map(|p| p.allows(&running.slug)).unwrap_or(false);
         running.host.tick(allowed, false);
+        link::world::game_tick(&running.dir, running.server.as_deref(), running.lan.is_some());
         // Сторожевой таймер: Nexus стоит, а игра 4 минуты молчит до главного меню — выключаем мод для сборки.
         if running.nexus && !running.menu && !running.hang_noted && util::time_ms().saturating_sub(running.last_line) > NEXUS_HANG_MS {
             running.hang_noted = true;
@@ -1399,7 +1420,7 @@ fn game_message(line: &str) -> Option<&str> {
     (!message.starts_with("[CHAT]") && !message.starts_with("[System] [CHAT]")).then_some(message)
 }
 
-fn log_line(dir: &Path, text: &str) {
+pub(crate) fn log_line(dir: &Path, text: &str) {
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("logs").join("vorda-launch.log")) {
         let _ = writeln!(file, "{text}");
     }

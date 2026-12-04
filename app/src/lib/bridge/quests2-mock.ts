@@ -25,7 +25,8 @@ const CANDIDATES: Q.DuoCandidate[] = [
 ];
 const week = () => {
   const d = new Date(), dow = (d.getDay() + 6) % 7, monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow);
-  return { week: monday.toISOString().slice(0, 10), end: new Date(monday.getTime() + 7 * DAY).toISOString() };
+  const iso = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+  return { week: iso, end: new Date(monday.getTime() + 7 * DAY).toISOString() };
 };
 const params = () => (typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search));
 

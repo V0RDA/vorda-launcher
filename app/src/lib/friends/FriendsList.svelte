@@ -58,7 +58,9 @@
   const vis = $derived(rows.slice(range[0], range[1]));
   // липкий заголовок группы над окном, когда её заголовок уже уехал вверх
   const atTop = $derived(visibleRange(off, scrollTop, 1, 0)[0]);
-  const stick = $derived(scrollTop > 4 && (rows[atTop]?.kind !== 'head' || off[atTop] < scrollTop - 2) ? sectionAt(rows, atTop) : null);
+  // настоящий заголовок группы у самого верха (в зоне липкого) — липкий не нужен, иначе он закроет новую группу
+  const headNear = $derived(rows[atTop]?.kind === 'head' || (rows[atTop + 1]?.kind === 'head' && off[atTop + 1] < scrollTop + ROW_H.head));
+  const stick = $derived(scrollTop > 4 && !headNear ? sectionAt(rows, atTop) : null);
   const HINT: Record<Section, string> = { play: 'в мир друга — только по его приглашению', on: '«Позвать» — в твою игру или пати', off: '' };
   const chips = $derived([
     { id: 'all', name: 'Все', n: friends.length },

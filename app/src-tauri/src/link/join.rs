@@ -52,6 +52,10 @@ impl JoinTarget {
         Self::parse(&format!("{HOST}:{port}"))
     }
 
+    pub fn port(self) -> u16 {
+        self.port
+    }
+
     pub fn address(self) -> String {
         format!("{HOST}:{}", self.port)
     }

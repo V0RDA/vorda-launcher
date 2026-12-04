@@ -23,6 +23,7 @@ import { chatTauri } from './chat';
 import { hostingTauri } from './hosting-tauri';
 import { migrateTauri } from './migrate';
 import { selftestTauri } from './selftest';
+import { companyTauri } from './company';
 import { prefsFromCore, prefsToCore, type CorePrefs } from './prefs-map';
 import { verdictFromCore, verdictFromReport, type CoreIssue } from '../logic/verdict';
 import { msStart, type MsPending } from '../logic/gameAuth';
@@ -561,6 +562,7 @@ const h: H = {
   ...hostingTauri(call, api),
   ...migrateTauri(call),
   ...selftestTauri(call),
+  ...companyTauri(call),
   // Путеводитель — только во внутренней сборке (VITE_VORDA_GUIDE=1), как «Смотреть друга» и Пульс: условие здесь,
   // чтобы Rollup выкинул мост целиком и в публичном tauri-*.js не было команд guide_* и маршрута guide
   ...(import.meta.env.VITE_VORDA_GUIDE === '1' ? guideTauri(call, api) : ({} as ReturnType<typeof guideTauri>)),

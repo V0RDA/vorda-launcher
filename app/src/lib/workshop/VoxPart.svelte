@@ -32,6 +32,8 @@
 </script>
 
 <script lang="ts">
+  import { watchVisible } from './inView';
+  import { sleep } from '../state/sleep.svelte';
   // Часть воксельной модели мода (одна кость) на манекене в CSS 3D. Грани одной плоскости сетки — один слой с
   // кусочком атласа (planes.ts): крылья и тяжёлые вещи дают десятки 3D-слоёв, а не тысячи.
   // Модель в пикселях скина, Y вверх; здесь — переворот в экранные оси и сдвиг от сустава манекена.
@@ -57,14 +59,25 @@
   // анимация узлов: каждый кадр — только матрицы кусков (их единицы), сами плоскости не пересчитываются
   let host = $state<HTMLElement>();
   const moving = $derived(part.nodes.some((n) => n.a));
+  // вне экрана, в фоне и во сне лаунчера анимация стоит (cosmetics-hd: «не грузить 3D вне экрана»)
+  let visible = $state(true);
+  $effect(() => {
+    const el = host;
+    if (!el || !anim || !moving) return;
+    return watchVisible(el, (v) => (visible = v));
+  });
   $effect(() => {
     const el = host;
     void chunks; // куски перестроились (масштаб, детализация) — взять новые элементы
-    if (!anim || !moving || !el) return;
+    if (!anim || !moving || !el || !visible || sleep.asleep) return;
     const els = [...el.children] as HTMLElement[];
     const t0 = performance.now();
     let raf = 0;
     const tick = (now: number) => {
+      if (document.hidden) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       const t = (now - t0) / 1000;
       part.chunks.forEach((ch, i) => {
         if (els[i]) els[i].style.transform = matCss(worldOf(part, ch.node, t));

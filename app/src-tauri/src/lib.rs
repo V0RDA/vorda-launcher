@@ -887,6 +887,55 @@ async fn game_join_running(core: Core_<'_>, slug: String, server: String, link_h
     core.game.join_running(&core.accounts, &root, &slug, &server, link_host.as_deref()).await
 }
 
+// ---------- «Мир компании» (04.12, link/world) ----------
+
+fn company_account(core: &Core) {
+    if let Some(user) = core.accounts.cached_user() {
+        link::world::set_account(Arc::new(core.accounts.clone()), &user.id, &user.nickname);
+    }
+}
+
+/// Миры компании игрока: кто хостит, есть ли копия у VORDA и до когда.
+#[tauri::command]
+async fn company_list(core: Core_<'_>) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || {
+        company_account(&core);
+        link::world::list()
+    })
+    .await
+}
+
+/// Что происходит сейчас: хост/участник, кто в мире, кто лучший, «Хост меняется…».
+#[tauri::command]
+async fn company_state() -> Res<Value> {
+    Ok(link::world::state())
+}
+
+/// «Сделать миром компании» — мир уже открыт друзьям через VORDA Link.
+#[tauri::command]
+async fn company_create() -> Res<Value> {
+    blocking(link::world::create).await
+}
+
+/// Хост выходит из лаунчера: кому передать (ник) или лучшему (None).
+#[tauri::command]
+async fn company_leave(to: Option<String>) -> Res<()> {
+    blocking(move || link::world::leave(to)).await
+}
+
+/// «Продолжить»: забрать мир (или войти к тому, кто уже хостит).
+#[tauri::command]
+async fn company_continue(core: Core_<'_>, id: String) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || {
+        company_account(&core);
+        let layout = core.layout()?;
+        link::world::continue_world(&id, |slug| library::instance_dir(&layout, slug).ok())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn game_state(core: Core_<'_>) -> Res<Value> {
     let core = core.inner().clone();
@@ -3337,7 +3386,7 @@ pub fn run() {
             minecraft_versions, loader_versions, open_folder, worlds_list, hosting_world_pack, hosting_world_chunk, hosting_world_drop,
             install_pack, install_cancel, installs_list,
             migrate_scan, migrate_inspect, migrate_pick_folder, migrate_start, migrate_status, migrate_cancel, migrate_discard,
-            game_launch, game_cancel, game_stop, game_join_running, game_state, memory_plan, memory_preview, opengl_check, app_check_update, app_update_restart, loader_version_list, library_set_loader,
+            game_launch, game_cancel, game_stop, game_join_running, game_state, company_list, company_state, company_create, company_leave, company_continue, memory_plan, memory_preview, opengl_check, app_check_update, app_update_restart, loader_version_list, library_set_loader,
             tuning_profiles, tuning_apply, tuning_restore,
             pack_verify, pack_repair, pack_duplicate, snapshots_list, snapshot_create, snapshot_restore, snapshot_delete,
             content_list, content_toggle, content_check, content_remove, content_add_files, content_install, content_verify, pack_optimize, pack_optimize_undo, pack_fix_plan_apply, pack_fix_plan_check, pack_fix_undo,

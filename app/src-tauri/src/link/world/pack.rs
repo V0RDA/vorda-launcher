@@ -221,6 +221,32 @@ fn region_entries<W: Write>(out: &mut Out<W>, rel: &str, path: &Path, prev: Opti
     Ok(())
 }
 
+/// Подписи мира без чтения данных (заголовки регионов и размеры файлов) — точка отсчёта у нового хоста: копия
+/// только что догнана по журналу, слать её заново не нужно.
+pub fn scan(world: &Path, now: SystemTime) -> Res<Signatures> {
+    let now_ms = ms(now);
+    let now_s = (now_ms / 1000) as u32;
+    let mut sigs = Signatures::default();
+    for (rel, path) in walk(world)? {
+        if rel.ends_with(".mca") {
+            let mut head = vec![0u8; 2 * region::SECTOR];
+            let Ok(mut file) = File::open(&path) else { continue };
+            if file.read_exact(&mut head).is_err() {
+                continue;
+            }
+            let Some(header) = Header::parse(&head) else { continue };
+            let list = (0..region::CHUNKS)
+                .map(|i| if header.stamps[i] >= now_s.saturating_sub(1) { 0 } else { header.signature(i) })
+                .collect();
+            sigs.regions.insert(rel, list);
+        } else if let Ok(meta) = fs::metadata(&path) {
+            let mtime = meta.modified().map(ms).unwrap_or(0);
+            sigs.files.insert(rel, (meta.len(), if now_ms.saturating_sub(mtime) < 2000 { 0 } else { mtime }));
+        }
+    }
+    Ok(sigs)
+}
+
 // ------------------------------------------------------------------ приём
 
 struct In<R: Read> {
@@ -254,7 +280,7 @@ impl<R: Read> In<R> {
 
 /// Одна запись пакета.
 enum Entry {
-    File { rel: String, path: PathBuf, mtime: u64, data: Vec<u8> },
+    File { path: PathBuf, mtime: u64, data: Vec<u8> },
     Gone { path: PathBuf },
     Chunk { rel: String, path: PathBuf, index: usize, chunk: Option<Chunk> },
 }
@@ -264,13 +290,13 @@ fn next_entry<R: Read>(input: &mut In<R>) -> Res<Option<Entry>> {
     Ok(Some(match op {
         0 => return Ok(None),
         1 => {
-            let (rel, path) = input.path()?;
+            let (_, path) = input.path()?;
             let mtime = u64::from_be_bytes(input.arr()?);
             let len = u64::from_be_bytes(input.arr()?);
             if len > MAX_FILE {
                 return Err("В пакете мира слишком большой файл.".into());
             }
-            Entry::File { rel, path, mtime, data: input.bytes(len)? }
+            Entry::File { path, mtime, data: input.bytes(len)? }
         }
         2 => Entry::Gone { path: input.path()?.1 },
         3 | 4 => {
@@ -355,7 +381,7 @@ pub fn apply<R: Read>(reader: R, world: &Path) -> Res<(Kind, u64, Stats)> {
                 }
                 region.get_or_insert_with(|| (rel, path, Vec::new())).2.push((index, chunk));
             }
-            Entry::File { path, mtime, data, .. } => {
+            Entry::File { path, mtime, data } => {
                 flush(&mut region)?;
                 let full = target.join(&path);
                 util::atomic_write(&full, &data)?;
@@ -461,10 +487,11 @@ mod tests {
         assert_eq!(fs::read(copy.join("level.dat")).unwrap(), b"level v1");
         assert_eq!(chunks_of(&copy, "region/r.0.0.mca"), chunks_of(&world, "region/r.0.0.mca"));
 
-        // ничего не менялось — пустая дельта
+        // ничего не менялось — пустая дельта; подписи без чтения данных — те же
         let (_, same, stats) = pack(&world, Some(&sigs), 2, later);
         assert!(stats.is_empty());
         assert_eq!(same, sigs);
+        assert_eq!(scan(&world, later).unwrap(), sigs);
 
         // игра переписала чанк, добавила новый, удалила игрока и level.dat
         std::thread::sleep(Duration::from_millis(20));
@@ -482,6 +509,7 @@ mod tests {
         b.remove("region/r.0.0.mca");
         b.remove(MARKER);
         a.remove("session.lock");
+        a.remove("region/r.1.0.mca"); // пустой регион без чанков не переносится — игра создаст его сама
         assert_eq!(a, b);
 
         // чанк исчез из региона — удалится и у получателя; новый base подменяет мир целиком, маркер остаётся

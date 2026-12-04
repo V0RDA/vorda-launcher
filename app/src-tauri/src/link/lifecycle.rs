@@ -332,7 +332,10 @@ impl Host {
 
     fn reset_relay(&mut self) {
         self.connecting = None;
-        self.relay = None;
+        // Мир компании: связь живёт, пока не уйдёт последний пакет и «Кому передать хост?» (link/world).
+        if let Some(relay) = self.relay.take() {
+            drop(super::world::keep_relay(relay, &self.game));
+        }
         self.problem = None;
         self.retry_at = None;
         self.retries = 0;
@@ -505,7 +508,9 @@ impl Host {
     pub fn tick(&mut self, allowed: bool, _immediate: bool) {
         // Разрешение VORDA Link для сборки само мир не открывает: нужно «Открыть друзьям» в этом мире
         // или автооткрытие, которое игрок включил сам (temporary).
-        if !self.eligible || !((allowed && self.requested) || self.temporary) || self.world_since.is_none() {
+        // «Мир компании»: этот ПК принял хост — мир открывается друзьям сам, с арендой новой эпохи.
+        let company = self.world_since.is_some() && super::world::wants_host(&self.game);
+        if !self.eligible || !((allowed && self.requested) || self.temporary || company) || self.world_since.is_none() {
             return;
         }
         if !self.account.is_current_player(&self.owner, &self.nickname) {
@@ -537,6 +542,7 @@ impl Host {
             self.connecting = None;
             match result {
                 Ok(relay) => {
+                    super::world::hosting_started(&self.game, &relay);
                     self.relay = Some(relay);
                     self.retries = 0;
                 }
@@ -586,6 +592,8 @@ impl Host {
         let (account, owner, nickname) = (Arc::clone(&self.account), self.owner.clone(), self.nickname.clone());
         let full = Arc::clone(&self.full_signal);
         let crossplay = self.crossplay.clone();
+        // Мир компании (маркер в папке мира или принятая аренда) — приветствие с миром и эпохой.
+        let company = super::world::host_hello(&self.game);
         self.problem = None;
         self.retry_at = None;
         match Work::start(move |cancel| {
@@ -595,6 +603,10 @@ impl Host {
                 return Err(("offline", "Открытие мира отменено.".into()));
             }
             let on_full = move |friends| full.store(friends, Ordering::Release);
+            if let Some(world) = company {
+                return RelaySession::connect_company(ticket, port, relay, world, cancel, on_full, Box::new(super::world::relay_message))
+                    .map_err(|text| ("offline", text));
+            }
             match (crossplay, relay) {
                 // Ванильный мир версии Geyser — открываем и для Bedrock; ретранслятор сам решит, можно ли.
                 (Some(minecraft), None) => RelaySession::connect_crossplay(ticket, port, &minecraft, cancel, on_full),
@@ -626,7 +638,11 @@ const LINK_HOST_FOR_MS: u64 = 12 * 3600 * 1000;
 /// `<сборка>/.vorda/link-host.json` для Nexus: `{"version":1,"friends":[…],"until":ISO}` (до 24 ников, до 12 ч).
 /// Пустой список — файла нет: мир открыт как в ванилле, с проверкой лицензии.
 pub(crate) fn write_link_host(game: &Path, friends: &[String], host_nicks: &[&str], now_ms: u64) {
-    let friends: Vec<&String> = friends
+    // «Мир компании»: пускаем и участников компании (они могут не быть друзьями этого хоста на сайте); лимит гостей
+    // идёт с миром — ретранслятор считает его по VORDA+ создателя, мод не урезает его по VORDA+ хоста.
+    let company = super::world::company_guests(game);
+    let all: Vec<String> = friends.iter().cloned().chain(company.iter().flatten().cloned()).collect();
+    let friends: Vec<&String> = all
         .iter()
         .filter(|n| (3..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
         // Ник хозяина — не пропуск для гостя (без учёта регистра).
@@ -637,7 +653,11 @@ pub(crate) fn write_link_host(game: &Path, friends: &[String], host_nicks: &[&st
         clear_link_host(game);
         return;
     }
-    let body = serde_json::json!({"version": 1, "friends": friends, "until": util::iso_from_ms(now_ms + LINK_HOST_FOR_MS)});
+    let mut body = serde_json::json!({"version": 1, "friends": friends, "until": util::iso_from_ms(now_ms + LINK_HOST_FOR_MS)});
+    if company.is_some() {
+        body["company"] = serde_json::json!(true);
+        body["maxGuests"] = serde_json::json!(6);
+    }
     let dir = game.join(".vorda");
     if std::fs::create_dir_all(&dir).is_ok() {
         let _ = util::atomic_write(&dir.join(LINK_HOST_FILE), body.to_string().as_bytes());
@@ -651,6 +671,9 @@ pub(crate) fn clear_link_host(game: &Path) {
 impl Drop for Host {
     /// Игра закрылась — хостинг кончился, список друзей больше не действует.
     fn drop(&mut self) {
+        if let Some(relay) = self.relay.take() {
+            drop(super::world::keep_relay(relay, &self.game));
+        }
         clear_link_host(&self.game);
     }
 }

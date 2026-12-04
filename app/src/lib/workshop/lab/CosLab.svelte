@@ -6,11 +6,13 @@
   import { loadModels, type VModel } from '../vox';
   import { capeTexture } from '../texture';
   import { withProcWings } from '../procWings';
+  import RarityReveal from '../RarityReveal.svelte';
 
   const q = new URLSearchParams(location.search);
   const row = q.get('row') ?? 'hero';
   const still = q.get('still') !== '0';
   const yaw0 = Number(q.get('yaw') ?? -28);
+  const rev = q.get('reveal'); // ?reveal=0..5 — открытие по редкости поверх первой клетки
 
   type Cell = { t: string; items: Record<string, string>; cape?: string; yaw?: number; px?: number; dy?: number };
   const HERO: Cell[] = [
@@ -49,6 +51,7 @@
         <div class="stage" style:--dy="{c.dy ?? 0}px">
           <Mannequin skin="/skins/explorer.png" px={c.px ?? 8.2} yaw={c.yaw ?? yaw0} items={itemsOf(c)} {models} cape={cape ? capeTexture(cape.m, cape.p) : null} capeItem={cape ?? null} {still} />
         </div>
+        {#if rev !== null && i === 0}<RarityReveal tier={Number(rev)} name="Кристальная корона" />{/if}
         <figcaption>{c.t}</figcaption>
       </figure>
     {/each}
@@ -70,6 +73,7 @@
     padding: 10px 12px;
   }
   figure {
+    position: relative;
     margin: 0;
     background: radial-gradient(ellipse at 50% 35%, #1d2733, #0e1218 70%);
     border-radius: 14px;

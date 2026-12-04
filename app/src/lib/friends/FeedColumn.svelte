@@ -423,16 +423,27 @@
     color: var(--ok);
   }
   .times {
-    display: flex;
-    gap: 18px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+  .times > div {
+    min-width: 0;
+  }
+  .times .lbl {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .times .mono {
-    font-size: 15px;
+    font-size: 14.5px;
     font-weight: 700;
+    white-space: nowrap;
   }
   .times .dim {
     margin: 0;
-    font-size: 15px;
+    font-size: 14.5px;
     color: var(--ink-3);
   }
   .btn.xs {

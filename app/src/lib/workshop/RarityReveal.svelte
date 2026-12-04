@@ -111,8 +111,9 @@
     position: absolute;
     left: 50%;
     bottom: 14%;
+    width: 92%;
     text-align: center;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .lbl small {
     display: block;
@@ -124,7 +125,7 @@
   .lbl b {
     display: block;
     margin-top: 6px;
-    font: 800 26px/1.1 var(--font, system-ui);
+    font: 800 clamp(17px, 6vmin, 26px)/1.1 var(--font, system-ui);
     color: #fff;
     text-shadow: 0 0 18px color-mix(in srgb, var(--c) 70%, transparent);
   }

@@ -32,14 +32,16 @@
     el?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
   });
   $effect(() => {
+    const a = anchor;
     const down = (e: PointerEvent) => {
-      if (el && !el.contains(e.target as Node) && !anchor.contains(e.target as Node)) onclose();
+      if (el && !el.contains(e.target as Node) && !a.contains(e.target as Node)) onclose();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
+        const back = anchor; // после onclose() меню уже снято — якорь берём заранее
         onclose();
-        anchor.focus?.();
+        back.focus?.();
       }
     };
     const t = setTimeout(() => window.addEventListener('pointerdown', down), 0);

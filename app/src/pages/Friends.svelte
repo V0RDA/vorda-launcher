@@ -157,11 +157,21 @@
     suggest();
   }
   let addBox = $state<HTMLDivElement | null>(null);
+  let addInput = $state<HTMLInputElement | null>(null);
+  // окно «Добавить»: фокус в поле, щелчок мимо и Esc закрывают его (Esc — не «назад» всего лаунчера, shell/keys.ts)
   $effect(() => {
     if (!addOpen) return;
+    addInput?.focus();
     const down = (e: PointerEvent) => addBox && !addBox.contains(e.target as Node) && (addOpen = false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      e.preventDefault();
+      addOpen = false;
+    };
     const t = setTimeout(() => window.addEventListener('pointerdown', down), 0);
-    return () => (clearTimeout(t), window.removeEventListener('pointerdown', down));
+    window.addEventListener('keydown', esc, true);
+    return () => (clearTimeout(t), window.removeEventListener('pointerdown', down), window.removeEventListener('keydown', esc, true));
   });
 
   /* ---------- Позвать (своё приглашение) ---------- */
@@ -313,8 +323,7 @@
         <form class="addp panel" onsubmit={add}>
           <b>Добавить друга</b>
           <div class="ar">
-            <!-- svelte-ignore a11y_autofocus -->
-            <input class="input" placeholder="Ник в VORDA или Minecraft" bind:value={addNick} oninput={suggest} onkeydown={(e) => e.key === 'Escape' && (e.stopPropagation(), (addOpen = false))} aria-label="Ник друга в VORDA или Minecraft" maxlength="17" autocomplete="off" autofocus />
+            <input class="input" bind:this={addInput} placeholder="Ник в VORDA или Minecraft" bind:value={addNick} oninput={suggest} aria-label="Ник друга в VORDA или Minecraft" maxlength="17" autocomplete="off" />
             <button class="btn sm primary fx" disabled={addNick.trim().length < 3}>Отправить</button>
           </div>
           {#if hits.length}
