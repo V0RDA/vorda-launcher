@@ -5,6 +5,7 @@ execute unless entity @e[type=minecraft:marker,tag=vorda_origin] run return run 
 function vorda:take/cancel
 function vorda:reset
 function vorda:clear_hints
+function vorda:bot/legacy
 function vorda:bot/spawn
 scoreboard players set #wait vorda.s 0
 schedule function vorda:take/ready 10t replace

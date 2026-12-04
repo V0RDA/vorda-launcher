@@ -1,15 +1,15 @@
 # Старт дубля (тик 0). Все люди — зрители (камера — у хозяина), актёры — на исходных.
 function vorda:internal/origin_scores
-execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp Tim ~-4.5 ~ ~0.5 -90 0
-execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp Lexa ~3.5 ~ ~0.5 90 0
-execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp Mira ~13.5 ~ ~-1.5 -90 0
-execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp Kostya ~13.5 ~ ~0.5 -90 0
-execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp Zhenya ~13.5 ~ ~2.5 -90 0
-player Tim stop
-player Lexa stop
-player Mira stop
-player Kostya stop
-player Zhenya stop
+execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp VordaTim ~-4.5 ~ ~0.5 -90 0
+execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp VordaLexa ~3.5 ~ ~0.5 90 0
+execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp VordaMira ~13.5 ~ ~-1.5 -90 0
+execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp VordaKostya ~13.5 ~ ~0.5 -90 0
+execute at @e[type=minecraft:marker,tag=vorda_origin,limit=1] run tp VordaZhenya ~13.5 ~ ~2.5 -90 0
+player VordaTim stop
+player VordaLexa stop
+player VordaMira stop
+player VordaKostya stop
+player VordaZhenya stop
 scoreboard players set @a[tag=vorda_bot] vorda.dance 0
 scoreboard players set @a[tag=vorda_bot] vorda.look 0
 scoreboard players set #dressed vorda.s 0
