@@ -23,9 +23,10 @@ schedule function vorda:take/t010 10t replace
 schedule function vorda:take/t036 36t replace
 schedule function vorda:take/t040 40t replace
 schedule function vorda:take/t047 47t replace
-schedule function vorda:take/t054 54t replace
-schedule function vorda:take/t058 58t replace
+schedule function vorda:take/t055 55t replace
+schedule function vorda:take/t059 59t replace
 schedule function vorda:take/t062 62t replace
+schedule function vorda:take/t066 66t replace
 schedule function vorda:take/t090 90t replace
 schedule function vorda:take/t092 92t replace
 schedule function vorda:take/t098 98t replace

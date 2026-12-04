@@ -4,9 +4,10 @@ schedule clear vorda:take/t010
 schedule clear vorda:take/t036
 schedule clear vorda:take/t040
 schedule clear vorda:take/t047
-schedule clear vorda:take/t054
-schedule clear vorda:take/t058
+schedule clear vorda:take/t055
+schedule clear vorda:take/t059
 schedule clear vorda:take/t062
+schedule clear vorda:take/t066
 schedule clear vorda:take/t090
 schedule clear vorda:take/t092
 schedule clear vorda:take/t098

@@ -115,8 +115,6 @@ pub const SCENE: &[(&str, &str)] = &[
     ("data/vorda/function/take/t036.mcfunction", include_str!("filming/scene/data/vorda/function/take/t036.mcfunction")),
     ("data/vorda/function/take/t040.mcfunction", include_str!("filming/scene/data/vorda/function/take/t040.mcfunction")),
     ("data/vorda/function/take/t047.mcfunction", include_str!("filming/scene/data/vorda/function/take/t047.mcfunction")),
-    ("data/vorda/function/take/t054.mcfunction", include_str!("filming/scene/data/vorda/function/take/t054.mcfunction")),
-    ("data/vorda/function/take/t058.mcfunction", include_str!("filming/scene/data/vorda/function/take/t058.mcfunction")),
     ("data/vorda/function/take/t062.mcfunction", include_str!("filming/scene/data/vorda/function/take/t062.mcfunction")),
     ("data/vorda/function/take/t090.mcfunction", include_str!("filming/scene/data/vorda/function/take/t090.mcfunction")),
     ("data/vorda/function/take/t092.mcfunction", include_str!("filming/scene/data/vorda/function/take/t092.mcfunction")),
@@ -126,6 +124,9 @@ pub const SCENE: &[(&str, &str)] = &[
     ("data/vorda/function/take/t137.mcfunction", include_str!("filming/scene/data/vorda/function/take/t137.mcfunction")),
     ("data/vorda/function/take/t196.mcfunction", include_str!("filming/scene/data/vorda/function/take/t196.mcfunction")),
     ("data/vorda/function/take/t200.mcfunction", include_str!("filming/scene/data/vorda/function/take/t200.mcfunction")),
+    ("data/vorda/function/take/t055.mcfunction", include_str!("filming/scene/data/vorda/function/take/t055.mcfunction")),
+    ("data/vorda/function/take/t059.mcfunction", include_str!("filming/scene/data/vorda/function/take/t059.mcfunction")),
+    ("data/vorda/function/take/t066.mcfunction", include_str!("filming/scene/data/vorda/function/take/t066.mcfunction")),
 ];
 
 // ---------- состояние ----------
