@@ -87,13 +87,17 @@ export function faceColor(f: PropsFile, ci: number, light: number): string {
   return `rgb(${ch(r)},${ch(g)},${ch(b)})`;
 }
 
-/** Призыв предмета: за 0,55 с — вырастает с перелётом (1,12) и делает turns оборотов; возвращает [масштаб, угол °] */
-export function summonAt(turns: number, age: number): [number, number] {
+/** Призыв предмета: за 0,55 с — вырастает с перелётом (1,12) и делает turns оборотов; в out — [масштаб, угол °] (кадр без аллокаций) */
+export function summonInto(turns: number, age: number, out: [number, number] | number[]): [number, number] {
   const k = Math.max(0, Math.min(1, age / 0.55));
-  const out = 1 - Math.pow(1 - k, 3);
+  const e = 1 - Math.pow(1 - k, 3);
   const c1 = 1.70158, c3 = c1 + 1;
   const back = k >= 1 ? 1 : 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2);
-  return [Math.max(0, back), turns * 360 * (1 - out)];
+  out[0] = Math.max(0, back);
+  out[1] = turns * 360 * (1 - e);
+  return out as [number, number];
 }
+/** То же с новым массивом (CSS-манекен, тесты) */
+export const summonAt = (turns: number, age: number): [number, number] => summonInto(turns, age, [0, 0]);
 /** Энергия палитры (вид 2) — для смешения граней */
 export const isEnergy = (f: PropsFile, ci: number) => (f.pal[ci]?.[3] ?? 0) === 2;

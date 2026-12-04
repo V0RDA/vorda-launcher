@@ -44,7 +44,7 @@
   import { clipTime, type Clip, type Pose } from '../clip';
   import { ClipTable, PoseBuf, blendInto, builtinClip } from './pose';
   import { isFlexClip } from '../flex';
-  import { loadProps, propFor, propScale, summonAt, type PropsFile } from '../props';
+  import { loadProps, propFor, propScale, summonInto, type PropsFile } from '../props';
   import { clipFor, fade, loadPets, parseAnims, poseRig, type Layer as PetLayer, type PetClip, type PetSpecies, type PetState } from '../pets';
   import { loadWearFx, wearLayers, type WearFx } from '../wearFx';
   import { rarest, rarityLayer } from '../rarityFx';
@@ -341,6 +341,7 @@
   const IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   const trails = [new Trail(), new Trail()];
   const owed = new Float32Array(16);
+  const NO_EMIT: never[] = [];
   const PA = [0, 0, 0], PB = [0, 0, 0];
   const at3 = (W: Float32Array, o: number, x: number, y: number, z: number, out: number[]) => {
     out[0] = W[o] * x + W[o + 4] * y + W[o + 8] * z + W[o + 12];
@@ -348,13 +349,48 @@
     out[2] = W[o + 2] * x + W[o + 6] * y + W[o + 10] * z + W[o + 14];
     return out;
   };
+  const SUMMON: [number, number] = [0, 0];
+  /** Новая частица предмета в мировой точке PA (пул на PMAX, без аллокаций) */
+  function spawnP(cell: number, color: number, life: number, s0: number, s1: number, add: boolean, flat: boolean, up: number, spread: number, spin: number, a: number) {
+    if (pN >= PMAX) return;
+    const i = pN++, b = i * FX_STRIDE;
+    pBuf[b] = PA[0]; pBuf[b + 1] = PA[1]; pBuf[b + 2] = PA[2]; pBuf[b + 4] = pBuf[b + 5] = 0;
+    pBuf[b + 3] = spin * (Math.random() < 0.5 ? -1 : 1); // скорость вращения (спрайт поле 3 не читает)
+    pBuf[b + 6] = s0 + Math.random() * (s1 - s0);
+    pBuf[b + 7] = a;
+    pBits[b + 8] = color & 0xffffff;
+    pBuf[b + 9] = cell;
+    pBuf[b + 10] = Math.random() * Math.PI * 2;
+    pBuf[b + 11] = (add ? 1 : 0) | (flat ? 2 : 0);
+    pBuf[b + 12] = pBuf[b + 13] = 1;
+    pVel[i * 4] = (Math.random() - 0.5) * spread * 2;
+    pVel[i * 4 + 1] = -up + (Math.random() - 0.5) * spread;
+    pVel[i * 4 + 2] = 0; // возраст
+    pVel[i * 4 + 3] = life * (0.75 + Math.random() * 0.5);
+  }
+  // вспышка призыва (PropFx): один раз на клип, когда предмет появился в руке — у кисти (точка хвата, 10 px от начала)
+  let burstFor: Clip | null = null;
+  /** Звёзд во вспышке по качеству: полное — 16, встроенная видеокарта — 8, без видеокарты — только сама вспышка */
+  const BURST_STARS = [0, 8, 16];
   function propFx(dt: number, W: Float32Array, s: Scene) {
     const pfx = prop?.model.fx;
     if (!pfx || !cur || !fx || paused || seek !== null || still) {
+      if (!cur) burstFor = null; // движение закончилось — следующий запуск снова со вспышкой
       pN = 0;
       for (const t of trails) t.clear();
       return;
     }
+    const sm = pfx.summon;
+    if (sm && burstFor !== cur && frame.propS > 0.05) {
+      burstFor = cur;
+      for (let bi = 0; bi < s.propBones.length && bi < 2; bi++) {
+        at3(W, s.propBones[bi] * 16, 0, 10, 0, PA);
+        for (let k = 0; k < BURST_STARS[tier]; k++) spawnP(3, k % 2 ? 0xffffff : sm.c, 0.6, 1.2, 2.2, true, false, 0, 22, 0, 1);
+        spawnP(18, sm.c, 0.45, 10, 12, true, false, 0, 0, 0, 1);
+      }
+    }
+    // постоянные частицы и след — только при полном качестве (без видеокарты и на встроенной — без них)
+    const full = tier === 2;
     for (let bi = 0; bi < s.propBones.length && bi < 2; bi++) {
       const o = s.propBones[bi] * 16, tr = trails[bi];
       tr.tick(dt);
@@ -362,30 +398,16 @@
         tr.clear();
         continue;
       }
-      if (pfx.trail) tr.push(at3(W, o, pfx.trail.a[0], pfx.trail.a[1], -pfx.trail.a[2], PA), at3(W, o, pfx.trail.b[0], pfx.trail.b[1], -pfx.trail.b[2], PB));
-      const em = pfx.emit ?? [];
+      if (pfx.trail && full) tr.push(at3(W, o, pfx.trail.a[0], pfx.trail.a[1], -pfx.trail.a[2], PA), at3(W, o, pfx.trail.b[0], pfx.trail.b[1], -pfx.trail.b[2], PB));
+      const em = full ? (pfx.emit ?? NO_EMIT) : NO_EMIT;
       for (let ei = 0; ei < em.length && ei < 8; ei++) {
         const e = em[ei], k = bi * 8 + ei;
         owed[k] += e.rate * dt;
         while (owed[k] >= 1) {
           owed[k] -= 1;
-          if (pN >= PMAX) continue;
           const m = Math.random(), q = e.q ?? e.p;
           at3(W, o, e.p[0] + (q[0] - e.p[0]) * m, e.p[1] + (q[1] - e.p[1]) * m, -(e.p[2] + (q[2] - e.p[2]) * m), PA);
-          const i = pN++, b = i * FX_STRIDE;
-          pBuf[b] = PA[0]; pBuf[b + 1] = PA[1]; pBuf[b + 2] = PA[2]; pBuf[b + 4] = pBuf[b + 5] = 0;
-          pBuf[b + 3] = (e.spin ?? 0) * (Math.random() < 0.5 ? -1 : 1); // скорость вращения (спрайт поле 3 не читает)
-          pBuf[b + 6] = e.sz[0] + Math.random() * (e.sz[1] - e.sz[0]);
-          pBuf[b + 7] = e.a ?? 1;
-          pBits[b + 8] = e.c[Math.floor(Math.random() * e.c.length)] & 0xffffff;
-          pBuf[b + 9] = e.cell;
-          pBuf[b + 10] = Math.random() * Math.PI * 2;
-          pBuf[b + 11] = (e.add ? 1 : 0) | (e.flat ? 2 : 0);
-          pBuf[b + 12] = pBuf[b + 13] = 1;
-          pVel[i * 4] = (Math.random() - 0.5) * e.spread * 2;
-          pVel[i * 4 + 1] = -e.up + (Math.random() - 0.5) * e.spread;
-          pVel[i * 4 + 2] = 0; // возраст
-          pVel[i * 4 + 3] = e.life * (0.75 + Math.random() * 0.5);
+          spawnP(e.cell, e.c[Math.floor(Math.random() * e.c.length)], e.life, e.sz[0], e.sz[1], !!e.add, !!e.flat, e.up, e.spread, e.spin ?? 0, e.a ?? 1);
         }
       }
     }
@@ -425,7 +447,8 @@
     // предмет танца: призыв (вырастает с оборотами) и окно показа по времени клипа
     if (prop && cur) {
       const turnsP = prop.model.fx?.summon?.turns ?? 0;
-      const [ss, rr] = summonAt(turnsP, still || paused || seek !== null ? 9 : frame.t - born);
+      summonInto(turnsP, still || paused || seek !== null ? 9 : frame.t - born, SUMMON);
+      const ss = SUMMON[0], rr = SUMMON[1];
       frame.propS = ss * (prop.show ? propScale(prop.show, clipTime(cur, elapsed)) : 1);
       frame.propR = rr;
     } else (frame.propS = 1), (frame.propR = 0);
@@ -441,7 +464,7 @@
       avgDt = avgDt * 0.95 + dt * 0.05;
       if (++sinceTier > 60 && avgDt > 0.045 && tier > 0) (tier--, (sinceTier = 0), (r.halos = tier >= 1));
     }
-    propFx(animated && tier === 2 ? dt : 0, world, s);
+    propFx(animated ? dt : 0, world, s);
     let n = 0;
     if (fxLayers.length && r.hasTexture('atlas')) {
       auraT += dt * (1 + (clip && !paused ? 0.6 : 0));

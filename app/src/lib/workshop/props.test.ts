@@ -1,7 +1,7 @@
 // @ts-nocheck — тест читает данные предметов и эффектов с диска (node:fs), как catalog.test.ts
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { propFor, propScale, summonAt, type PropsFile } from './props';
+import { propFor, propScale, summonAt, summonInto, type PropsFile } from './props';
 import { wearLayers, type WearFx } from './wearFx';
 import { CELLS, STRIDE, capacity, emit } from './auraFx';
 
@@ -61,5 +61,13 @@ describe('эффекты надетых вещей', () => {
       for (let t = 0.05; t < 3; t += 0.1) seen += emit(ls, { t }, buf);
       expect(seen, type).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('призыв без аллокаций (WebGL2-манекен, cosmetics-hd)', () => {
+  it('summonInto пишет в тот же массив те же числа, что summonAt', () => {
+    const out: [number, number] = [0, 0];
+    for (const [turns, age] of [[1, 0], [1, 0.2], [2, 0.4], [3, 0.55], [2, 5]])
+      expect(summonInto(turns, age, out)).toBe(out), expect(out).toEqual(summonAt(turns, age));
   });
 });
