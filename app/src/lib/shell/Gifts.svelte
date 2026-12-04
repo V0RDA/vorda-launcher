@@ -17,6 +17,7 @@
   import { toasts } from '../state/toasts.svelte';
   import { sfx } from '../sound/audio';
   import { plural } from '../logic/text';
+  import PayConfirm from '../pay/PayConfirm.svelte';
 
   let tab = $state<'give' | 'log'>('give');
   let friends = $state<Friend[] | null>(null);
@@ -47,11 +48,20 @@
   const cost = $derived(what === 'vords' ? amount : what === 'plus' ? 0 : (chosen?.price ?? 0));
   const ready = $derived(!!to && (what === 'plus' ? lim?.plusGift === true : (what === 'vords' ? amount >= (lim?.vordsMin ?? 10) && amount <= Math.min(lim?.vordsMax ?? 500, lim?.vordsLeftMonth ?? 500) : !!chosen) && (lim?.giftsLeftToday ?? 1) > 0));
 
-  async function send() {
+  // Подарок за ворды — через общее окно подтверждения (lib/pay): вещь — с выбором бонусных, ворды — только обычными
+  // (бонусные не дарятся, сайт списывает с share 0). Дни VORDA+ бесплатны — сразу.
+  let asking = $state(false);
+  function ask() {
+    if (!to || !ready) return;
+    if (what === 'plus') void send();
+    else asking = true;
+  }
+  async function send(bonus?: number) {
     if (!to || !ready) return;
     busy = true;
-    const r = await call('gift_send', { to, requestId: crypto.randomUUID(), note: note.trim() || undefined, ...(what === 'item' ? { item: item! } : what === 'plus' ? { plusDays: lim?.plusDays ?? 3 } : { vords: amount }) }).catch(() => ({ ok: false as const, code: 'error', message: 'Нет связи с сайтом. Ворды не списаны.' }));
+    const r = await call('gift_send', { to, requestId: crypto.randomUUID(), note: note.trim() || undefined, ...(what === 'item' ? { item: item!, ...(bonus !== undefined ? { bonus } : {}) } : what === 'plus' ? { plusDays: lim?.plusDays ?? 3 } : { vords: amount }) }).catch(() => ({ ok: false as const, code: 'error', message: 'Нет связи с сайтом. Ворды не списаны.' }));
     busy = false;
+    asking = false;
     if (r.ok) {
       sfx('ready');
       toasts.ok(`Подарок для ${friend?.nick ?? 'друга'} отправлен`, 'Друг увидит его в чате и в журнале подарков.');
@@ -149,7 +159,7 @@
             Выбери друга и подарок
           {/if}
         </span>
-        <button class="btn big gold fx" disabled={!ready || busy} onclick={send}><Icon name="gift" size={18} tone="mono" />{busy ? 'Дарим…' : 'Подарить'}</button>
+        <button class="btn big gold fx" disabled={!ready || busy} onclick={ask}><Icon name="gift" size={18} tone="mono" />{busy ? 'Дарим…' : 'Подарить'}</button>
       </div>
       {#if lim}<small class="muted">Сегодня можно подарить ещё {lim.giftsLeftToday} из {lim.perDay}.</small>{/if}
     {:else}
@@ -172,6 +182,22 @@
     {/if}
   </div>
 </Sheet>
+
+{#if asking && what !== 'plus'}
+  <PayConfirm
+    title="Подарок для {friend?.nick ?? 'друга'}"
+    name={what === 'item' ? (chosen?.name ?? 'Вещь') : `${amount} ${word(amount)}`}
+    sub={what === 'item' ? 'Вещь сразу появится у друга' : 'Дарятся только обычные ворды'}
+    icon="gift"
+    {cost}
+    share={what === 'vords' ? 0 : undefined}
+    payLabel="Подарить за"
+    onpay={(bonus) => send(what === 'item' ? bonus : undefined)}
+    onclose={() => (asking = false)}
+  >
+    {#if what === 'item' && chosen}<ItemThumb item={chosen} size={48} />{/if}
+  </PayConfirm>
+{/if}
 
 <style>
   .btn.gold {

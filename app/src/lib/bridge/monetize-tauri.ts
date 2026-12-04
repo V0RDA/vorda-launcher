@@ -5,6 +5,8 @@ type Api = <R>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', route: string, body?: 
 type Handlers = { [K in keyof M.MonetizeCommands]: (a: M.MonetizeCommands[K][0]) => Promise<M.MonetizeCommands[K][1]> };
 
 const err = (d: unknown, fallback: string) => (d && typeof d === 'object' && typeof (d as { error?: unknown }).error === 'string' ? (d as { error: string }).error : fallback);
+/** Выбор окна подтверждения (lib/pay): сколько бонусных вордов списать; без выбора поле не шлём — сайт берёт максимум. */
+const withBonus = (bonus: number | undefined) => (typeof bonus === 'number' && Number.isFinite(bonus) ? { bonus: Math.max(0, Math.floor(bonus)) } : {});
 const codeOf = (d: unknown) => (d && typeof d === 'object' && typeof (d as { code?: unknown }).code === 'string' ? (d as { code: string }).code : '');
 
 function passFail(status: number, data: unknown): { ok: false; code: 'auth' | 'plus' | 'level' | 'closed' | 'error'; message: string } {
@@ -46,8 +48,8 @@ export function monetizeTauri(api: Api): Handlers {
       const r = await api<M.Bundles>('GET', 'bundles').catch(() => null);
       return r && r.status === 200 && Array.isArray(r.data?.items) ? r.data : { shop: false, discount: 0, items: [] };
     },
-    async bundle_buy({ id }) {
-      const r = await api<{ items?: string[] }>('POST', 'bundles/buy', { id });
+    async bundle_buy({ id, bonus }) {
+      const r = await api<{ items?: string[] }>('POST', 'bundles/buy', { id, ...withBonus(bonus) });
       if (r.status === 200 || r.status === 201) return { ok: true, items: r.data.items ?? [] };
       const code = r.status === 402 ? 'short' : r.status === 409 ? 'complete' : r.status === 404 ? 'closed' : 'error';
       return { ok: false, code, message: err(r.data, 'Покупка не прошла. Ворды не списаны.') };
@@ -57,7 +59,7 @@ export function monetizeTauri(api: Api): Handlers {
       return r && r.status === 200 && r.data?.limits ? r.data : null;
     },
     async gift_send(a) {
-      const body = { to: a.to, requestId: a.requestId, ...(a.item ? { item: a.item } : a.plusDays ? { plusDays: a.plusDays } : { vords: a.vords }), ...(a.note ? { note: a.note } : {}) };
+      const body = { to: a.to, requestId: a.requestId, ...(a.item ? { item: a.item } : a.plusDays ? { plusDays: a.plusDays } : { vords: a.vords }), ...(a.note ? { note: a.note } : {}), ...(a.item ? withBonus(a.bonus) : {}) };
       const r = await api<{ gift?: M.Gift | null; duplicate?: boolean }>('POST', 'gifts', body);
       if (r.status === 200 || r.status === 201) return { ok: true, gift: r.data.gift ?? null, duplicate: !!r.data.duplicate };
       return { ok: false, code: codeOf(r.data) || String(r.status), message: err(r.data, 'Подарок не отправился. Ворды не списаны.') };

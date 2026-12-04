@@ -102,9 +102,11 @@ const MY_PROGRESS = [
   { id: 'discord', rarity: 'rare', kind: 'soon' },
 ];
 const total = () => st.paid + st.bonus;
-const spendableFor = (cost: number) => st.paid + Math.min(st.bonus, Math.floor((cost * PRICES.bonusShare) / 100));
-function charge(cost: number, kind: S.WalletEntry['kind'], note: string) {
-  const fromBonus = Math.min(st.bonus, Math.floor((cost * PRICES.bonusShare) / 100));
+// wish — выбор окна подтверждения (сколько бонусных); как сайт: не больше доли и баланса, без выбора — максимум
+const fromBonusFor = (cost: number, wish?: number) => Math.min(st.bonus, Math.floor((cost * PRICES.bonusShare) / 100), typeof wish === 'number' ? Math.max(0, Math.floor(wish)) : Infinity);
+const spendableFor = (cost: number, wish?: number) => st.paid + fromBonusFor(cost, wish);
+function charge(cost: number, kind: S.WalletEntry['kind'], note: string, wish?: number) {
+  const fromBonus = fromBonusFor(cost, wish);
   st.bonus -= fromBonus;
   st.paid -= cost - fromBonus;
   st.history = [{ id: 'h' + Date.now(), amount: -cost, bonus: -fromBonus, kind, note, at: Date.now() }, ...st.history].slice(0, 50);
@@ -197,12 +199,12 @@ export const shopMock: Handlers = {
     if (done && p.fail) status = 'failed';
     return { id, status, amount: p.amount, bonus: p.bonus, failure: p.fail ? 'Банк отклонил платёж' : null, balance: total(), plus: st.plus };
   },
-  plus_buy: async ({ months }) => {
+  plus_buy: async ({ months, bonus }) => {
     await wait(300);
     const term = PRICES.plusTerms.find(([m]) => m === months);
     if (!term) return { ok: false, code: 'error', message: 'Выбери срок VORDA+: 1, 3, 6, 9 или 12 месяцев.' };
-    if (spendableFor(term[1]) < term[1]) return { ok: false, code: 'short', message: 'Не хватает вордов на VORDA+. Бонусными вордами можно оплатить до половины цены — пополни баланс.' };
-    charge(term[1], 'plus', `VORDA+ на ${months === 1 ? '30 дней' : months + ' мес.'}`);
+    if (spendableFor(term[1], bonus) < term[1]) return { ok: false, code: 'short', message: 'Не хватает вордов на VORDA+. Бонусными вордами можно оплатить до половины цены — пополни баланс.' };
+    charge(term[1], 'plus', `VORDA+ на ${months === 1 ? '30 дней' : months + ' мес.'}`, bonus);
     const from = st.plus.endsAt && Date.parse(st.plus.endsAt) > Date.now() ? Date.parse(st.plus.endsAt) : Date.now();
     st.plus = { active: true, endsAt: new Date(from + months * 30 * D).toISOString(), autoRenew: st.plus.autoRenew };
     commit();
@@ -220,17 +222,17 @@ export const shopMock: Handlers = {
     items: [...SHOP].map(([key, v]) => ({ key, price: v.src === 'shop' ? v.price : null, owned: st.owned.includes(key) })),
     equipped: st.equipped,
   }),
-  cosmetics_buy: async ({ key }) => {
+  cosmetics_buy: async ({ key, bonus }) => {
     await wait(500);
     const it = SHOP.get(key);
     if (!it) return { ok: false, code: 'unknown', message: 'Такой вещи нет на витрине.' };
     if (it.src !== 'shop' || !it.price) return { ok: false, code: 'not_for_sale', message: 'Эту вещь не купить — она выдаётся только как награда.' };
     if (st.owned.includes(key)) return { ok: true, duplicate: true, balance: total() };
-    if (spendableFor(it.price) < it.price) {
-      const have = spendableFor(it.price);
+    if (spendableFor(it.price, bonus) < it.price) {
+      const have = spendableFor(it.price, bonus);
       return { ok: false, code: 'short', need: it.price, have, message: `Не хватает вордов: нужно ${it.price}, можно потратить ${have}.` };
     }
-    charge(it.price, 'cosmetic', `Мастерская: ${it.name}`);
+    charge(it.price, 'cosmetic', `Мастерская: ${it.name}`, bonus);
     st.owned = [...st.owned, key];
     commit();
     return { ok: true, duplicate: false, balance: total() };

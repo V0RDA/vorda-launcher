@@ -15,6 +15,8 @@ type Handlers = { [K in keyof S.ShopCommands]: (a: S.ShopCommands[K][0]) => Prom
 const SITE = 'https://playvorda.ru';
 const KOP = 100;
 const v = (kop: unknown) => Math.floor(Number(kop || 0) / KOP);
+/** Выбор окна подтверждения: целые ворды ≥ 0; без выбора поле не шлём — сайт возьмёт максимум бонусных, как раньше. */
+export const withBonus = (bonus: number | undefined) => (typeof bonus === 'number' && Number.isFinite(bonus) ? { bonus: Math.max(0, Math.floor(bonus)) } : {});
 const ts = (iso: unknown) => (typeof iso === 'string' ? Date.parse(iso) || null : null);
 const err = (d: unknown, fallback: string) => (d && typeof d === 'object' && typeof (d as { error?: unknown }).error === 'string' ? (d as { error: string }).error : fallback);
 const AVATARS: AvatarId[] = ['traveler', 'knight', 'mage', 'fox', 'creeper', 'ender'];
@@ -113,8 +115,8 @@ export function shopTauri(call: Call, api: Api): Handlers {
       const p = r.data.payment;
       return { id, status: (p.status as S.PayStatus) ?? 'pending', amount: v(p.amount), bonus: v(p.bonus), failure: (p.failure as string) ?? null, balance: r.data.balance ? v(r.data.balance.total) : null, plus: r.data.plus ? plusOf(r.data.plus) : null };
     },
-    async plus_buy({ months, requestId }) {
-      const r = await api<{ plus?: unknown; balance?: Record<string, unknown>; error?: string }>('POST', 'payments/plus', { months, requestId });
+    async plus_buy({ months, requestId, bonus }) {
+      const r = await api<{ plus?: unknown; balance?: Record<string, unknown>; error?: string }>('POST', 'payments/plus', { months, requestId, ...withBonus(bonus) });
       if (r.status === 402) return { ok: false, code: 'short', message: err(r.data, 'Не хватает вордов на VORDA+.') };
       if (r.status === 404) return { ok: false, code: 'disabled', message: 'VORDA+ откроется вместе с балансом вордов.' };
       if (r.status >= 300) return { ok: false, code: 'error', message: err(r.data, 'Не получилось оформить VORDA+.') };
@@ -137,8 +139,8 @@ export function shopTauri(call: Call, api: Api): Handlers {
         equipped: (r.data.equipped ?? {}) as Record<string, string>,
       };
     },
-    async cosmetics_buy({ key }) {
-      const r = await api<{ error?: string; balance?: { vords?: number } | null; duplicate?: boolean }>('POST', 'cosmetics/buy', { item: key });
+    async cosmetics_buy({ key, bonus }) {
+      const r = await api<{ error?: string; balance?: { vords?: number } | null; duplicate?: boolean }>('POST', 'cosmetics/buy', { item: key, ...withBonus(bonus) });
       if (r.status === 402) {
         const m = /нужно (\d+).*?на балансе (\d+)/.exec(err(r.data, ''));
         return { ok: false, code: 'short', message: err(r.data, 'Не хватает вордов.'), ...(m ? { need: Number(m[1]), have: Number(m[2]) } : {}) };

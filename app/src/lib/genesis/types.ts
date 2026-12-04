@@ -87,7 +87,7 @@ export interface CatalogCard extends ProjectCard { author: string; description: 
 export interface GenesisCommands {
   genesis_quota: [void, Quota];
   /** pay — согласие списать ворды, если бесплатные проекты недели закончились */
-  genesis_chat: [{ idea: string; answers: Answer[]; project?: Project; edit?: string; pay?: boolean; async?: boolean; job?: string }, ChatReply];
+  genesis_chat: [{ idea: string; answers: Answer[]; project?: Project; edit?: string; pay?: boolean; bonus?: number; async?: boolean; job?: string }, ChatReply];
   genesis_save: [{ project: Project }, { id: string; revision: number }];
   genesis_projects: [void, ProjectCard[]];
   genesis_project: [{ id: string }, Project];

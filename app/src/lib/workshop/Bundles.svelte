@@ -11,6 +11,7 @@
   import { toasts } from '../state/toasts.svelte';
   import { wallet } from '../state/wallet.svelte';
   import { sfx } from '../sound/audio';
+  import PayConfirm from '../pay/PayConfirm.svelte';
 
   let { onbought, onshort }: { onbought?: () => void; onshort?: (need: number) => void } = $props();
 
@@ -22,28 +23,19 @@
   void load();
   void itemIndex().then((m) => (items = m));
 
-  // 28.11 (QA): набор — 128–150 вордов, а списывался с одного клика (у отдельной вещи есть окно подтверждения).
-  // Первый клик просит подтвердить на самой кнопке, второй — покупает; через 4 с кнопка возвращается.
-  let sure = $state<string | null>(null);
-  let sureTimer: ReturnType<typeof setTimeout> | undefined;
+  // 28.11 (QA): набор — 128–150 вордов, а списывался с одного клика. С 4.12 — общее окно подтверждения (lib/pay):
+  // цена, сколько бонусных списать, итог; покупка — только кнопкой «Оплатить» в нём.
+  let confirm = $state<Bundle | null>(null);
   function ask(b: Bundle) {
-    if (sure !== b.id) {
-      sure = b.id;
-      clearTimeout(sureTimer);
-      sureTimer = setTimeout(() => (sure = null), 4000);
-      sfx('move');
-      return;
-    }
-    clearTimeout(sureTimer);
-    sure = null;
-    void buy(b);
+    confirm = b;
+    sfx('open');
   }
-  $effect(() => () => clearTimeout(sureTimer));
 
-  async function buy(b: Bundle) {
+  async function buy(b: Bundle, bonus: number) {
     busy = b.id;
-    const r = await call('bundle_buy', { id: b.id }).catch(() => ({ ok: false as const, code: 'error' as const, message: 'Нет связи с сайтом. Ворды не списаны.' }));
+    const r = await call('bundle_buy', { id: b.id, bonus }).catch(() => ({ ok: false as const, code: 'error' as const, message: 'Нет связи с сайтом. Ворды не списаны.' }));
     busy = null;
+    if (r.ok || r.code === 'short') confirm = null;
     if (r.ok) {
       sfx('ready');
       toasts.ok(`Набор «${b.name}» твой`, `${r.items.length} ${r.items.length === 1 ? 'вещь' : r.items.length < 5 ? 'вещи' : 'вещей'} — уже в «Моих вещах».`);
@@ -85,7 +77,7 @@
                 <span class="was"><s class="mono">{part ? b.missingFull : b.full}</s><em>−{b.discount}%</em></span>
                 <b class="mono"><VordMark size={15} />{part ? b.missingPrice : b.price}</b>
               </span>
-              <button class="btn primary fx tight buy" disabled={!shop || busy !== null} class:sure={sure === b.id} onclick={() => ask(b)}>{busy === b.id ? 'Покупаем…' : sure === b.id ? 'Да, купить' : part ? 'Докупить' : 'Купить'}</button>
+              <button class="btn primary fx tight buy" disabled={!shop || busy !== null} onclick={() => ask(b)}>{busy === b.id ? 'Покупаем…' : part ? 'Докупить' : 'Купить'}</button>
             {/if}
           </div>
           {#if part}<small class="muted">Часть вещей уже есть — платишь только за остальные.</small>{/if}
@@ -94,6 +86,20 @@
     </div>
     {#if !shop}<small class="muted">Наборы откроются вместе с балансом вордов.</small>{/if}
   </section>
+{/if}
+
+{#if confirm}
+  {@const b = confirm}
+  {@const part = b.missingFull < b.full}
+  <PayConfirm
+    title="Набор «образ целиком»"
+    name={b.name}
+    sub={`${part ? 'Недостающие вещи' : `${b.items.length} вещей`} · скидка ${b.discount}%`}
+    icon="bag"
+    cost={part ? b.missingPrice : b.price}
+    onpay={(bonus) => buy(b, bonus)}
+    onclose={() => (confirm = null)}
+  />
 {/if}
 
 <style>
@@ -225,10 +231,6 @@
   }
   .buy {
     white-space: nowrap;
-  }
-  /* «Да, купить» — второй клик: кнопка заметно меняется, чтобы было видно, что следующий клик спишет ворды */
-  .buy.sure {
-    box-shadow: 0 0 0 2px var(--ink) inset;
   }
   .pr b {
     display: inline-flex;

@@ -88,10 +88,10 @@ export interface MonetizeCommands {
   pass_claim: [{ level: number; track: PassTrack }, PassResult<PassClaimed>];
   pass_claim_all: [void, PassResult<{ claimed: PassClaimed[] }>];
   bundles_get: [void, Bundles];
-  bundle_buy: [{ id: string }, BuyBundleResult];
+  bundle_buy: [{ id: string; bonus?: number }, BuyBundleResult];
   gifts_get: [void, GiftJournal | null];
   /** item — 'slot:id' вещи витрины, или vords — сколько настоящих вордов */
-  gift_send: [{ to: string; item?: string; vords?: number; plusDays?: number; note?: string; requestId: string }, GiftResult];
+  gift_send: [{ to: string; item?: string; vords?: number; plusDays?: number; note?: string; requestId: string; bonus?: number }, GiftResult];
   /** Рамка аватара и фон публичного профиля (VORDA+) */
   plus_style_get: [void, PlusStyle | null];
   plus_style_set: [{ frame?: string | null; bg?: string | null }, { ok: true } | { ok: false; message: string }];

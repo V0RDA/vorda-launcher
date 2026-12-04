@@ -30,6 +30,7 @@
   import type { CreateTab } from '$lib/logic/routes';
   import type { CatalogCard, Genre, ProjectCard, Tex, CreatureModel } from '$lib/genesis/types';
   import { GENESIS_OFFLINE } from '$lib/genesis/types';
+  import PayConfirm from '$lib/pay/PayConfirm.svelte';
 
   let tab = $state<CreateTab>(router.route.name === 'create' ? (router.route.tab ?? 'make') : 'make');
   let text = $state('');
@@ -237,6 +238,8 @@
     const st = flow.job?.stage === 'gear' || flow.job?.stage === 'life' ? 'build' : flow.job?.stage === 'repair' ? 'check' : flow.job?.stage;
     return GEN_STEPS.findIndex((x) => x.id === st);
   });
+  // Платный проект — через общее окно подтверждения (lib/pay): цена и сколько бонусных вордов списать
+  let payAsk = $state(false);
   const buildPct = $derived(flow.build.length ? Math.round((flow.build.reduce((n, s) => n + s.done / s.total, 0) / flow.build.length) * 100) : 0);
 </script>
 
@@ -333,7 +336,7 @@
             <div class="row">
               {#if ['ai_slow', 'ai_down', 'ai_form', 'net', 'pending'].includes(flow.refused.reason ?? '')}<button class="btn ac" onclick={() => flow.retry()}><Icon name="refresh" size={16} />Попробовать снова</button>{/if}
               <button class="btn" onclick={again}><Icon name="back" size={16} />Другая идея</button>
-              {#if flow.refused.reason === 'limit' && flow.quota}<button class="btn ac" onclick={() => flow.pay()}><Icon name="vord" size={16} />Создать за {flow.quota.price} {plural(flow.quota.price, ['ворд', 'ворда', 'вордов'])}</button>{/if}
+              {#if flow.refused.reason === 'limit' && flow.quota}<button class="btn ac" onclick={() => (payAsk = true)}><Icon name="vord" size={16} />Создать за {flow.quota.price} {plural(flow.quota.price, ['ворд', 'ворда', 'вордов'])}</button>{/if}
             </div>{/if}
           </div>
         {/if}
@@ -553,6 +556,19 @@
 
 {#if publishOpen && p && flow.savedId}
   <Publish project={p} id={flow.savedId} onclose={() => (publishOpen = false)} />
+{/if}
+
+{#if payAsk && flow.quota}
+  <PayConfirm
+    title="Новый проект Genesis"
+    name="Мод по твоей идее"
+    sub="Бесплатные проекты недели закончились · счёт обновится в понедельник"
+    icon="vord"
+    cost={flow.quota.price}
+    payLabel="Создать за"
+    onpay={(bonus) => ((payAsk = false), flow.pay(bonus))}
+    onclose={() => (payAsk = false)}
+  />
 {/if}
 
 <style>

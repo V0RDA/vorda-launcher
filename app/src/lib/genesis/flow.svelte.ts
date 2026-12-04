@@ -49,6 +49,7 @@ class Flow {
   /** Идёт фоновая работа ИИ на сайте: что сейчас делает и сколько готово */
   job = $state<{ stage: string; progress: number; text: string } | null>(null);
   #pay = false;
+  #bonus: number | null = null;
 
   horror = $derived(this.genre === 'horror' || this.project?.genre === 'horror' || (this.stage !== 'idea' && HORROR.test(this.idea)));
 
@@ -116,10 +117,11 @@ class Flow {
     }
   }
 
-  /** Бесплатные проекты недели закончились — игрок согласился потратить ворды. */
-  async pay() {
+  /** Бесплатные проекты недели закончились — игрок согласился потратить ворды (bonus — выбор окна подтверждения). */
+  async pay(bonus?: number) {
     this.refused = null;
     this.#pay = true;
+    this.#bonus = typeof bonus === 'number' ? bonus : null;
     await this.#ask();
   }
 
@@ -133,7 +135,7 @@ class Flow {
    * Запрос к архитектору фоновой задачей: сайт отвечает сразу {kind:'job'}, дальше — опрос раз в 1,5 с с честным
    * этапом и процентом. Сбой связи при опросе — до 6 повторов подряд, затем GENESIS_NET (задача на сайте живёт дальше).
    */
-  async #run(args: { idea: string; answers: Answer[]; project?: Project; edit?: string; pay?: boolean }): Promise<ChatReply> {
+  async #run(args: { idea: string; answers: Answer[]; project?: Project; edit?: string; pay?: boolean; bonus?: number }): Promise<ChatReply> {
     let r: ChatReply = await call('genesis_chat', { ...args, async: true });
     let misses = 0;
     while (r.kind === 'job') {
@@ -157,7 +159,7 @@ class Flow {
     this.thinking = true;
     this.job = null;
     try {
-      const r: ChatReply = await this.#run({ idea: this.idea, answers: this.answers, ...(this.#pay ? { pay: true } : {}) });
+      const r: ChatReply = await this.#run({ idea: this.idea, answers: this.answers, ...(this.#pay ? { pay: true, ...(this.#bonus !== null ? { bonus: this.#bonus } : {}) } : {}) });
       if (r.kind === 'question') {
         this.question = r.question;
         this.step = r.step;

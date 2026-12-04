@@ -29,8 +29,9 @@ export async function shop(id: string): Promise<Shop> {
 }
 
 /** Покупка: один ключ на одно нажатие «Купить» — повтор (сеть моргнула) не спишет второй раз. */
-export async function buy(id: string, product: string, key = requestKey()): Promise<{ expiresAt: string | null }> {
-  const r = await site<{ expiresAt?: string | null }>('POST', `servers/${id}/shop/buy`, { product, requestId: key });
+export async function buy(id: string, product: string, key = requestKey(), bonus?: number): Promise<{ expiresAt: string | null }> {
+  // bonus — выбор окна подтверждения (lib/pay): сколько бонусных вордов списать; без него сайт берёт максимум
+  const r = await site<{ expiresAt?: string | null }>('POST', `servers/${id}/shop/buy`, { product, requestId: key, ...(typeof bonus === 'number' ? { bonus: Math.max(0, Math.floor(bonus)) } : {}) });
   if (r.status !== 200) throw fail(r, 'Покупка не прошла.');
   return { expiresAt: r.data.expiresAt ?? null };
 }

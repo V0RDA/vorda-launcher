@@ -11,6 +11,8 @@
   import { toasts } from '../state/toasts.svelte';
   import { sfx } from '../sound/audio';
   import { perMonth } from '../workshop/pay';
+  import PayConfirm from '../pay/PayConfirm.svelte';
+  import { splitPay } from '../pay/split';
   import { vords } from '../workshop/catalog';
   import { ui } from '../state/ui.svelte';
 
@@ -75,24 +77,27 @@
   const chosen = $derived(terms.find(([m]) => m === term) ?? terms[terms.length - 1] ?? terms[0]);
   const best = $derived(terms.reduce<number | null>((b, t) => (b === null || t[1] / t[0] < (terms.find(([m]) => m === b)![1] / b) ? t[0] : b), null));
   const active = $derived(!!wallet.data?.plus.active);
-  // сколько не хватает на выбранный срок (ворды = рубли); не меньше минимального пополнения
-  const lack = $derived(chosen && wallet.balance < chosen[1] ? Math.max(wallet.prices.topupMin, chosen[1] - wallet.balance) : 0);
+  // сколько не хватает на выбранный срок (ворды = рубли) даже с максимумом бонусных; не меньше минимального пополнения
+  const lackRaw = $derived(chosen && wallet.data ? splitPay(chosen[1], wallet.data.paid, wallet.data.bonus, null, wallet.prices.bonusShare).short : 0);
+  const lack = $derived(lackRaw > 0 ? Math.max(wallet.prices.topupMin, lackRaw) : 0);
   const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }) : '—');
   const months = (m: number) => (m === 1 ? '1 месяц' : m < 5 ? `${m} месяца` : `${m} месяцев`);
 
   let busy = $state(false);
-  async function buy() {
-    if (!chosen) return;
+  // окно подтверждения (lib/pay): срок, цена, сколько бонусных списать
+  let asking = $state<[number, number] | null>(null);
+  async function buy(term: [number, number], bonus: number) {
     busy = true;
-    const r = await call('plus_buy', { months: chosen[0], requestId: crypto.randomUUID() }).catch((e) => ({ ok: false as const, code: 'error' as const, message: String(e) }));
+    const r = await call('plus_buy', { months: term[0], requestId: crypto.randomUUID(), bonus }).catch((e) => ({ ok: false as const, code: 'error' as const, message: String(e) }));
     busy = false;
+    if (r.ok || r.code === 'short') asking = null;
     if (r.ok) {
       sfx('ready');
       toasts.ok(active ? 'VORDA+ продлена' : 'VORDA+ оформлена', `До ${date(r.plus.endsAt)}. Skin+, значок и цвет ника — уже твои.`);
       void wallet.refresh();
     } else if (r.code === 'short') {
       toasts.error('Не хватает вордов', r.message);
-      onshort(Math.max(wallet.prices.topupMin, chosen[1] - wallet.balance));
+      onshort(Math.max(wallet.prices.topupMin, term[1] - wallet.balance));
     } else toasts.error('VORDA+ не оформлена', r.message);
   }
   async function autoRenew(on: boolean) {
@@ -176,7 +181,7 @@
         <Icon name="plus" size={18} tone="mono" />Пополнить на {vords(lack)}
       </button>
     {:else}
-      <button class="btn big gold fx" disabled={busy || !chosen || !wallet.data?.enabled} onclick={buy}>
+      <button class="btn big gold fx" disabled={busy || !chosen || !wallet.data?.enabled} onclick={() => chosen && (asking = chosen)}>
         <Icon name="crown" size={18} tone="mono" />{busy ? 'Оформляем…' : `${active ? 'Продлить' : 'Оформить'} за ${chosen ? vords(chosen[1]) : ''}`}
       </button>
     {/if}
@@ -192,6 +197,20 @@
   {/if}
   <p class="muted small">Цены в вордах: 1 ворд = 1 ₽. Отменить можно в любой момент — подписка доработает до конца срока.</p>
 </div>
+
+{#if asking}
+  {@const t = asking}
+  <PayConfirm
+    title={active ? 'Продление VORDA+' : 'Оформление VORDA+'}
+    name="VORDA+ на {months(t[0])}"
+    sub={active ? `Продлится от ${date(wallet.data?.plus.endsAt ?? null)}` : 'Skin+, значок, цвет ника и все плюшки — сразу'}
+    icon="crown"
+    cost={t[1]}
+    payLabel={active ? 'Продлить за' : 'Оформить за'}
+    onpay={(bonus) => buy(t, bonus)}
+    onclose={() => (asking = null)}
+  />
+{/if}
 
 <style>
   .sty {

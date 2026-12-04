@@ -24,7 +24,8 @@
   import { DEFAULT_LOOK, LOOK_SLOTS, conflictOf, keysOf, migrateAccountSkin, missing, modLook, normalizeLook, onlyOwned, ownedFile, sameLook, wear, type Look } from '$lib/workshop/look';
   import { capeTexture, presetSkin, SCENES } from '$lib/workshop/texture';
   import { SKIN_WIRE_MAX, fitSkin, readSkinFile, skinUrl } from '$lib/workshop/skins';
-  import { canPay, shortfall } from '$lib/workshop/pay';
+  import BonusSplit from '$lib/pay/BonusSplit.svelte';
+  import { bonusMaxMany, splitPay, spreadBonus } from '$lib/pay/split';
   import { wallet } from '$lib/state/wallet.svelte';
   import { loadClips, type Clip } from '$lib/workshop/clip';
   import { loadModels, type VModel } from '$lib/workshop/vox';
@@ -278,9 +279,14 @@
   let walletTab = $state<'topup' | 'plus' | 'history' | 'promo'>('topup');
   let walletNeed = $state(0);
   const cost = $derived((buying ?? []).reduce((s, i) => s + (i.price ?? 0), 0));
-  const enough = $derived(wallet.data ? canPay(cost, wallet.data.paid, wallet.data.bonus, wallet.prices.bonusShare) : false);
-  const lack = $derived(wallet.data ? shortfall(cost, wallet.data.paid, wallet.data.bonus, wallet.prices.bonusShare, wallet.prices.topupMin) : cost);
+  // Сколько бонусных списать — общий блок окна оплаты (lib/pay, владелец 4.12); null — максимум, как раньше.
+  // «Купить всё» покупает по одной: выбранная сумма делится по вещам (spreadBonus), потолок — сумма долей.
+  let bonusPick = $state<number | null>(null);
+  const split = $derived(splitPay(cost, wallet.data?.paid ?? 0, wallet.data?.bonus ?? 0, bonusPick, wallet.prices.bonusShare, bonusMaxMany((buying ?? []).map((i) => i.price ?? 0), wallet.data?.bonus ?? 0, wallet.prices.bonusShare)));
+  const enough = $derived(!!wallet.data && !split.short);
+  const lack = $derived(wallet.data ? (split.short ? Math.max(wallet.prices.topupMin, split.short) : 0) : cost);
   function askBuy(list: WItem[]) {
+    bonusPick = null;
     buying = list.filter((i) => !i.owned && i.price && !i.soon);
     if (!buying.length) buying = null;
     sfx('open');
@@ -304,8 +310,9 @@
     busy = true;
     const got: string[] = [];
     let best: { tier: number; name: string } | null = null;
-    for (const i of buying) {
-      const r = await call('cosmetics_buy', { key: i.key }).catch((e) => ({ ok: false as const, code: 'error' as const, message: String(e) }));
+    const parts = spreadBonus(buying.map((i) => i.price ?? 0), split.bonus, wallet.prices.bonusShare);
+    for (const [n, i] of buying.entries()) {
+      const r = await call('cosmetics_buy', { key: i.key, bonus: parts[n] }).catch((e) => ({ ok: false as const, code: 'error' as const, message: String(e) }));
       if (r.ok) {
         got.push(i.name);
         const t = rarityTier(i.rarity);
@@ -670,17 +677,10 @@
         </div>
       {/if}
 
-      <div class="bbar" aria-label="Баланс после покупки">
-        <div class="bt"><span class="muted">Баланс</span><b class="mono"><VordMark size={14} />{wallet.balance}</b></div>
-        <div class="track" aria-hidden="true">
-          <i class="left" style:width="{wallet.balance > 0 ? Math.max(0, Math.min(100, ((wallet.balance - cost) / wallet.balance) * 100)) : 0}%"></i>
-          <i class="take" style:width="{wallet.balance > 0 ? Math.min(100, (cost / wallet.balance) * 100) : 100}%"></i>
-        </div>
-        <div class="bt"><span class="muted">Цена <b class="mono">−{cost}</b></span><span class="muted">Останется <b class="mono" class:neg={!enough}>{enough ? wallet.balance - cost : '—'}</b></span></div>
-      </div>
+      {#if wallet.data}<BonusSplit {split} bind:value={bonusPick} share={wallet.prices.bonusShare} disabled={busy} />{/if}
 
       {#if wallet.data && !enough}
-        <div class="short"><Icon name="alert" size={16} />Не хватает {vords(lack)}. Пополни — и сразу купишь.</div>
+        <div class="short"><Icon name="alert" size={16} />Не хватает {split.short} {split.short === 1 ? 'обычного ворда' : 'обычных вордов'}.{split.bonus < split.max ? ' Возьми больше бонусных или пополни.' : ' Пополни — и сразу купишь.'}</div>
         <button class="btn primary big fx" data-autofocus onclick={() => openWallet('topup', lack)}><Icon name="plus" size={18} />Пополнить на {vords(lack)}</button>
       {:else}
         <button class="btn big fx cta" data-autofocus disabled={busy || !wallet.data} onclick={confirmBuy}>
@@ -1341,41 +1341,6 @@
     align-items: center;
     font-size: 12px;
     color: var(--ink-2);
-  }
-  .bbar {
-    display: grid;
-    gap: 8px;
-    padding: 12px 14px;
-    border-radius: var(--r2);
-    background: var(--fill);
-  }
-  .bt {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 13px;
-  }
-  .bt b {
-    display: inline-flex;
-    gap: 4px;
-    align-items: center;
-  }
-  .track {
-    display: flex;
-    height: 8px;
-    border-radius: 99px;
-    overflow: hidden;
-    background: rgba(255, 255, 255, 0.06);
-  }
-  .track .left {
-    background: color-mix(in srgb, var(--ok) 70%, transparent);
-    transition: width var(--t-panel) var(--ease);
-  }
-  .track .take {
-    background: repeating-linear-gradient(135deg, var(--rc) 0 6px, color-mix(in srgb, var(--rc) 60%, transparent) 6px 12px);
-  }
-  .neg {
-    color: var(--bad);
   }
   .cta {
     color: #0c0d12;

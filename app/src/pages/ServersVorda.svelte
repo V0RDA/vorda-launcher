@@ -3,12 +3,12 @@
   // открытого сервера (онлайн с сайта, пинг, «Играть» — лаунчер сам ставит версию и входит с пропуском) и размытые
   // карточки «Скоро» с замком. Привилегии анархии — за ворды, выдаёт только сервер (site/lib/servers.mjs).
   import Icon from '$lib/icons/Icon.svelte';
-  import { plural } from '$lib/logic/text';
   import Sheet from '$lib/components/Sheet.svelte';
   import ServerArt from '$lib/servers/ServerArt.svelte';
   import * as api from '$lib/servers/api';
   import { activeRank, onlineText, pendingKits, pingTone, untilText, requestKey, wipeText, type Ping, type PlayPhase, type Product, type Shop, type VordaServer } from '$lib/servers/logic';
   import { wallet } from '$lib/state/wallet.svelte';
+  import PayConfirm from '$lib/pay/PayConfirm.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
 
   // Сверка с 1.x (29.11): «Скопировать адрес» был у миров VORDA в 1.x — для входа из другого лаунчера или с телефона
@@ -75,19 +75,21 @@
       shopError = e instanceof Error ? e.message : String(e);
     }
   }
-  async function buy() {
+  async function buy(bonus: number) {
     if (!shopFor || !confirm || buying) return;
     buying = true;
     shopError = '';
     try {
       // Ключ — на всё подтверждение: двойное нажатие или повтор после обрыва сети не спишет дважды.
-      await api.buy(shopFor.id, confirm.product.id, confirm.key);
+      // bonus — сколько бонусных вордов игрок выбрал в окне подтверждения (lib/pay)
+      await api.buy(shopFor.id, confirm.product.id, confirm.key, bonus);
       bought = confirm.product.name;
       confirm = null;
       shop = await api.shop(shopFor.id);
       void wallet.refresh();
     } catch (e) {
       shopError = e instanceof Error ? e.message : String(e);
+      confirm = null; // ошибку видно в окне магазина
     } finally {
       buying = false;
     }
@@ -247,13 +249,15 @@
         {/each}
       {/if}
       {#if confirm}
-        <div class="confirm panel" role="dialog" aria-label="Подтверждение покупки">
-          <span>Купить <b>«{confirm.product.name}»</b> за <b>{confirm.product.price} {plural(confirm.product.price, ['ворд', 'ворда', 'вордов'])}</b>{confirm.product.days ? ` на ${confirm.product.days} дней` : ''}?</span>
-          <div class="cb">
-            <button class="btn fx" onclick={() => (confirm = null)} disabled={buying}>Отмена</button>
-            <button class="btn primary fx" onclick={buy} disabled={buying}>{buying ? 'Покупаем…' : 'Купить'}</button>
-          </div>
-        </div>
+        <PayConfirm
+          title="Покупка на сервере"
+          name={confirm.product.name}
+          sub="{shopFor?.name ?? 'Сервер VORDA'}{confirm.product.days ? ` · на ${confirm.product.days} дней` : ''}"
+          icon="bag"
+          cost={confirm.product.price}
+          onpay={buy}
+          onclose={() => (confirm = null)}
+        />
       {/if}
     </div>
   </Sheet>
@@ -517,21 +521,6 @@
   }
   .pc .btn {
     justify-self: start;
-  }
-  .confirm {
-    position: sticky;
-    bottom: 12px;
-    display: grid;
-    gap: 10px;
-    padding: 14px;
-    background: var(--glass-solid);
-    border-color: var(--ac-line);
-    font-size: 13.5px;
-  }
-  .cb {
-    display: flex;
-    gap: 8px;
-    justify-content: flex-end;
   }
   @media (prefers-reduced-motion: reduce) {
     .spin {

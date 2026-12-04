@@ -168,10 +168,11 @@ export interface ShopCommands {
   /** Создать платёж на сайте; ядро открывает страницу оплаты в браузере. Лаунчер не видит данных карты. */
   wallet_topup: [{ amount: number; method?: PayMethod; purpose?: 'plus'; months?: number }, TopupResult];
   payment_status: [{ id: string }, PaymentStatus];
-  plus_buy: [{ months: number; requestId: string }, PlusResult];
+  /** bonus — сколько бонусных вордов списать (окно подтверждения lib/pay); без поля сайт берёт максимум, как раньше */
+  plus_buy: [{ months: number; requestId: string; bonus?: number }, PlusResult];
   plus_auto_renew: [{ on: boolean }, PlusState];
   cosmetics_showcase: [void, WorkshopShowcase];
-  cosmetics_buy: [{ key: string }, BuyResult];
+  cosmetics_buy: [{ key: string; bonus?: number }, BuyResult];
   /** Надеть/снять вещь витрины на сайте (её видят друзья на другом ПК) */
   cosmetics_wear: [{ slot: string; id: string | null }, void];
   /** Записать образ и купленные движения в сборки с модом Nexus */
