@@ -23,6 +23,7 @@ import { chatTauri } from './chat';
 import { hostingTauri } from './hosting-tauri';
 import { migrateTauri } from './migrate';
 import { selftestTauri } from './selftest';
+import { filmingTauri } from './filming';
 import { companyTauri } from './company';
 import { prefsFromCore, prefsToCore, type CorePrefs } from './prefs-map';
 import { verdictFromCore, verdictFromReport, type CoreIssue } from '../logic/verdict';
@@ -562,6 +563,7 @@ const h: H = {
   ...hostingTauri(call, api),
   ...migrateTauri(call),
   ...selftestTauri(call),
+  ...filmingTauri(call),
   ...companyTauri(call),
   // Путеводитель — только во внутренней сборке (VITE_VORDA_GUIDE=1), как «Смотреть друга» и Пульс: условие здесь,
   // чтобы Rollup выкинул мост целиком и в публичном tauri-*.js не было команд guide_* и маршрута guide
@@ -1395,7 +1397,7 @@ const h: H = {
     await api('PUT', 'cosmetics/equipped', { id });
   },
 
-  async ai_ask({ message, slug, history, mode }) {
+  async ai_ask({ message, slug, history, mode, hints }) {
     const actions: T.AiAction[] = [];
     const m = message.toLowerCase();
     // Действия берём из ядра: план памяти и разбор краша — это настоящие данные, не догадки
@@ -1435,6 +1437,10 @@ const h: H = {
           }
         : undefined,
       lastCrash: last ? { pack: inst?.name, reason: last.title, exitCode: last.code, at: last.at, log: (crashLog || '').slice(-40_000) || undefined } : undefined,
+      // Подбор «во что поиграть»: ПК, установленные сборки, друзья в сети (без ников) — сайт выбирает сборки под них
+      pc: hints?.pc,
+      library: hints?.library?.slice(0, 40),
+      friends: hints?.friends,
     });
     const r = await api<{ text?: string; reply?: string; ui?: unknown }>('POST', 'assistant', { mode: mode ?? 'chat', question: message, context, history: (history ?? []).slice(-10) });
     return {

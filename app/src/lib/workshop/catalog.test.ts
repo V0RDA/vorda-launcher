@@ -2,7 +2,7 @@
 // Граффити VORDA Nexus 1.5 в Мастерской: каталог мода → вещи, витрина сайта, вкладка «Граффити».
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildGraffiti, graffitiPos, graffitiRarity, GRAFFITI_COLS, stateOf, SLOT_NAME, TABS, visible, type Filter, type GraffitiFile } from './catalog';
+import { buildItems, buildGraffiti, graffitiPos, graffitiRarity, GRAFFITI_COLS, stateOf, SLOT_NAME, TABS, visible, type CatalogFile, type Filter, type GraffitiFile } from './catalog';
 
 // Сверка с закрытой частью платформы (сайт/мод) — в открытом репозитории её нет, проверка пропускается.
 const SITE = existsSync(new URL('../../../../site/', import.meta.url));
@@ -98,5 +98,27 @@ describe('граффити: вкладка Мастерской', () => {
     expect(visible(items, f({ tab: 'mine' }), none, none).map((i) => i.id)).toEqual(['graffiti-crown']);
     // в других разделах граффити нет
     expect(visible(items, f({ tab: 'head' }), none, none)).toHaveLength(0);
+  });
+});
+
+// 04.12: владелец снял движения с клинком — в Мастерской их нет, но купленное у игрока остаётся (права не трогаем)
+describe('снятые движения (retired)', () => {
+  const file = JSON.parse(readFileSync(new URL('./catalog.json', import.meta.url), 'utf8')) as CatalogFile;
+  it('движения с клинком помечены и скрыты; купленное видно только владельцу', () => {
+    const marked = file.rows.filter((r) => (r[7] as { retired?: boolean } | undefined)?.retired).map((r) => r[1]);
+    expect(marked).toEqual(expect.arrayContaining(['samurai-draw', 'sword-combo', 'blade-flurry', 'heavy-cleave', 'twin-fangs', 'parry-riposte', 'cis-victory', 'shinobi-dance']));
+    const shown = buildItems(file, { shop: true, balance: { vords: 0 }, items: [], equipped: {} }, 0).map((i) => i.id);
+    for (const id of marked) expect(shown).not.toContain(id);
+    const mine = buildItems(file, { shop: true, balance: { vords: 0 }, items: [{ key: 'emote:blade-flurry', price: null, owned: true }], equipped: {} }, 0);
+    expect(mine.find((i) => i.id === 'blade-flurry')?.owned).toBe(true);
+    expect(mine.find((i) => i.id === 'sword-dance')).toBeUndefined();
+  });
+  it('новые трендовые танцы продаются, «Качаем» и «Синхрон» — вдвоём', () => {
+    const items = buildItems(file, { shop: true, balance: { vords: 0 }, items: [], equipped: {} }, 0);
+    const by = new Map(items.map((i) => [i.id, i]));
+    expect(by.get('trend-dancefloor')).toMatchObject({ price: 20, soon: false, duo: false });
+    expect(by.get('duo-sync-steps')).toMatchObject({ price: 40, soon: false, duo: true });
+    expect(by.get('trend-chest-pump')).toMatchObject({ duo: true });
+    expect(by.get('trend-chill')).toMatchObject({ owned: true, source: 'free' });
   });
 });

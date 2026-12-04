@@ -9,7 +9,8 @@
 //! NeoForge и Quilt OptiFine не поддерживает — объясняем и советуем Sodium/Embeddium + Iris/Oculus.
 //!
 //! Лицензия: OptiFine нельзя раздавать с чужих серверов. Мы его не перезаливаем: лаунчер игрока качает файл
-//! с optifine.net (страница adloadx → прямая ссылка downloadx), зеркало BMCLAPI — только запасной путь.
+//! с optifine.net (страница adloadx → прямая ссылка downloadx); если напрямую не идёт (Cloudflare режут в РФ) — те же
+//! два адреса через зеркало VORDA (`net::MIRRORED`, сервер файл не хранит); зеркало BMCLAPI — последний запасной путь.
 //! Хэшей у OptiFine нет, поэтому файл проверяется: ZIP, не меньше 512 КБ, внутри `optifine/OptiFineTweaker.class`.
 //! Выбор игрока — в `.vorda/optifine.json` сборки (обновление сборки описание переписывает, этот файл — нет);
 //! при каждом запуске jar возвращается в `mods/`, если его стёрли (но не если игрок выключил его сам).
@@ -312,7 +313,9 @@ pub async fn fetch_jar(root: &Path, v: &OfVersion, cancel: &Cancel) -> Res<PathB
     }
     let _ = std::fs::remove_file(&tmp);
     cancel.check()?;
-    Err(format!("Не удалось скачать OptiFine {} ни с optifine.net, ни с зеркала. {}", v.title(), errors.last().cloned().unwrap_or_default()))
+    // Все причины по порядку (optifine.net и зеркало VORDA, затем BMCLAPI): раньше в отчёт попадала только последняя.
+    errors.dedup();
+    Err(format!("Не удалось скачать OptiFine {} ни с optifine.net, ни через зеркала. {}", v.title(), errors.join(" · ")))
 }
 
 // ---------- Выбор игрока в сборке ----------
@@ -1081,5 +1084,23 @@ mod tests {
         let jar = fetch_jar(&root, &v, &Cancel::new()).await.unwrap();
         println!("{} → {} ({} байт)", v.id(), jar.display(), std::fs::metadata(&jar).unwrap().len());
         println!("{:?}", inspect(&jar).unwrap());
+    }
+
+    /// Живая проверка пути «только через зеркало VORDA» — как у игрока, у которого optifine.net режет провайдер
+    /// (обращения тестеров 04.12): страница ссылки и файл берутся с `playvorda.ru/mirror/optifine.net/…` тем же
+    /// клиентом ядра (белый список, подпись зеркала). `cargo test --lib live_optifine_via_mirror -- --ignored --nocapture`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn live_optifine_via_mirror() {
+        let name = "OptiFine_1.20.1_HD_U_I6.jar";
+        let page_url = net::mirror_url(&reqwest::Url::parse(&format!("{OFFICIAL}/adloadx?f={name}")).unwrap()).unwrap();
+        let page = net::get_bytes(&page_url, 1024 * 1024, None).await.unwrap();
+        let link = parse_download_link(&String::from_utf8_lossy(&page), name).expect("ссылка на файл со страницы зеркала");
+        let file_url = net::mirror_url(&reqwest::Url::parse(&link).unwrap()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join(name);
+        net::download(&file_url, &dest, &Expect::default(), &Cancel::new(), &|_: i64| {}).await.unwrap();
+        check_jar(&dest, MIN_JAR).unwrap();
+        println!("через зеркало: {} байт", std::fs::metadata(&dest).unwrap().len());
     }
 }

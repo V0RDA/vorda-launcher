@@ -7,6 +7,8 @@
   // Покупка — за ворды с подтверждением; не хватает — пополнение через страницу оплаты сайта.
   import Icon from '$lib/icons/Icon.svelte';
   import Mannequin from '$lib/workshop/Mannequin.svelte';
+  // WebGL2-манекен (cosmetics-hd): одна сцена вместо сотен 3D-слоёв; без WebGL2 — неподвижный CSS-манекен
+  import GlMannequin from '$lib/workshop/gl/GlMannequin.svelte';
   import SkinsTab from '$lib/skins/SkinsTab.svelte';
   import type { SkinPlusView } from '$lib/skins/SkinPlusLayer.svelte';
   import { colorsOf, EMPTY as SP_EMPTY, items as spItemsOf, loadCatalog as loadSkinPlus, toBuy as spToBuy, toWire as spToWire, withPlus, type Catalog as SpCatalog, type Selection as SpSelection } from '$lib/skins/skinplus';
@@ -441,7 +443,7 @@
       <div class="floor" aria-hidden="true"></div>
       {#key celebrate}{#if celebrate && opened}<RarityReveal tier={opened.tier} name={opened.name} />{:else if celebrate}<div class="confetti" aria-hidden="true">{#each Array(24) as _, k (k)}<i style:--k={k}></i>{/each}</div>{/if}{/key}
       <div class="fig" bind:this={figEl} style:transform={fitY ? `translateY(${fitY}px)` : null}>
-        <Mannequin {skin} slim={look.model === 'slim'} {px} {yaw} items={worn} models={allModels} {cape} capeItem={capeItem ?? null} move={anim === 'walk' ? { id: 'walk', sub: '' } : playing && emoteItem ? { id: emoteItem.id, sub: emoteItem.sub } : null} still={!perf.rich} skinplus={spView} clip={playing && emoteItem ? (clips[emoteItem.id] ?? null) : null} rate={speed} paused={paused} seek={scrub} fx={fxOn} ghost={onlyItem} />
+        <GlMannequin {skin} slim={look.model === 'slim'} {px} {yaw} items={worn} models={allModels} {cape} capeItem={capeItem ?? null} move={anim === 'walk' ? { id: 'walk', sub: '' } : playing && emoteItem ? { id: emoteItem.id, sub: emoteItem.sub } : null} still={!perf.rich} skinplus={spView} clip={playing && emoteItem ? (clips[emoteItem.id] ?? null) : null} rate={speed} paused={paused} seek={scrub} fx={fxOn} ghost={onlyItem} />
       </div>
 
       <!-- плашки надетого и переключатель анимации — одна строка: плашки переносятся, после трёх — «+N»,

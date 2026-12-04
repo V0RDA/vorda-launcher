@@ -142,8 +142,10 @@ export function buildItems(file: CatalogFile, showcase: Showcase | null, streakB
       about: (x.about as string) ?? null,
       pose: typeof x.pose === 'number' ? x.pose : 0.3,
       ...(Array.isArray(x.conflicts) ? { conflicts: x.conflicts as string[] } : {}),
+      // retired — снято владельцем (04.12: движения с клинком): не показываем, кроме уже купленного (права сохраняются)
+      ...(x.retired ? { retired: true } : {}),
     };
-  });
+  }).filter((i) => !(i as { retired?: boolean }).retired || (i.source === 'shop' && i.owned));
 }
 
 /* ---------- Граффити VORDA Nexus 1.5 (клавиша G — колесо граффити) ----------

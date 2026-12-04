@@ -54,6 +54,7 @@ const orbitAngle = (turn: number, stops: number) => {
   return step * (k + smoother((u - k) / 0.6));
 };
 const AX: Record<string, number> = { x: 0, y: 1, z: 2 };
+const REST = [0, 0, 0, 0, 0, 0];
 /** Секунд между полными взмахами; между ними крылья только «дышат» (cosmetics-hd, как CosmeticMotion.WING_PERIOD). */
 export const WING_PERIOD = 5.5;
 /** Положение крыла −1..1: медленное малое дыхание и раз в WING_PERIOD — один полный взмах с плавным входом и выходом. */
@@ -65,11 +66,13 @@ export function wingBeat(t: number, speed: number): number {
   return Math.sin(t * speed * 0.35) * 0.3 * (1 - env) + Math.sin(t * speed) * env;
 }
 /** Трансформ узла во время t: [tx, ty, tz, rx, ry, rz, масштаб]. t = 0 — поза покоя. */
-export function at(n: VNode, t: number): number[] {
-  const o = [...n.t, ...n.r, 1];
+export function at(n: VNode, t: number, o: number[] = [0, 0, 0, 0, 0, 0, 1]): number[] {
+  // o — готовый массив (WebGL2-манекен зовёт это каждый кадр без аллокаций)
+  o[0] = n.t[0]; o[1] = n.t[1]; o[2] = n.t[2]; o[3] = n.r[0]; o[4] = n.r[1]; o[5] = n.r[2]; o[6] = 1;
   const a = n.a as Record<string, number[] & unknown> | undefined;
   if (!a) return o;
-  const rest = [...n.t, ...n.r];
+  const rest = REST;
+  rest[0] = n.t[0]; rest[1] = n.t[1]; rest[2] = n.t[2]; rest[3] = n.r[0]; rest[4] = n.r[1]; rest[5] = n.r[2];
   const num = (v: unknown) => (typeof v === 'number' ? v : 0);
   o[3] += num(a.spinX) * t;
   o[4] += num(a.spinY) * t;

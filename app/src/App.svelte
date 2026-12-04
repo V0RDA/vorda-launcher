@@ -21,6 +21,7 @@
   import { prefetchTop, loadPage } from './lib/pages';
   import { wallet } from './lib/state/wallet.svelte';
   import { links } from './lib/state/links.svelte';
+  import { filmingUi } from './lib/filming/state.svelte';
   import { layers } from './lib/logic/layers';
   import { presence } from './lib/state/presence.svelte';
   import { quests } from './lib/state/quests.svelte';
@@ -293,6 +294,9 @@
     {/if}
     {#if ui.fix}
       {#await import('./lib/shell/AiFix.svelte') then M}<M.default slug={ui.fix.slug} fromCrash={ui.fix.fromCrash} />{/await}
+    {/if}
+    {#if filmingUi.open}
+      {#await import('./lib/filming/Filming.svelte') then M}<M.default />{/await}
     {/if}
     {#if links.share}
       {#await import('./lib/shell/SharedPack.svelte') then M}<M.default code={links.share} />{/await}

@@ -49,7 +49,9 @@ const MENU_TIMEOUT_MS: u64 = 7 * 60_000;
 const WORLD_TIMEOUT_MS: u64 = 4 * 60_000;
 const IN_WORLD_MS: u64 = 45_000;
 /// Замер Nexus — 5 с разогрева + 120 с игры без открытых окон.
-const FPS_WAIT_MS: u64 = 160_000;
+/// Замер Nexus — 5 с разогрева + 120 с игры без открытых окон; загрузка местности и сборка шейдеров Iris идут сверх
+/// (отчёты 2.0.19: 160 с не хватало).
+const FPS_WAIT_MS: u64 = 210_000;
 const FRIEND_WAIT_MS: u64 = 5 * 60_000;
 const SHOT_AFTER_MS: u64 = 20_000;
 const VOICE_WAIT_MS: u64 = 20_000;
@@ -314,6 +316,10 @@ pub struct Signals {
     pub nexus: bool,
     /// «Started serving on» — мир открыт (VORDA Link или LAN).
     pub serving: bool,
+    /// Штатный выход игры («Stopping!»): окно закрыли или игру закрыл мод (принятое в игре приглашение).
+    pub stopping: bool,
+    /// Версия VORDA Nexus из строки «VORDA Nexus 1.6.0 initialized».
+    pub nexus_version: Option<String>,
     pub errors: u32,
 }
 
@@ -376,8 +382,12 @@ impl Signals {
         if listed("sodium") || line.contains("[Sodium") || line.contains("Sodium Renderer") {
             self.sodium = true;
         }
-        if line.contains("VORDA Nexus") && line.contains("initialized") {
+        if let Some(i) = line.find("VORDA Nexus ").filter(|_| line.contains("initialized")) {
             self.nexus = true;
+            self.nexus_version = line[i + 12..].split_whitespace().next().filter(|v| v.starts_with(|c: char| c.is_ascii_digit())).map(|v| util::clean_text(v, 40));
+        }
+        if line.trim_end().ends_with("Stopping!") {
+            self.stopping = true;
         }
         if line.contains("Started serving on") {
             self.serving = true;
@@ -1500,7 +1510,8 @@ async fn pack(core: &CoreArc, layout: &crate::runtime::Layout, spec: &PackSpec, 
     update_step(spec.id, |s| s.now = "Готовим запуск".into());
     if let Err(e) = core.game.launch(deps, slug.clone(), launch).await {
         let status = if cancel.is_canceled() { Status::Skip } else { Status::Fail };
-        checks.push(check("start", "Запуск игры", status, e));
+        let failed = lock(&events).iter().find(|e| e.phase == "failed").cloned();
+        checks.push(check("start", "Запуск игры", status, launch_failure(&e, failed.as_ref())));
         return finish_pack(spec, &dir, checks, &Signals::default(), None);
     }
     checks.push(check("start", "Запуск игры", Status::Ok, "Java запустилась"));
@@ -1611,18 +1622,25 @@ async fn pack(core: &CoreArc, layout: &crate::runtime::Layout, spec: &PackSpec, 
         _ if signals.menu => check("world", "Новый мир", Status::Fail, "До мира не дошли"),
         _ => check("world", "Новый мир", Status::Skip, "Не дошли"),
     });
-    let crashed = crash_event.is_some() || (ended == "exited" && world_at.is_none_or(|w| util::time_ms().saturating_sub(w) < IN_WORLD_MS));
-    checks.push(if let Some(c) = &crash_event {
-        check("stable", "Без вылетов", Status::Fail, util::clean_text(c["title"].as_str().unwrap_or("Игра вылетела"), 200))
-    } else if let Some(line) = signals.crash.as_ref().filter(|_| crashed) {
-        check("stable", "Без вылетов", Status::Fail, format!("Игра упала: {line}"))
-    } else if ended == "exited" {
-        check("stable", "Без вылетов", Status::Fail, "Игра закрылась сама раньше времени")
-    } else if let Some(w) = world_at {
-        check("stable", "Без вылетов", Status::Ok, format!("{} с в мире", util::time_ms().saturating_sub(w) / 1000))
-    } else {
-        check("stable", "Без вылетов", Status::Skip, "В мир не попали")
-    });
+    let exit = Exit {
+        by_itself: ended == "exited",
+        code: lock(&events).iter().find(|e| e.phase == "closed").and_then(|e| e.code),
+        crash: crash_event.as_ref().map(|c| {
+            // все причины разбора вылета, не только первая (crash.rs → diagnoses)
+            let full = core.game.last_crash(Some(&slug));
+            let mut list = vec![util::clean_text(c["title"].as_str().unwrap_or("Игра вылетела"), 200)];
+            for d in full.as_ref().and_then(|r| r["diagnoses"].as_array()).into_iter().flatten() {
+                let text = [d["title"].as_str(), d["explain"].as_str()].into_iter().flatten().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": ");
+                if !text.is_empty() {
+                    list.push(util::clean_text(&text, 300));
+                }
+            }
+            list
+        }),
+        in_world_ms: world_at.map(|w| util::time_ms().saturating_sub(w)),
+        accepted_invite: lock(&BRIDGE).contains("socialAnswer"),
+    };
+    checks.push(stable_check(&exit, &signals));
     if spec.optifine {
         checks.push(match &signals.optifine {
             Some(v) => check("optifine", "OptiFine", Status::Ok, v.replace('_', " ")),
@@ -1676,7 +1694,7 @@ async fn pack(core: &CoreArc, layout: &crate::runtime::Layout, spec: &PackSpec, 
                 check("fps", "FPS", if avg >= 30.0 { Status::Ok } else { Status::Warn }, if avg >= 30.0 { detail } else { format!("{detail} — играть тяжело") })
             }
             None if !options.fps => check("fps", "FPS", Status::Skip, "Замер выключен"),
-            None if world_at.is_some() && signals.nexus => check("fps", "FPS", Status::Warn, "Nexus не прислал замер за 2,5 минуты"),
+            None if world_at.is_some() && signals.nexus => check("fps", "FPS", Status::Warn, fps_missing(spec.minecraft, &signals, &exit)),
             None => check("fps", "FPS", Status::Skip, "Замера нет"),
         });
     }
@@ -1728,6 +1746,97 @@ async fn pack(core: &CoreArc, layout: &crate::runtime::Layout, spec: &PackSpec, 
         update_step(spec.id, |s| s.fps = Some(json!({"avgFps": f["avgFps"], "low1": f["low1"], "seconds": f["seconds"]})));
     }
     finish_pack(spec, &dir, checks, &signals, shot)
+}
+
+/// Неудачный запуск: текст ошибки, этап и все найденные проблемы модов (событие `failed`).
+pub fn launch_failure(error: &str, failed: Option<&GameEvent>) -> String {
+    let mut reasons = vec![util::clean_text(error, 300)];
+    if let Some(e) = failed {
+        if let Some(phase) = e.phase_failed.as_deref().filter(|p| !p.is_empty()) {
+            reasons.push(format!("этап: {}", phase_text(phase)));
+        }
+        for issue in e.issues.as_ref().and_then(Value::as_array).into_iter().flatten().take(8) {
+            if let Some(d) = issue["detail"].as_str().filter(|d| !d.is_empty() && !error.contains(*d)) {
+                reasons.push(util::clean_text(d, 200));
+            }
+        }
+    }
+    reasons.join(" · ")
+}
+
+/// Как закончилась игра — для проверки «Без вылетов» и объяснения пропавшего замера.
+#[derive(Clone, Debug, Default)]
+pub struct Exit {
+    /// Игра закрылась сама, не проверкой.
+    pub by_itself: bool,
+    pub code: Option<i32>,
+    /// Разбор вылета ядром: заголовок и все находки.
+    pub crash: Option<Vec<String>>,
+    pub in_world_ms: Option<u64>,
+    /// Мод звал «socialAnswer» — в игре приняли приглашение (Nexus сам выходит из мира и закрывает игру).
+    pub accepted_invite: bool,
+}
+
+fn code_text(code: Option<i32>) -> Option<String> {
+    code.map(|c| if c.unsigned_abs() > 0xffff { format!("код выхода {c} (0x{:08X})", c as u32) } else { format!("код выхода {c}") })
+}
+
+/// «Без вылетов»: вылет — красное со всеми причинами; штатный выход посреди проверки — жёлтое с объяснением
+/// (отчёт 2.0.19: игра вышла сама через 143 с в мире со «Stopping!», проверка писала «вылет»).
+pub fn stable_check(exit: &Exit, signals: &Signals) -> Check {
+    let world_s = exit.in_world_ms.map(|ms| format!("через {} с в мире", ms / 1000));
+    if let Some(list) = &exit.crash {
+        let mut reasons = list.clone();
+        reasons.extend(signals.crash.iter().map(|l| format!("в журнале: {l}")));
+        reasons.extend(code_text(exit.code));
+        reasons.extend(world_s);
+        return check("stable", "Без вылетов", Status::Fail, reasons.join(" · "));
+    }
+    if !exit.by_itself {
+        return match exit.in_world_ms {
+            Some(ms) => check("stable", "Без вылетов", Status::Ok, format!("{} с в мире", ms / 1000)),
+            None => check("stable", "Без вылетов", Status::Skip, "В мир не попали"),
+        };
+    }
+    if let Some(line) = &signals.crash {
+        let mut reasons = vec![format!("Игра упала: {line}")];
+        reasons.extend(code_text(exit.code));
+        reasons.extend(world_s);
+        return check("stable", "Без вылетов", Status::Fail, reasons.join(" · "));
+    }
+    if signals.stopping || exit.accepted_invite {
+        let mut reasons = vec![format!("Игра закрылась сама, без вылета{}", world_s.map(|w| format!(" ({w})")).unwrap_or_default())];
+        if exit.accepted_invite {
+            reasons.push("в игре приняли приглашение друга — Nexus выходит из мира и закрывает игру сам".into());
+        } else {
+            reasons.push("штатный выход («Stopping!»): окно игры закрыли или игру закрыл мод".into());
+        }
+        reasons.push("замер и остальные проверки сборки — по тому, что успели".into());
+        reasons.extend(code_text(exit.code).filter(|_| exit.code != Some(0)));
+        return check("stable", "Без вылетов", Status::Warn, reasons.join(" · "));
+    }
+    let mut reasons = vec!["Игра закрылась сама раньше времени, отчёта о вылете нет".to_string()];
+    reasons.extend(code_text(exit.code));
+    reasons.extend(world_s);
+    let status = if exit.code.is_some_and(|c| c != 0) { Status::Fail } else { Status::Warn };
+    check("stable", "Без вылетов", status, reasons.join(" · "))
+}
+
+/// Почему нет замера FPS — все причины, какие видно.
+pub fn fps_missing(minecraft: &str, signals: &Signals, exit: &Exit) -> String {
+    let mut reasons = vec![format!("Nexus{} не записал замер (.vorda/perf.json)", signals.nexus_version.as_ref().map(|v| format!(" {v}")).unwrap_or_default())];
+    if let Some(ms) = exit.in_world_ms {
+        reasons.push(format!("в мире {} с", ms / 1000));
+    }
+    let old = signals.nexus_version.as_deref().is_some_and(|v| crate::content::compare_versions(v, "1.6.1").is_lt());
+    if old && minecraft != crate::challenge::MINECRAFT {
+        reasons.push(format!("в Nexus до 1.6.1 замер FPS был только в сборке для {} — для {minecraft} его нет", crate::challenge::MINECRAFT));
+    }
+    if exit.by_itself {
+        reasons.push("игра закрылась раньше, чем замер закончился".into());
+    }
+    reasons.push("замеру нужны 2 минуты в мире без открытых окон (пауза, чат, Alt+V его останавливают)".into());
+    reasons.join(" · ")
 }
 
 /// Журналы сборки — в рабочую папку (без личного), снимок — в шаг, сборка — прочь.
@@ -1977,6 +2086,50 @@ mod tests {
         n.feed("\t- irisflw 1.0");
         n.feed("[main/INFO]: planting irises");
         assert!(!n.iris);
+    }
+
+    /// Отчёт Player2 (2.0.19, Fabric + Iris): в мире с 09:44:02, в 09:46:25 штатное «Stopping!» — это не вылет.
+    #[test]
+    fn clean_exit_is_not_a_crash_and_all_reasons_are_listed() {
+        let mut s = Signals::default();
+        for line in [
+            "[09:43:40] [Render thread/INFO]: VORDA Nexus 1.6.0 initialized. Panel, emote wheel (103 moves)",
+            "[09:44:02] [Server thread/INFO]: Steve[local:E:1] logged in with entity id 1 at (0.5, 70.0, 0.5)",
+            "[09:46:25] [Render thread/INFO]: Stopping!",
+        ] {
+            s.feed(line);
+        }
+        assert!(s.stopping && s.world());
+        assert_eq!(s.nexus_version.as_deref(), Some("1.6.0"));
+        let exit = Exit { by_itself: true, code: Some(0), in_world_ms: Some(143_000), ..Exit::default() };
+        let c = stable_check(&exit, &s);
+        assert_eq!(c.status, Status::Warn, "{}", c.detail);
+        assert!(c.detail.contains("без вылета") && c.detail.contains("143 с") && c.detail.contains("Stopping!"), "{}", c.detail);
+        // в игре приняли приглашение (мост видел socialAnswer)
+        let c = stable_check(&Exit { accepted_invite: true, ..exit.clone() }, &s);
+        assert!(c.detail.contains("приняли приглашение"), "{}", c.detail);
+        // замер FPS: все причины, включая старый Nexus для 1.21.1
+        let why = fps_missing("1.21.1", &s, &exit);
+        assert!(why.contains("Nexus 1.6.0") && why.contains("для 1.21.1 его нет") && why.contains("закрылась раньше") && why.contains("2 минуты"), "{why}");
+        assert!(!fps_missing(crate::challenge::MINECRAFT, &s, &Exit { by_itself: false, ..exit.clone() }).contains("его нет"));
+        // настоящий вылет: все находки разбора, строка журнала и код выхода
+        let mut crash = Signals::default();
+        crash.feed("[09:45:00] [Render thread/FATAL]: Game crashed!");
+        let c = stable_check(
+            &Exit { by_itself: true, code: Some(-1_073_740_940), crash: Some(vec!["Шейдеры уронили игру".into(), "Драйвер: обнови драйвер".into()]), in_world_ms: Some(60_000), accepted_invite: false },
+            &crash,
+        );
+        assert_eq!(c.status, Status::Fail);
+        for part in ["Шейдеры уронили игру", "Драйвер: обнови драйвер", "Game crashed!", "0xC0000374", "60 с"] {
+            assert!(c.detail.contains(part), "{part} нет в «{}»", c.detail);
+        }
+        // закрылась сама с ненулевым кодом без отчёта — красное; проверка закрыла сама — зелёное
+        assert_eq!(stable_check(&Exit { by_itself: true, code: Some(1), ..Exit::default() }, &Signals::default()).status, Status::Fail);
+        assert_eq!(stable_check(&Exit { by_itself: false, in_world_ms: Some(130_000), ..Exit::default() }, &s).status, Status::Ok);
+        // неудачный запуск — ошибка, этап и все проблемы модов
+        let failed = GameEvent { phase: "failed".into(), phase_failed: Some("mods".into()), issues: Some(json!([{"detail": "Мод A требует B"}, {"detail": "Мод C конфликтует с D"}])), ..GameEvent::default() };
+        let t = launch_failure("Сборка не запустится: Мод A требует B", Some(&failed));
+        assert_eq!(t, "Сборка не запустится: Мод A требует B · этап: Готовим моды VORDA · Мод C конфликтует с D");
     }
 
     #[test]

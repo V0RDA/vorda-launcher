@@ -1,0 +1,3 @@
+# Номер места в компании: 1, 2, 3, 4…
+scoreboard players add #crew vorda.n 1
+scoreboard players operation @s vorda.n = #crew vorda.n

@@ -4,5 +4,8 @@ import '../../design/tokens.css';
 import '../../design/base.css';
 import { mount } from 'svelte';
 import CosLab from './CosLab.svelte';
+import Bench from './Bench.svelte';
 
-mount(CosLab, { target: document.getElementById('app')! });
+// ?row=bench — замер манекена (полный образ и танец), ?engine=gl — WebGL2-манекен
+const bench = new URLSearchParams(location.search).get('row') === 'bench';
+mount(bench ? Bench : CosLab, { target: document.getElementById('app')! });

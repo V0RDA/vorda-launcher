@@ -132,6 +132,9 @@ pub const MIRRORED: &[&str] = &[
     "piston-meta.mojang.com", "piston-data.mojang.com", "launchermeta.mojang.com", "libraries.minecraft.net",
     "resources.download.minecraft.net", "maven.minecraftforge.net", "files.minecraftforge.net", "maven.neoforged.net",
     "meta.fabricmc.net", "maven.fabricmc.net", "meta.quiltmc.org", "maven.quiltmc.org", "cdn.modrinth.com",
+    // OptiFine (04.12, обращения тестеров): optifine.net за Cloudflare — у игроков из РФ файл зависает после первых
+    // килобайт. Сервер пропускает только страницу ссылки (adloadx) и сам файл (downloadx), ничего не хранит.
+    "optifine.net",
 ];
 
 const BMCLAPI: &str = "https://bmclapi2.bangbang93.com";
@@ -1086,6 +1089,13 @@ mod tests {
         let asset = Url::parse("https://resources.download.minecraft.net/ab/abcdef").unwrap();
         assert_eq!(bmcl_url(&asset).unwrap(), "https://bmclapi2.bangbang93.com/assets/ab/abcdef");
         assert!(mirror_url(&Url::parse("https://github.com/a/b").unwrap()).is_none());
+        // OptiFine (04.12): страница ссылки и файл идут и через зеркало VORDA, токен ссылки не теряется; чужого зеркала нет.
+        let of = Url::parse("https://optifine.net/downloadx?f=OptiFine_1.20.1_HD_U_I6.jar&x=abc123").unwrap();
+        assert_eq!(mirror_url(&of).unwrap(), "https://playvorda.ru/mirror/optifine.net/downloadx?f=OptiFine_1.20.1_HD_U_I6.jar&x=abc123");
+        assert!(bmcl_url(&of).is_none());
+        let of_sources = sources(&of, false);
+        assert_eq!(of_sources[0], (of.to_string(), false));
+        assert!(of_sources[1].1 && of_sources[1].0.starts_with("https://playvorda.ru/mirror/optifine.net/"));
         let first = sources(&url, true);
         assert_eq!(first.len(), ATTEMPTS);
         assert!(!first[0].1 && first[1].0.contains("playvorda.ru") && first[2].0.contains("bmclapi"));

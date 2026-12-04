@@ -1,7 +1,8 @@
 <script lang="ts">
   // Витрина: одинаковые кадры героев каталога (корона, плащ, крылья, броня, питомец, аура) — для сравнения «до/после».
   // ?row=hero — полный рост; ?row=close — крупно; ?yaw=… — поворот; ?still=0 — с анимацией простоя.
-  import Mannequin from '../Mannequin.svelte';
+  import CssMannequin from '../Mannequin.svelte';
+  import GlMannequin from '../gl/GlMannequin.svelte';
   import { buildItems, type CatalogFile, type WItem } from '../catalog';
   import { loadModels, type VModel } from '../vox';
   import { capeTexture } from '../texture';
@@ -12,6 +13,7 @@
   const row = q.get('row') ?? 'hero';
   const still = q.get('still') !== '0';
   const yaw0 = Number(q.get('yaw') ?? -28);
+  const Mannequin = q.get('engine') === 'gl' ? GlMannequin : CssMannequin; // ?engine=gl — WebGL2-манекен
   const rev = q.get('reveal'); // ?reveal=0..5 — открытие по редкости поверх первой клетки
 
   type Cell = { t: string; items: Record<string, string>; cape?: string; yaw?: number; px?: number; dy?: number };

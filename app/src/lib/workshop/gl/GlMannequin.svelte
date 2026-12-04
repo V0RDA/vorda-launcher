@@ -1,0 +1,423 @@
+<script lang="ts" module>
+  import { hasWebGL2 } from './renderer';
+  // WebGL2 проверяем один раз за запуск: нет — везде статичный снимок CSS-манекена (без анимации, без падений)
+  let gl2: boolean | null = null;
+  export const webgl2 = () => (gl2 ??= hasWebGL2());
+  const images = new Map<string, Promise<HTMLImageElement | null>>();
+  /** Картинка по URL один раз (скины, плащи, текстуры питомцев, атлас частиц) */
+  export function image(url: string): Promise<HTMLImageElement | null> {
+    let p = images.get(url);
+    if (!p) {
+      p = new Promise((ok) => {
+        const img = new Image();
+        img.onload = () => ok(img);
+        img.onerror = () => ok(null);
+        img.src = url;
+      });
+      if (images.size > 64) images.clear();
+      images.set(url, p);
+    }
+    return p;
+  }
+</script>
+
+<script lang="ts">
+  // Манекен Мастерской на WebGL2 (cosmetics-hd, 04.12; владелец: «Мастерская сильно лагает, когда надето несколько
+  // вещей… делай настоящее решение»). Один холст и одна сцена вместо сотен 3D-повёрнутых span: тело со скином, вещи
+  // (HD-воксели моделей мода — те же тени, что в игре), коробки вещей без модели, плащ, предмет танца, питомец, аура —
+  // по draw call на материал, кости — матрицами в шейдере. Клипы танцев и эмоций — те же (clip.ts, гибкий риг flex.ts).
+  // Один общий цикл кадров (ticker.ts); вне экрана, в фоне и во сне лаунчера — стоит. Пропсы — как у Mannequin.svelte.
+  import { untrack } from 'svelte';
+  import Mannequin from '../Mannequin.svelte';
+  import { GlRenderer } from './renderer';
+  import { Scene, newFrame, type LookInput } from './scene';
+  import { subscribe, kick, setPause } from './ticker';
+  import { writeShadow, writeSprites } from './sprites';
+  import { watchVisible } from '../inView';
+  import { sleep } from '../../state/sleep.svelte';
+  import { perf } from '../../state/perf.svelte';
+  import { lodFor, voxCount, type VModel } from '../vox';
+  import { blendPose, clipTime, sample, turnsOf, unturn, type Clip, type Pose } from '../clip';
+  import { isFlexClip } from '../flex';
+  import { bodyBoxes, capeExtras, earBoxes, faceBoxes, hairBoxes, hatBoxes, petBoxes, wingExtras, withRarity, type Box } from '../accessories';
+  import { loadProps, propFor, propScale, summonAt, type PropsFile } from '../props';
+  import { buildRig, clipFor, fade, loadPets, parseAnims, poseRig, type PetClip, type PetSpecies, type PetState } from '../pets';
+  import { loadWearFx, wearLayers, type WearFx } from '../wearFx';
+  import { rarest, rarityLayer } from '../rarityFx';
+  import { capacity, emit, layersOf, STRIDE as FX_STRIDE } from '../auraFx';
+  import type { WItem } from '../catalog';
+  import type { SkinPlusView } from '../../skins/SkinPlusLayer.svelte';
+
+  let {
+    skin,
+    slim = false,
+    px = 12,
+    yaw = -24,
+    pitch = 0,
+    items = {},
+    models = null,
+    cape = null,
+    capeItem = null,
+    move = null,
+    still = false,
+    clip = null,
+    rate = 1,
+    paused = false,
+    seek = null,
+    fx = true,
+    ghost = false,
+    skinplus = null,
+    label = 'Персонаж в Мастерской',
+  }: {
+    skin: string;
+    slim?: boolean;
+    px?: number;
+    yaw?: number;
+    pitch?: number;
+    items?: Partial<Record<string, WItem | null>>;
+    models?: Record<string, VModel> | null;
+    cape?: string | null;
+    capeItem?: WItem | null;
+    move?: { id: string; sub: string } | null;
+    still?: boolean;
+    clip?: Clip | null;
+    rate?: number;
+    paused?: boolean;
+    seek?: number | null;
+    fx?: boolean;
+    ghost?: boolean;
+    skinplus?: SkinPlusView | null;
+    label?: string;
+  } = $props();
+
+  setPause(() => sleep.asleep);
+  $effect(() => {
+    if (!sleep.asleep) kick();
+  });
+
+  // Skin+ (причёски, аксессуары, форма тела, лицо с морганием) пока рисует CSS-манекен — без него WebGL2
+  const useGl = $derived(webgl2() && !skinplus);
+
+  /* ---------- образ → входные данные сцены (как производные Mannequin.svelte) ---------- */
+  const modelOf = (it: WItem | null | undefined) => (it && models ? (models[it.key] ?? null) : null);
+  const proc = (slot: string) => {
+    const it = items[slot];
+    return it && !modelOf(it) ? it : null;
+  };
+  let propsF = $state<PropsFile | null>(null);
+  $effect(() => {
+    if (move || clip) void loadProps().then((f) => (propsF = f));
+  });
+  const prop = $derived(propFor(propsF, move?.id));
+  let pets = $state<Awaited<ReturnType<typeof loadPets>>>(null);
+  $effect(() => {
+    if (items.pet && !pets) void loadPets().then((b) => (pets = b));
+  });
+  const petSp = $derived.by(() => {
+    const id = items.pet?.id;
+    const p = id && pets ? pets.pets[id] : null;
+    const sp = p ? pets!.species[p.species] : null;
+    return sp && p ? { sp, tex: `/nexus/pets/${p.texture}${pets!.rev ? `?v=${pets!.rev}` : ''}` } : null;
+  });
+  const look = $derived.by<LookInput>(() => {
+    const parts: LookInput['parts'] = [];
+    for (const it of Object.values(items)) {
+      const m = modelOf(it);
+      if (m && it) parts.push({ key: it.key, slot: it.slot, model: m });
+    }
+    const headBoxes: Box[] = [
+      ...(proc('hair') ? hairBoxes(proc('hair')!.m, proc('hair')!.p) : []),
+      ...(proc('ears') ? withRarity(earBoxes(proc('ears')!.m, proc('ears')!.p), proc('ears')!.rarity, proc('ears')!.p, 'grey') : []),
+      ...(proc('face') ? withRarity(faceBoxes(proc('face')!.m, proc('face')!.p), proc('face')!.rarity, proc('face')!.p, 'black') : []),
+      ...(proc('hat') ? withRarity(hatBoxes(proc('hat')!.m, proc('hat')!.p), proc('hat')!.rarity, proc('hat')!.p) : []),
+    ];
+    const torsoBoxes: Box[] = [
+      ...(proc('body') ? withRarity(bodyBoxes(proc('body')!.m, proc('body')!.p, proc('body')!.sub), proc('body')!.rarity, proc('body')!.p) : []),
+      ...(cape && capeItem ? capeExtras(capeItem.rarity, capeItem.p, capeItem.m) : []),
+      ...(proc('wings') ? wingExtras(proc('wings')!.rarity, proc('wings')!.p) : []),
+    ];
+    const petIt = items.pet;
+    const petModel = petIt && !petSp ? modelOf(petIt) : null;
+    const fly = !!petIt && petIt.sub !== 'ground';
+    return {
+      slim,
+      hideHat: !!skinplus?.sel.hair,
+      parts: parts.filter((p) => p.slot !== 'pet'),
+      headBoxes,
+      torsoBoxes,
+      petBoxes: petIt && !petSp && !petModel ? withRarity(petBoxes(petIt.m, petIt.p, petIt.sub === 'flying' || petIt.sub === 'spirits'), petIt.rarity, petIt.p, 'ginger') : null,
+      cape: !!cape,
+      pet: petSp ? { rig: buildRig(petSp.sp.geo), scale: petSp.sp.scale ?? 0.6, fly: petSp.sp.kind !== 'ground' } : null,
+      petVox: petModel ? petModel.parts.filter((p) => p.bone === 'pet') : [],
+      petFly: fly,
+      prop: prop && propsF ? { model: prop.model, file: propsF } : null,
+      fx,
+      lod: lodFor(Object.values(items).reduce((s, it) => s + (modelOf(it) ? voxCount(modelOf(it)!) : 0), 0)) > 2 ? 2 : 1,
+    };
+  });
+  const scene = $derived(useGl ? new Scene(look) : null);
+
+  // аура и лёгкие эффекты вещей + искры редкости (тот же лимит четырёх слоёв, что в моде)
+  let wearF = $state<Record<string, WearFx> | null>(null);
+  $effect(() => {
+    if (fx && Object.keys(items).length) void loadWearFx().then((f) => (wearF = f ?? {}));
+  });
+  const fxLayers = $derived.by(() => {
+    if (!fx) return [];
+    const own = wearF ? wearLayers(Object.values(items).flatMap((it) => (it && it.slot !== 'aura' && wearF![it.key] ? [wearF![it.key]] : []))) : [];
+    const r = rarest(items), rl = r ? rarityLayer(r.tier, r.slot) : null;
+    const wear = rl && own.length < 4 ? [...own, rl] : own;
+    const spec = items.aura?.aura ?? null;
+    return [...(spec ? layersOf(spec) : []), ...wear];
+  });
+  const fxBuf = $derived(new Float32Array(Math.max(1, capacity(fxLayers)) * FX_STRIDE));
+
+  /* ---------- холст, рендер, кадр ---------- */
+  let canvas = $state<HTMLCanvasElement>();
+  let host = $state<HTMLElement>();
+  let renderer: GlRenderer | null = null;
+  let failed = $state(false);
+  let visible = $state(true);
+  const frame = newFrame();
+  // размеры холста в пикселях скина: шире и выше фигуры (крылья, аура, питомец сбоку), центр — середина роста
+  const CW = 46, CH = 54;
+
+  $effect(() => {
+    const cv = canvas;
+    if (!cv) return;
+    try {
+      renderer = new GlRenderer(cv);
+    } catch {
+      failed = true;
+      return;
+    }
+    const r = renderer;
+    return () => {
+      r.dispose();
+      if (renderer === r) renderer = null;
+    };
+  });
+  $effect(() => {
+    const el = host;
+    if (!el) return;
+    return watchVisible(el, (v) => ((visible = v), v && kick()));
+  });
+  // габарит фигуры с вещами (без ауры и ореолов) в пикселях скина от рамки .mq — для подгонки сцены Мастерской (fit.ts)
+  let bounds = $state<[number, number, number, number] | null>(null);
+  $effect(() => {
+    const s = scene;
+    if (!s) return;
+    const f = newFrame();
+    f.yaw = untrack(() => yaw);
+    f.pitch = untrack(() => pitch);
+    f.live = false;
+    const W = s.update(f), dist = 1400 / untrack(() => px);
+    let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+    for (const m of ['color', 'glow', 'glass', 'skin', 'cape', 'pet', 'petGlow', 'petGlass'] as const) {
+      const B = s.B[m];
+      for (let i = 0; i < B.n; i += 3) {
+        const o = i * 10, k = B.f[o + 9] * 16, x = B.f[o], y = B.f[o + 1], z = B.f[o + 2];
+        const wx = W[k] * x + W[k + 4] * y + W[k + 8] * z + W[k + 12], wy = W[k + 1] * x + W[k + 5] * y + W[k + 9] * z + W[k + 13], wz = W[k + 2] * x + W[k + 6] * y + W[k + 10] * z + W[k + 14];
+        if (!(wx === wx) || (wx === 0 && wy === 0 && wz === 0)) continue;
+        const p = dist / Math.max(1, dist - wz), sx = wx * p + 8, sy = (wy - 16) * p + 16;
+        l = Math.min(l, sx); r = Math.max(r, sx); t = Math.min(t, sy); b = Math.max(b, sy);
+      }
+    }
+    bounds = l < r ? [l, t, r, b] : null;
+  });
+  // геометрия и текстуры
+  let ready = $state(0);
+  $effect(() => {
+    const s = scene;
+    if (!s || !canvas) return;
+    void canvas;
+    untrack(() => {
+      renderer?.setScene(s);
+      ready++;
+    });
+  });
+  const texJob = (slot: 'skin' | 'cape' | 'pet' | 'atlas', url: string | null | undefined) => {
+    if (!url) return;
+    let live = true;
+    void image(url).then((img) => {
+      if (live && img && renderer) (renderer.setTexture(slot, img), ready++, kick());
+    });
+    return () => (live = false);
+  };
+  $effect(() => (canvas ? texJob('skin', skin) : undefined));
+  $effect(() => (canvas ? texJob('cape', cape) : undefined));
+  $effect(() => (canvas ? texJob('pet', petSp?.tex) : undefined));
+  $effect(() => (canvas && fxLayers.length ? texJob('atlas', '/nexus/aura-fx.png') : undefined));
+
+  // ---- клип: вход из показанной позы за 0,28 с, выход — концовка и возврат в стойку за 0,36 с (как Mannequin)
+  const ease = (x: number) => x * x * x * (x * (x * 6 - 15) + 10);
+  let cur: Clip | null = null, turns: ReturnType<typeof turnsOf> = {}, entry: Pose | null = null, shown: Pose | null = null;
+  let elapsed = 0, exitFrom: Clip | null = null, exitT = 0, exitAt = 0, born = 0;
+  let pose: Pose | null = null;
+  function clipStep(dt: number) {
+    const c = clip;
+    if (c !== cur) {
+      if (cur && !c) {
+        // выход: концовка (sections.outro), потом плавно в стойку
+        exitFrom = cur;
+        exitAt = clipTime(cur, elapsed);
+        exitT = 0;
+      } else exitFrom = null;
+      cur = c;
+      if (c) {
+        turns = turnsOf(c);
+        entry = shown;
+        elapsed = 0;
+        born = frame.t;
+      }
+    }
+    frame.flex = false;
+    if (c) {
+      frame.flex = isFlexClip(c);
+      if (seek !== null || paused) {
+        const t0 = seek !== null ? seek * c.len : clipTime(c, elapsed);
+        const b = blendPose(entry, unturn(sample(c, t0), turns), 1);
+        pose = b.pose;
+        shown = b.shown;
+      } else {
+        elapsed += dt * rate;
+        const b = blendPose(entry, unturn(sample(c, clipTime(c, elapsed)), turns), ease(Math.min(1, elapsed / 0.28)));
+        pose = b.pose;
+        shown = b.shown;
+      }
+      return true;
+    }
+    if (exitFrom) {
+      const out = exitFrom.sec?.outro;
+      const from = out && exitAt < out[0] ? out[0] : null;
+      const outLen = from !== null && out ? out[1] - out[0] : 0;
+      const hold = from !== null && out ? out[1] : exitAt;
+      exitT += dt * rate;
+      frame.flex = isFlexClip(exitFrom);
+      const tt = exitT < outLen ? (from ?? 0) + exitT : hold;
+      const w = exitT < outLen ? 1 : 1 - ease(Math.min(1, (exitT - outLen) / 0.36));
+      pose = blendPose(null, unturn(sample(exitFrom, tt), turnsOf(exitFrom)), w).pose;
+      if (w <= 0) (exitFrom = null), (pose = null), (shown = null), (frame.flex = false);
+      return !!exitFrom;
+    }
+    pose = null;
+    shown = null;
+    return false;
+  }
+
+  // ---- питомец Bedrock: те же состояния, что Pet3D (стоит, сидит, радуется в танце, идёт в «Шаге»), моргание
+  let petClips: Record<string, PetClip> = {};
+  let petSpecies: PetSpecies | null = null;
+  const pw: Record<PetState, number> = { idle: 1, move: 0, sit: 0, happy: 0 };
+  const pt: Record<PetState, number> = { idle: 0, move: 0, sit: 0, happy: 0 };
+  let blinkT = 0, petAuto = 0, petPose: Float64Array | null = null;
+  function petStep(dt: number) {
+    const P = look.pet;
+    if (!P || !petSp) return (frame.petPose = null);
+    if (petSpecies !== petSp.sp) (petSpecies = petSp.sp), (petClips = parseAnims(petSp.sp.animation)), (petPose = null);
+    petAuto += dt;
+    blinkT += dt;
+    const dancing = !!move && move.id !== 'walk' && !paused;
+    const want: PetState = dancing ? 'happy' : move?.id === 'walk' && !paused ? 'move' : petAuto % 15 > 8 ? 'sit' : 'idle';
+    fade(pw, want, dt);
+    const layers = [];
+    for (const s of ['idle', 'move', 'sit', 'happy'] as PetState[]) {
+      pt[s] += dt;
+      const c = clipFor(petClips, s);
+      if (c && pw[s] > 0.001) layers.push({ clip: c, t: pt[s], w: pw[s] });
+    }
+    if (petClips.blink) layers.push({ clip: petClips.blink, t: blinkT, w: 1 });
+    petPose = poseRig(P.rig, layers, petPose ?? undefined);
+    frame.petPose = petPose;
+    frame.petLift = (petSp.sp.hover ?? 0) * (1 - pw.sit * (petSp.sp.kind === 'fly' ? 1 : 0.5));
+    frame.petYaw = move?.id === 'walk' ? 30 : 0;
+  }
+
+  // ---- частицы
+  let auraT = 2.3, auraQ = 1, slowFrames = 0, frames = 0;
+  const fxCount = [0, 0];
+  function draw(now: number, dt: number) {
+    const r = renderer, s = scene;
+    if (!r || !s || !canvas || r.lost) return;
+    const animated = !still && (perf.motion || !!clip);
+    frame.t += animated ? dt : 0;
+    frame.yaw = yaw;
+    frame.pitch = pitch;
+    frame.live = animated;
+    frame.walk = move?.id === 'walk' && !paused;
+    clipStep(animated || clip ? dt : 0);
+    frame.pose = pose;
+    // предмет танца: призыв (вырастает с оборотами) и окно показа по времени клипа
+    if (prop && cur) {
+      const turnsP = prop.model.fx?.summon?.turns ?? 0;
+      const [ss, rr] = summonAt(turnsP, still || paused || seek !== null ? 9 : frame.t - born);
+      frame.propS = ss * (prop.show ? propScale(prop.show, clipTime(cur, elapsed)) : 1);
+      frame.propR = rr;
+    } else (frame.propS = 1), (frame.propR = 0);
+    petStep(animated ? dt : 0);
+    const world = s.update(frame);
+    // аура: время ауры идёт быстрее в танце; при долгих кадрах подряд частиц меньше (как Aura.svelte)
+    let fxInfo: { normal: number; add: number; shadow: number } | null = null;
+    const n0 = fxLayers.length ? capacity(fxLayers) : 0;
+    const { f, u } = r.fxBuffer(n0);
+    if (fxLayers.length && r.hasTexture('atlas')) {
+      auraT += dt * (1 + (clip && !paused ? 0.6 : 0));
+      if (dt > 0.03) slowFrames++;
+      if (++frames % 60 === 0) (slowFrames > 20 && (auraQ = Math.max(0.35, auraQ * 0.7)), (slowFrames = 0));
+      const n = emit(fxLayers, { t: auraT, q: perf.rich ? auraQ : Math.min(auraQ, 0.6), e: clip && !paused ? 1 : 0 }, fxBuf);
+      writeSprites(fxBuf, n, world, s.auraBone * 16, f, u, s.defs.length, fxCount);
+      fxInfo = { normal: fxCount[0], add: fxCount[1], shadow: n0 };
+    } else fxInfo = { normal: 0, add: 0, shadow: n0 };
+    writeShadow(f, u, fxInfo.shadow, s.defs.length);
+    const dpr = Math.min(perf.rich ? 1.5 : 1, window.devicePixelRatio || 1);
+    r.render(CW * px, CH * px, dpr, px, world, s.defs.length, ghost ? 0.25 : 1, fxInfo);
+    void now;
+  }
+  // подписка на общий цикл: живёт, пока виден и есть что двигать; иначе — один кадр после изменений
+  let dirty = true;
+  $effect(() => {
+    void ready, scene, yaw, pitch, clip, paused, seek, rate, fxLayers, still, items, ghost, px;
+    dirty = true;
+    kick();
+  });
+  $effect(() => {
+    if (!useGl) return;
+    return subscribe({
+      live: () => {
+        if (!visible || !renderer) return false;
+        const moving = (!still && perf.motion) || (!!clip && !paused && seek === null) || !!exitFrom || frame.walk;
+        return moving || dirty;
+      },
+      frame: (now, dt) => {
+        dirty = false;
+        draw(now, dt);
+      },
+    });
+  });
+</script>
+
+{#if !useGl || failed}
+  <!-- нет WebGL2 (или Skin+): прежний CSS-манекен; без WebGL2 — неподвижный снимок, чтобы не грузить слабый ПК -->
+  <Mannequin {skin} {slim} {px} {yaw} {pitch} {items} {models} {cape} {capeItem} {move} still={still || !webgl2()} {clip} {rate} {paused} {seek} {fx} {ghost} {skinplus} {label} />
+{:else}
+  <div class="mq" bind:this={host} style:width="{16 * px}px" style:height="{32 * px}px" role="img" aria-label={label}>
+    {#if bounds}<span class="gl-bounds" style:left="{bounds[0] * px}px" style:top="{bounds[1] * px}px" style:width="{(bounds[2] - bounds[0]) * px}px" style:height="{(bounds[3] - bounds[1]) * px}px" aria-hidden="true"></span>{/if}
+    <canvas bind:this={canvas} class="gl" style:width="{CW * px}px" style:height="{CH * px}px" style:left="{(16 - CW) / 2 * px}px" style:top="{(16 - CH / 2) * px}px" aria-hidden="true"></canvas>
+  </div>
+{/if}
+
+<style>
+  .mq {
+    position: relative;
+    display: block;
+  }
+  .gl {
+    position: absolute;
+    pointer-events: none;
+  }
+  .gl-bounds {
+    position: absolute;
+    pointer-events: none;
+    visibility: hidden;
+  }
+</style>

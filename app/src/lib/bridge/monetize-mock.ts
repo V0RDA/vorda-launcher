@@ -51,7 +51,7 @@ const view = (): M.PassView => {
 const BUNDLES: [string, string, string, string, string[]][] = [
   ['starwalker', 'Звёздный путник', 'Плащ-звездопад, полярный венец, поза чемпиона и алмазная корона на стену.', 'amethyst', ['cape:shop-starfall', 'aura:shop-polar-crown', 'emote:champion', 'graffiti:graffiti-diamond-crown']],
   ['void', 'Дитя пустоты', 'Крылья пустоты, эндер-глитч, возрождение и граффити «Демонесса».', 'void', ['wings:shop-void-wings', 'emote:ender-glitch', 'emote:respawn', 'graffiti:graffiti-demon']],
-  ['warrior', 'Воин', 'Четыре боевых приёма и граффити «Король района».', 'steel', ['emote:blade-flurry', 'emote:heavy-cleave', 'emote:parry-riposte', 'emote:shield-guard', 'graffiti:graffiti-king']],
+  // «Воин» (боевые приёмы с клинком) снят 04.12 — владелец убрал движения с клинком (сайт: public/shared/bundles.mjs)
 ];
 const bought = new Set<string>();
 

@@ -47,7 +47,8 @@ export function drawnRect(root: Element): Rect | null {
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   for (const e of root.querySelectorAll('*')) {
     if (e.childElementCount && e.tagName !== 'svg') continue;
-    if (e.closest('.aura, .mq-shadow, svg *')) continue;
+    // холст WebGL2-манекена больше фигуры (место под крылья и ауру) — габарит фигуры даёт его рамка .gl-bounds
+    if (e.closest('.aura, .mq-shadow, svg *, canvas.gl')) continue;
     const r = e.getBoundingClientRect();
     if (r.width < 0.5 || r.height < 0.5) continue;
     left = Math.min(left, r.left);

@@ -16,10 +16,12 @@ import type { ChatCommands } from './chat';
 import type { HostingCommands } from './hosting';
 import type { MigrateCommands } from './migrate';
 import type { SelftestCommands } from './selftest';
+import type { FilmingCommands } from './filming';
 import type { CompanyCommands } from './company';
 import type { GenesisCommands } from '../genesis/types';
 export * from './migrate';
 export * from './selftest';
+export * from './filming';
 export * from './company';
 export * from './hosting';
 export * from './shop';
@@ -805,6 +807,13 @@ export interface AiAction {
   undoable: boolean;
   payload: Record<string, unknown>;
 }
+/** Что VORDA AI знает о лаунчере для подбора «во что поиграть» (OWNER 04.12): ПК, установленные сборки, друзья
+ *  в сети — без ников, только сколько и во что играют. Сайт: lib/assistant-picks.mjs (pickState). */
+export interface AiHints {
+  pc?: { ramMb: number; threads?: number; gpu?: string | null; weak?: boolean; integrated?: boolean };
+  library?: { name: string; packId: string | null; minecraft?: string | null; loader?: string | null }[];
+  friends?: { online: number; packs: { id: string; name: string; count: number }[] };
+}
 export interface AiReply {
   /** Ответ текстом (показ, если ui нет или ui.v≠1) */
   text: string;
@@ -972,7 +981,7 @@ export interface NexusChoice {
 
 /* ---------- Ссылки на сборки (docs/ideas/pack-links.md) ---------- */
 /** Ссылка, с которой открыли лаунчер (vorda://…). Игрок её не видит: делится https-ссылкой playvorda.ru */
-export type DeepLink = { kind: 'pack'; id: string } | { kind: 'invite'; code: string } | { kind: 'join'; server: string } | { kind: 'link'; code: string } | { kind: 'share'; code: string } | { kind: 'selftest'; guest: boolean };
+export type DeepLink = { kind: 'pack'; id: string } | { kind: 'invite'; code: string } | { kind: 'join'; server: string } | { kind: 'link'; code: string } | { kind: 'share'; code: string } | { kind: 'selftest'; guest: boolean } | { kind: 'filming'; friend: boolean };
 export interface ShareResult {
   url: string;
   /** Моды, добавленные файлом: в ссылку не попали — друг поставит их сам */
@@ -993,7 +1002,7 @@ export interface SharedPack {
   manual: number;
 }
 
-export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands, SelftestCommands, CompanyCommands {
+export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands, SelftestCommands, FilmingCommands, CompanyCommands {
   system_info: [void, SystemInfo];
   read_preferences: [void, Preferences];
   save_preferences: [{ prefs: Preferences }, Preferences];
@@ -1160,7 +1169,7 @@ export interface Commands extends ShopCommands, MonetizeCommands, Quests2Command
   cosmetics: [void, CosmeticItem[]];
   cosmetics_equip: [{ id: string }, void];
 
-  ai_ask: [{ message: string; slug: string | null; history?: { role: 'user' | 'assistant'; text: string }[]; mode?: 'chat' | 'crash' }, AiReply];
+  ai_ask: [{ message: string; slug: string | null; history?: { role: 'user' | 'assistant'; text: string }[]; mode?: 'chat' | 'crash'; hints?: AiHints }, AiReply];
   /** «Полная сборка» по жанрам (OWNER 23.11): находки VORDA AI сверх основы лаунчера (сайт: режим build, <pick full>) */
   ai_full_pack: [{ request: string }, { mods: { name: string; slug: string; why: string }[] }];
   ai_apply: [{ action: AiAction }, ApplyResult];

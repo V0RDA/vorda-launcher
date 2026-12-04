@@ -166,6 +166,10 @@ export type ActionPlan =
   | { do: 'tab'; tab: 'crash' | 'ticket'; topic?: string; summary?: string }
   | { do: 'url'; url: string }
   | { do: 'core'; fix: Record<string, unknown> }
+  /** Подбор (OWNER 04.12): поставить сборку каталога — после подтверждения, тем же путём, что кнопка в каталоге */
+  | { do: 'install'; pack: string }
+  /** Конструктор «Собрать свою» во вкладке «Сборки» */
+  | { do: 'studio' }
   | null;
 
 const FOLDERS: Record<string, 'root' | 'mods' | 'saves' | 'logs' | 'screenshots' | 'config'> = { root: 'root', mods: 'mods', saves: 'saves', screenshots: 'screenshots', logs: 'logs', 'crash-reports': 'logs', 'launcher-logs': 'logs', config: 'config', resourcepacks: 'root', shaderpacks: 'root', data: 'root' };
@@ -174,6 +178,9 @@ const CORE_FIXES = ['disable-mod', 'enable-mod', 'snapshot', 'reset-config', 'ja
 /** Ставят, заменяют или удаляют код в сборке (или переставляют Java): из чата — только через «Исправить с VORDA AI»:
  * там план целиком, снимок сборки на диске и «Откатить всё» после перезапуска (аудит AI: A8.2, A1) */
 const VIA_FIX_PLAN = ['install-dependency', 'update-mod', 'replace-mod-version', 'remove-mod', 'set-loader-version', 'reinstall-java'];
+
+/** id сборки каталога (как slug карточки) — то, что сервер проверил по каталогу */
+const PACK_ID = /^[a-z0-9][a-z0-9_.-]{1,63}$/;
 
 /** Раздел из `open-section target` → маршрут интерфейса (parseRoute) */
 export function sectionRoute(target: string): string | { tab: 'crash' | 'ticket' } | null {
@@ -220,6 +227,15 @@ export function planAction(a: UiAction): ActionPlan {
       return typeof g.guide === 'string' && /^[a-z0-9-]{2,64}$/.test(g.guide) ? { do: 'url', url: `https://playvorda.ru/p/crashes/${g.guide}.html` } : null;
     case 'update-launcher':
       return { do: 'route', route: 'settings:updates' };
+    // Подбор сборок: id — только из каталога (сайт проверил); ставит лаунчер после «Да», к другу — только по приглашению
+    case 'install-pack':
+      return typeof g.pack === 'string' && PACK_ID.test(g.pack) ? { do: 'install', pack: g.pack } : null;
+    case 'open-pack':
+      return typeof g.pack === 'string' && PACK_ID.test(g.pack) ? { do: 'route', route: 'pack:' + g.pack } : null;
+    case 'invite-friend':
+      return { do: 'route', route: 'friends' };
+    case 'build-pack':
+      return { do: 'studio' };
     default:
       // type — после аргументов: args не могут подменить тип исправления (аудит AI: 3)
       if (VIA_FIX_PLAN.includes(a.id)) return { do: 'fix' };
@@ -245,7 +261,13 @@ export function describePlan(pl: NonNullable<ActionPlan>): { title: string; text
     case 'folder':
       return { title: 'Открыть папку', text: `Откроет папку сборки «${pl.folder}»`, changes: false };
     case 'route':
+      if (pl.route.startsWith('pack:')) return { title: 'Открыть сборку', text: 'Откроет страницу сборки в каталоге', changes: false };
+      if (pl.route === 'friends') return { title: 'Позвать друга', text: 'Откроет «Друзья» — там «Позвать» у друга; сборка у него поставится сама', changes: false };
       return { title: 'Открыть раздел', text: 'Перейдёт в нужный раздел лаунчера', changes: false };
+    case 'install':
+      return { title: 'Установить сборку', text: 'Скачаем Minecraft и моды этой сборки из каталога VORDA — это может занять несколько минут', changes: true };
+    case 'studio':
+      return { title: 'Собрать свою', text: 'Откроет конструктор сборки: версия, загрузчик и моды на твой вкус', changes: false };
     case 'tab':
       return { title: pl.tab === 'ticket' ? 'Написать в поддержку' : 'Разбор вылета', text: pl.tab === 'ticket' ? 'Откроет «Обращение» с черновиком — отправишь сам' : 'Откроет вкладку «Краш»', changes: false };
     case 'url':

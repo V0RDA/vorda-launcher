@@ -22,6 +22,7 @@ import { genesisMock } from './genesis-mock';
 import { hostingMock } from './hosting-mock';
 import { migrateMock } from './migrate';
 import { selftestMock } from './selftest';
+import { filmingMock } from './filming';
 import { companyMock } from './company';
 import { pulseMock, pulseMockAfterGame, type PulseMockHandlers } from './pulse-mock';
 
@@ -573,29 +574,32 @@ function aiReply(message: string, slug: string | null): T.AiReply {
     const text = 'Открою «Обращение» с готовым текстом — оператор ответит на почту.';
     return { text, actions: [], ui: ui([{ type: 'text', text }, { type: 'actions', items: [act('open-support', 'Написать оператору', { topic: 'Вылет', summary: 'Игра вылетает: OptiFine и Embeddium' }, null, null, 'none')], alt: 'Кнопки: Написать оператору.' }]) };
   }
-  if (/сборк|посовет|во что|что поиграть/.test(m)) {
-    const text = 'Подберу сборки под твой ПК. Что больше нравится?';
+  // Подбор (как сайт с 04.12, lib/assistant-picks.mjs): сразу 2–4 сборки из каталога с кнопками, уточнение — после
+  if (/сборк|сборок|посовет|во что|что поиграть|магию|технику|уютное|с другом/.test(m)) {
+    const coop = /друг|друз|вдво|вместе/.test(m);
+    const text = coop
+      ? 'Вот что хорошо идёт вдвоём и потянет твой ПК:\n- **Immortal** — RPG с боссами, 1.20.1 Forge, нужен мощный ПК\n- **All of Aeronautics** — строить воздушные корабли на Create, 1.21.1 NeoForge\n- **Avaloria** — уютные приключения, 1.21.1 NeoForge\n\nУ вас обоих должна стоять одна сборка: поставь её и позови друга через «Друзья» → «Позвать» — у него она поставится сама.'
+      : 'Вот что стоит попробовать:\n- **Immortal** — RPG с боссами, 1.20.1 Forge\n- **All of Aeronautics** — техника и корабли на Create, 1.21.1 NeoForge\n- **Avaloria** — уютные приключения, 1.21.1 NeoForge';
+    const picks: [string, string, string][] = [
+      ['immortal', 'Immortal', 'боссы и прокачка · 1.20.1 Forge · мощный ПК · с друзьями'],
+      ['aeronautics', 'All of Aeronautics', 'корабли на Create · 1.21.1 NeoForge · мощный ПК · с друзьями'],
+      ['avaloria', 'Avaloria', 'уютные приключения · 1.21.1 NeoForge · мощный ПК · с друзьями'],
+    ];
+    const acts = [act('install-pack', 'Установить «Immortal»', { pack: 'immortal' }, 'Установить сборку «Immortal»?', 'Сборку можно удалить в «Библиотеке».'), ...(coop ? [act('invite-friend', 'Позвать друга', {}, null, null, 'none')] : []), act('build-pack', 'Собрать свою', {}, null, null, 'none')];
     return {
       text,
       actions: [],
       ui: ui([
         { type: 'text', text },
-        choices('ask', 'Выбери настроение', [
-          { id: 'magic', icon: 'sparkles', title: 'Магия и боссы', reply: 'Хочу магию и боссов' },
-          { id: 'tech', icon: 'cpu', title: 'Техника и заводы', reply: 'Хочу технику и заводы' },
-          { id: 'cozy', icon: 'heart', title: 'Уют и стройка', reply: 'Хочу уютное строительство' },
-          { id: 'friends', icon: 'friends', title: 'Чтобы с другом', reply: 'Хочу играть с другом' },
+        ...picks.map(([id, name, why]) => ({ type: 'card', kind: 'modpack', name, slug: id, why, alt: `${name} — ${why}` })),
+        { type: 'actions', items: acts, alt: 'Кнопки: ' + acts.map((a) => a.label).join(' / ') + '.' },
+        choices('ask', 'Подобрать точнее — что ближе?', [
+          { id: 'rpg', icon: 'quest', title: 'Приключения и боссы', reply: 'Подбери сборку с приключениями и боссами' },
+          { id: 'tech', icon: 'wrench', title: 'Техника и заводы', reply: 'Подбери сборку с техникой и заводами' },
+          { id: 'horror', icon: 'fire', title: 'Хоррор', reply: 'Подбери страшную сборку' },
+          { id: 'cozy', icon: 'heart', title: 'Уютная, строить', reply: 'Подбери уютную сборку для строительства' },
         ]),
       ]),
-    };
-  }
-  if (/магию|технику|уютное|с другом/.test(m)) {
-    const text = 'Вот что твой ПК потянет с запасом:';
-    const picks = Object.keys(FEATURED).slice(0, 3);
-    return {
-      text,
-      actions: [],
-      ui: ui([{ type: 'text', text }, ...picks.map((id, k) => ({ type: 'card', kind: 'modpack', name: id.replace(/-/g, ' '), slug: id, why: ['боссы и магия, отлично вдвоём', 'строить корабли с другом', 'уютное выживание'][k], alt: id })), choices('next', '', [{ id: 'lighter', title: 'Что-то полегче', reply: 'Подбери что-то полегче' }, { id: 'ru', title: 'С русским языком', reply: 'Только с русским языком' }])]),
     };
   }
   const text = 'Я помогаю с лаунчером и сборками: почему тормозит, почему вылетело, какой мод выключить, сколько дать памяти. Каждое действие сначала покажу — его можно отменить.';
@@ -620,6 +624,7 @@ const h: Handlers = {
   ...friendsMock,
   // Переезд: перенесённая сборка появляется в мок-Библиотеке
   ...selftestMock(),
+  ...filmingMock(),
   ...companyMock(),
   ...migrateMock(({ name, minecraft, loader, loaderVersion }) => {
     const L = ({ vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', quilt: 'Quilt' } as const)[loader];

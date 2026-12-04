@@ -18,7 +18,8 @@
   import { inFileManager, platformOf } from '../logic/platform';
   import { perf } from '../state/perf.svelte';
   import { go, parseRoute } from '../state/router.svelte';
-  import { call, type AiAction, type CrashReport } from '../bridge';
+  import { call, type AiAction, type AiHints, type CrashReport, type Friend } from '../bridge';
+  import { builder } from '../builder/builderState.svelte';
   import { describePlan, inline, paragraphs, parseUi, planAction, typedChars, type ActionPlan, type ChoiceOption, type UiBlock } from '../logic/aiBlocks';
   import { sfx } from '../sound/audio';
 
@@ -65,6 +66,28 @@
   const pickItems = $derived(app.sortedLibrary.filter((i) => i.state !== 'installing').map((i) => ({ slug: i.slug, name: i.name, cover: i.cover, loader: i.loader, version: i.version })));
   let mid = 1;
   let listEl = $state<HTMLDivElement>();
+
+  // Подбор «во что поиграть» (OWNER 04.12): сайт выбирает сборки под ПК, установленные и то, во что играют друзья.
+  // Друзей — без ников: только сколько в сети и в какие сборки играют.
+  let friends = $state.raw<Friend[]>([]);
+  if (app.account) void call('friends_list').then((f) => (friends = f)).catch(() => {});
+  function hints(): AiHints {
+    const s = app.system;
+    const gpus = s?.gpus ?? [];
+    const online = friends.filter((f) => f.presence !== 'offline');
+    const packs = new Map<string, { id: string; name: string; count: number }>();
+    for (const f of online) {
+      if (!f.packId) continue;
+      const p = packs.get(f.packId) ?? { id: f.packId, name: (f.activity ?? '').replace(/^Играет в\s+/i, '').slice(0, 80) || f.packId, count: 0 };
+      p.count++;
+      packs.set(f.packId, p);
+    }
+    return {
+      pc: s ? { ramMb: s.ramMb, threads: s.cpuThreads, gpu: s.gpuName, weak: !!s.weak, integrated: gpus.length > 0 && !gpus.some((g) => g.discrete) } : undefined,
+      library: app.library.slice(0, 40).map((i) => ({ name: i.name, packId: i.packId ?? null, minecraft: i.version ?? null, loader: i.loader ?? null })),
+      friends: app.account ? { online: online.length, packs: [...packs.values()].slice(0, 10) } : undefined,
+    };
+  }
 
   const SUGG = ['Почему лагает сборка?', 'Игра вылетает при запуске', 'Сколько памяти поставить?', 'Во что поиграть с другом?'];
   /** Первый текстовый блок — его «печатаем»; блоки до него видны сразу, после — когда текст допечатан */
@@ -116,7 +139,7 @@
     thinking = true;
     scroll();
     try {
-      const r = await call('ai_ask', { message: t, slug, history });
+      const r = await call('ai_ask', { message: t, slug, history, hints: hints() });
       const ui = parseUi(r.ui);
       const m: Msg = { id: mid++, who: 'ai', text: r.text, plain: ui?.plain || r.text, actions: r.actions.map((a) => ({ a, state: 'idle' })), blocks: ui?.blocks ?? null, shown: 0, done: false, picked: null };
       msgs.push(m);
@@ -149,9 +172,18 @@
 
   /* ---------- кнопки команд (блок actions) ---------- */
   const NEEDS_PACK = new Set<ActionPlan extends infer P ? (P extends { do: infer D } ? D : never) : never>(['fix', 'optimize', 'set_memory', 'repair', 'folder', 'core']);
-  const ICON_OF: Record<string, IconName> = { fix: 'wand', optimize: 'gauge', set_memory: 'memory', repair: 'wrench', folder: 'folder', route: 'settings', tab: 'ticket', url: 'external', core: 'puzzle' };
+  const ICON_OF: Record<string, IconName> = { fix: 'wand', optimize: 'gauge', set_memory: 'memory', repair: 'wrench', folder: 'folder', route: 'settings', tab: 'ticket', url: 'external', core: 'puzzle', install: 'download', studio: 'wand' };
+  /** Иконка кнопки: переходы к друзьям и сборке — свои */
+  const iconOf = (pl: NonNullable<ActionPlan>): IconName => (pl.do === 'route' && pl.route === 'friends' ? 'friends' : pl.do === 'route' && pl.route.startsWith('pack:') ? 'packs' : ICON_OF[pl.do]);
+  /** Название сборки по id — из карточек ответов (сервер взял его из каталога); иначе сам id */
+  function packName(id: string): string {
+    for (const m of msgs) for (const b of m.blocks ?? []) if (b.type === 'card' && b.kind === 'modpack' && b.slug === id) return b.name;
+    return id;
+  }
+  /** Уже стоит в «Библиотеке» — вместо «Установить» открываем её */
+  const installedOf = (id: string) => app.library.find((i) => i.packId === id) ?? null;
   /** Сразу (переходы, папки) или после подтверждения (меняют сборку) */
-  const instant = (pl: NonNullable<ActionPlan>) => pl.do === 'fix' || pl.do === 'optimize' || pl.do === 'route' || pl.do === 'tab' || pl.do === 'url' || pl.do === 'folder';
+  const instant = (pl: NonNullable<ActionPlan>) => pl.do === 'fix' || pl.do === 'optimize' || pl.do === 'route' || pl.do === 'tab' || pl.do === 'url' || pl.do === 'folder' || pl.do === 'studio' || (pl.do === 'install' && !!installedOf(pl.pack));
   async function press(key: string, pl: NonNullable<ActionPlan>) {
     const st = (btns[key] ??= { state: 'idle' });
     if (NEEDS_PACK.has(pl.do) && !slug) {
@@ -186,6 +218,25 @@
       case 'url':
         void call('open_url', { url: pl.url });
         return;
+      case 'studio':
+        ui.close();
+        builder.openStudio();
+        return;
+      case 'install': {
+        // Уже стоит — открыть; иначе ставим тем же путём, что кнопка «Установить» в каталоге (прогресс — на карточке)
+        const have = installedOf(pl.pack);
+        if (have) {
+          ui.close();
+          go({ name: 'instance', slug: have.slug });
+          return;
+        }
+        const name = packName(pl.pack);
+        st.state = 'done';
+        st.result = `Ставлю «${name}» — прогресс в «Библиотеке» и в центре управления (Tab).`;
+        void app.install(pl.pack, name);
+        sfx('ready');
+        return;
+      }
       case 'folder':
         await call('instance_open_folder', { slug: slug!, folder: pl.folder });
         st.state = 'done';
@@ -447,6 +498,31 @@
       {/each}
     </div>
   {:else if b.type === 'card'}
+    {#if b.kind === 'modpack' && b.slug}
+      {@const key = m.id + ':' + k + ':pack'}
+      {@const pl = { do: 'install' as const, pack: b.slug }}
+      {@const st = btns[key]}
+      {@const have = installedOf(b.slug)}
+      <div class="packrow">
+        <button class="card fx" onclick={() => openCard(b)}>
+          <span class="pc"><GenCover name={b.name} loader="Forge" compact /></span>
+          <span class="pt"><b>{b.name}</b>{#if b.why}<span>{b.why}</span>{/if}</span>
+        </button>
+        {#if st?.state === 'confirm'}
+          <span class="pk cf">
+            <button class="btn sm primary fx tight" onclick={() => press(key, pl)}>Да</button>
+            <button class="btn sm fx tight" onclick={() => (st.state = 'idle')}>Нет</button>
+          </span>
+        {:else if st?.state === 'done'}
+          <span class="pk ok" title={st.result}><Icon name="check" size={14} />Ставлю</span>
+        {:else}
+          <button class="pk btn sm fx tight" class:primary={!have} title={have ? 'Уже в «Библиотеке»' : 'Скачать и поставить сборку'} onclick={() => press(key, pl)}>
+            <Icon name={have ? 'play' : 'download'} size={14} />{have ? 'Открыть' : 'Установить'}
+          </button>
+        {/if}
+      </div>
+      {#if st?.state === 'confirm'}<span class="pkq">Установить «{b.name}»? Скачаются Minecraft и моды — это может занять несколько минут.</span>{/if}
+    {:else}
     <button class="card fx" onclick={() => openCard(b)} disabled={b.kind === 'world' ? false : b.kind === 'instance' ? !app.library.some((x) => x.name.toLowerCase() === b.name.toLowerCase()) : !b.slug}>
       {#if b.kind === 'modpack' || b.kind === 'instance'}
         <span class="pc"><GenCover name={b.name} loader="Forge" compact /></span>
@@ -456,24 +532,26 @@
       <span class="pt"><b>{b.name}</b>{#if b.why}<span>{b.why}</span>{/if}</span>
       <span class="kd mono">{({ mod: 'мод', plugin: 'плагин', shader: 'шейдер', resourcepack: 'ресурсы', modpack: 'сборка', instance: 'твоя сборка', world: 'мир' })[b.kind]}</span>
     </button>
+    {/if}
   {:else if b.type === 'actions'}
     <div class="links">
       {#each b.items as a, j (j)}
         {@const pl = planAction(a)}
         {@const key = m.id + ':' + k + ':' + j}
         {@const st = btns[key]}
-        {@const d = pl ? describePlan(pl) : null}
+        {@const d0 = pl ? describePlan(pl) : null}
+        {@const d = d0 && pl?.do === 'install' ? { ...d0, title: installedOf(pl.pack) ? `Открыть «${packName(pl.pack)}»` : `Установить «${packName(pl.pack)}»`, changes: !installedOf(pl.pack) } : d0}
         {#if pl && d}
           {#if !st || st.state === 'idle'}
             <button class="ln fx" class:primary={j === 0} onclick={() => press(key, pl)}>
-              <Icon name={ICON_OF[pl.do]} size={16} />
+              <Icon name={iconOf(pl)} size={16} />
               <!-- подпись и риск — из своего словаря по реальному действию, не из текста AI (аудит AI: 2) -->
-              <span><b>{d.title}</b>{#if d.changes}<span>Меняет сборку — спросим подтверждение</span>{/if}</span>
+              <span><b>{d.title}</b>{#if d.changes}<span>{pl.do === 'install' ? 'Скачает сборку — спросим подтверждение' : 'Меняет сборку — спросим подтверждение'}</span>{/if}</span>
               <Icon name="next" size={14} />
             </button>
           {:else}
             <div class="ac st-{st.state}">
-              <div class="at"><Icon name={ICON_OF[pl.do]} size={18} /><b>{d.title}</b></div>
+              <div class="at"><Icon name={iconOf(pl)} size={18} /><b>{d.title}</b></div>
               {#if st.state === 'confirm'}
                 <div class="cf">
                   <span class="cft">{d.text}.{#if d.warn}<em class="warnl"><Icon name="alert" size={13} />{d.warn}</em>{/if} {a.undo ? 'Можно будет отменить.' : ''}</span>
@@ -946,6 +1024,32 @@
   }
   .card:disabled {
     cursor: default;
+  }
+  /* сборка из подбора: карточка + «Установить» справа */
+  .packrow {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .packrow .card {
+    flex: 1;
+    min-width: 0;
+  }
+  .pk {
+    flex: none;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .pk.ok {
+    font-size: 12px;
+    color: var(--ok, var(--ac));
+  }
+  .pkq {
+    display: block;
+    margin: 4px 2px 0;
+    font-size: 12px;
+    color: var(--ink-3);
   }
   .pc {
     width: 72px;

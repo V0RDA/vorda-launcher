@@ -33,7 +33,8 @@
   import { sfx } from '$lib/sound/audio';
   import { homeLook } from '$lib/workshop/homeLook';
   import { homeWear, needsMannequin, readLook, type HomeWear } from '$lib/workshop/homeWear';
-  import Mannequin from '$lib/workshop/Mannequin.svelte';
+  // WebGL2-манекен (cosmetics-hd): одна сцена вместо сотен 3D-слоёв; без WebGL2 — неподвижный CSS-манекен
+  import GlMannequin from '$lib/workshop/gl/GlMannequin.svelte';
   import { loadClips, type Clip } from '$lib/workshop/clip';
   import { familyOf } from '$lib/workshop/dances';
   import WinterBanner from '$lib/components/WinterBanner.svelte';
@@ -397,7 +398,7 @@
       {#if portal}<span class="pz" style:bottom="{-Math.round(px * 32 * 0.62 * 0.28)}px"><Portal width={Math.round(px * 32)} reduced={portal === 'short'} calm={portal === 'calm'} ondone={() => (portal = null)} /></span>{/if}
       {#if wear}
         <button class="wearbtn" title="Нажми — покажет эмоцию" aria-label="Твой персонаж в образе из Мастерской: нажми, чтобы он показал эмоцию" onclick={() => { idleAt = Date.now(); void wearEmote(); }}>
-          <Mannequin skin={wear.skin} slim={wear.slim} {px} yaw={wearYaw} items={wear.items} models={wear.models} cape={wear.cape} capeItem={wear.capeItem} skinplus={wear.skinplus ? { ...wear.skinplus, moving: !!wearMove } : null} move={wearMove ?? (sitting ? { id: 'sit', sub: '' } : null)} clip={wearClip} still={!perf.rich} fx={perf.rich} label="Твой персонаж в образе из Мастерской" />
+          <GlMannequin skin={wear.skin} slim={wear.slim} {px} yaw={wearYaw} items={wear.items} models={wear.models} cape={wear.cape} capeItem={wear.capeItem} skinplus={wear.skinplus ? { ...wear.skinplus, moving: !!wearMove } : null} move={wearMove ?? (sitting ? { id: 'sit', sub: '' } : null)} clip={wearClip} still={!perf.rich} fx={perf.rich} label="Твой персонаж в образе из Мастерской" />
         </button>
       {:else}
         <Character skin={look.skin} cape={look.cape} {px} yaw={-28} still={!perf.rich} track={perf.rich && perf.motion && !sitting} cue={ui.charCue} {windup} {sitting} title="Нажми — покажет эмоцию" label="Твой персонаж: нажми, чтобы он показал эмоцию" onclick={charEmote} />

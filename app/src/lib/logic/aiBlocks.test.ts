@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import examplesJson from '../../../../ai/blocks-examples.json';
-import { inline, paragraphs, parseUi, planAction, sectionRoute, typedChars, validateUi, AI_ICONS } from './aiBlocks';
+import { describePlan, inline, paragraphs, parseUi, planAction, sectionRoute, typedChars, validateUi, AI_ICONS } from './aiBlocks';
 import { ICONS } from '../icons/icons';
 
 // Общие примеры с сайтом (ai/blocks-examples.json): valid — рисуем блоками, invalid — текстом
@@ -48,6 +48,19 @@ describe('VORDA AI: иконки и кнопки', () => {
     expect(sectionRoute('catalog')).toBe('packs');
     expect(sectionRoute('profile.workshop')).toBe('workshop');
     expect(sectionRoute('unknown')).toBeNull();
+  });
+  it('подбор сборок (OWNER 04.12): установить, открыть, позвать друга, собрать свою', () => {
+    expect(planAction(btn('install-pack', { pack: 'mc-eternal-3' }))).toEqual({ do: 'install', pack: 'mc-eternal-3' });
+    expect(planAction(btn('install-pack', { pack: '../../evil' }))).toBeNull();
+    expect(planAction(btn('install-pack', {}))).toBeNull();
+    expect(planAction(btn('open-pack', { pack: 'rlcraft' }))).toEqual({ do: 'route', route: 'pack:rlcraft' });
+    expect(planAction(btn('invite-friend'))).toEqual({ do: 'route', route: 'friends' });
+    expect(planAction(btn('build-pack'))).toEqual({ do: 'studio' });
+    // Установка меняет диск — только после подтверждения; переходы — сразу
+    expect(describePlan({ do: 'install', pack: 'x' }).changes).toBe(true);
+    expect(describePlan({ do: 'route', route: 'friends' }).title).toBe('Позвать друга');
+    expect(describePlan({ do: 'route', route: 'pack:rlcraft' }).title).toBe('Открыть сборку');
+    expect(describePlan({ do: 'studio' }).changes).toBe(false);
   });
 });
 
