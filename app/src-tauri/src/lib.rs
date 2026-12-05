@@ -29,6 +29,8 @@ pub mod museum;
 pub mod museum_schem;
 pub mod net;
 pub mod optifine;
+// «Играть со мной»: шейдеры, ресурспаки и выбор шейдера в ссылке-приглашении (docs/handoff/play-link.md)
+pub mod play_link;
 pub mod packtools;
 pub mod party;
 pub mod challenge;
@@ -51,6 +53,8 @@ pub mod storage;
 pub mod system;
 pub mod tuning;
 pub mod updater;
+// Анонимная статистика и воронка новых игроков (docs/handoff/funnel.md).
+pub mod usage;
 pub mod util;
 pub mod wardrobe;
 pub mod webperm;
@@ -111,6 +115,12 @@ impl Core {
     }
 
     fn emit<S: serde::Serialize + Clone>(&self, event: &str, payload: S) {
+        // Воронка (usage.rs): вход, установка сборки, запуск и закрытие игры — по тем же событиям, что видит интерфейс.
+        if matches!(event, "vorda:account" | "vorda:install-done" | "vorda:game") {
+            if let Ok(value) = serde_json::to_value(&payload) {
+                usage::observe(event, &value);
+            }
+        }
         if let Some(app) = self.app.get() {
             let _ = app.emit(event, payload);
         }
@@ -240,6 +250,11 @@ fn save_preferences(core: Core_<'_>, window: WebviewWindow, patch: Value) -> Res
     }
     if next.link_default != before.link_default {
         let _ = core.game.link_change(None, Some(next.link_default));
+    }
+    if next.usage_stats != before.usage_stats {
+        if let Ok(config) = window.app_handle().path().app_config_dir() {
+            usage::set_enabled(next.usage_stats, &config);
+        }
     }
     Ok(next)
 }
@@ -1457,12 +1472,20 @@ async fn account_get(core: Core_<'_>, verify: bool) -> Res<Option<account::User>
 
 #[tauri::command]
 async fn account_login(core: Core_<'_>, login: String, password: String) -> Res<Value> {
-    core.accounts.login(&login, &password).await
+    let reply = core.accounts.login(&login, &password).await;
+    if reply.as_ref().is_ok_and(|v| v["code"] == "network") {
+        usage::fail("signin", "offline");
+    }
+    reply
 }
 
 #[tauri::command]
 async fn account_register(core: Core_<'_>, login: String, email: String, password: String, consent: bool) -> Res<Value> {
-    core.accounts.register(&login, &email, &password, consent).await
+    let reply = core.accounts.register(&login, &email, &password, consent).await;
+    if reply.as_ref().is_ok_and(|v| v["code"] == "network") {
+        usage::fail("signin", "offline");
+    }
+    reply
 }
 
 #[tauri::command]
@@ -1522,7 +1545,7 @@ fn balance_changed(method: &str, route: &str, reply: &account::ApiReply) -> bool
     let parts: Vec<&str> = path.split('/').collect();
     match (method, parts.as_slice()) {
         ("GET", ["payments", _]) => matches!(reply.data["status"].as_str(), Some("paid" | "succeeded" | "success" | "completed")),
-        ("POST" | "PUT" | "DELETE", ["cosmetics", "buy"] | ["payments", ..] | ["hosting", ..] | ["streak", "wood"] | ["quests", "claim"] | ["referrals"]) => true,
+        ("POST" | "PUT" | "DELETE", ["cosmetics", "buy"] | ["atelier", _, "buy"] | ["payments", ..] | ["hosting", ..] | ["streak", "wood"] | ["quests", "claim"] | ["referrals"]) => true,
         _ => false,
     }
 }
@@ -2526,6 +2549,12 @@ fn wallet_event(reply: Option<(u16, &Value)>) -> Value {
 
 // ---------- Пати (WAVE-3 F) ----------
 
+/// 05.12: VORDA Link «напрямую» — путь и пинг (гость: direct|relay; хост: гости напрямую). link/direct.rs.
+#[tauri::command]
+fn link_direct_status() -> Value {
+    link::direct::status()
+}
+
 #[tauri::command]
 fn party_current() -> Option<Value> {
     party::current()
@@ -3222,6 +3251,8 @@ pub fn run() {
                 }
             }
             pulse::init(&data);
+            // Анонимная статистика: номер установки, источник из установщика, открытие лаунчера (usage.rs).
+            usage::init(&data, &app.path().app_config_dir()?, current.usage_stats);
             let core = Arc::new(Core {
                 accounts: Accounts::new(data.clone()),
                 players: GameAccounts::new(data.clone(), Some(profile.clone())),
@@ -3398,13 +3429,13 @@ pub fn run() {
             account_get, account_login, account_register, account_register_confirm, account_register_resend, account_pending,
             account_device_start, account_device_cancel, account_logout, vorda_api, genesis_install, app_update_result,
             game_accounts, game_account_add_offline, game_account_microsoft_start, game_account_microsoft_cancel, game_account_elyby_login, game_account_select, game_account_remove,
-            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, trial_start, trial_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending,
+            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, link_direct_status, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, trial_start, trial_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending,
             selftest::selftest_status, selftest::selftest_start, selftest::selftest_cancel, selftest::selftest_skip, selftest::selftest_voice, selftest::selftest_guest, selftest::selftest_report, selftest::selftest_open_report, selftest::selftest_send, selftest::selftest_clear,
             filming::filming_start, filming::filming_status, filming::filming_cancel, filming::filming_dress, filming::filming_dressed,
             clips_status, clips_list, clips_settings, clips_render, clips_cancel, clips_media, clips_export, clips_reveal, clips_copy, clips_delete, clips_pin,
             download_status,
             content_catalog::catalog_search, content_catalog::catalog_project, content_catalog::catalog_sets, content_catalog::catalog_target,
-            optifine::optifine_versions, optifine::optifine_info, optifine::optifine_set,
+            optifine::optifine_versions, optifine::optifine_info, optifine::optifine_set, play_link::pack_extras, play_link::pack_extras_apply,
             content_catalog::catalog_plan, content_catalog::catalog_build, content_catalog::pack_replicate, pack_mods, content_catalog::catalog_build_cancel, content_catalog::server_cores_list, content_catalog::catalog_addons, content_catalog::catalog_featured,
             museum::museum_local_list, museum::museum_local_read, museum::museum_local_rename, museum::museum_local_delete, museum::museum_textures,
             museum_schem::museum_export_schem, shots::shots_list, shots::shots_read, shots::shots_reveal, clips_publish, voice::voice_overlay,

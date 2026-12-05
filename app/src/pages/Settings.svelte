@@ -324,6 +324,8 @@
           <section class="box panel">
             {@render hd('eye', 'Приватность')}
             <Switch checked={v.shareActivity} label="Показывать друзьям, во что играю" onchange={(x) => set('shareActivity', x)} />
+            <!-- Воронка новых игроков (usage.rs): случайный номер установки и шаги, без ника, переписки и IP -->
+            <Switch checked={v.usageStats} label="Анонимная статистика" hint="Где новичкам трудно и что ломается — без ника, переписки и IP" onchange={(x) => set('usageStats', x)} />
           </section>
           {#if W?.watch.enabled && loadWatchSettings}
             <section class="box panel">

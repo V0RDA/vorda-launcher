@@ -64,6 +64,9 @@ class LinksState {
     const later = this.#later;
     this.#later = [];
     for (const l of later) this.open(l);
+    // «Играть со мной» (docs/handoff/play-link.md): нажатое до входа «Установить и зайти» продолжается само; приглашения
+    // нет — подхват того, что страница ссылки запомнила для этого IP (один раз на установку); «Напомнить» — снова следим
+    void inviteLink.afterLogin();
   }
 }
 

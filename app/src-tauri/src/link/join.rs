@@ -91,8 +91,15 @@ impl JoinTarget {
     /// быстрым входом самой игры, на любой версии. Раньше на 1.20.1 с VORDA Nexus вход отдавался моду
     /// (`-Dvorda.linkJoin`), и игра оставалась в меню. `_nexus_deferred` больше ничего не меняет.
     pub fn launch_arguments(self, minecraft: &str, _nexus_deferred: bool) -> Res<LaunchArgs> {
+        self.launch_arguments_via(minecraft, None)
+    }
+
+    /// 05.12: вышло напрямую — игра идёт через прокси лаунчера на 127.0.0.1 (link/direct.rs), иначе адрес на ретрансляторе.
+    pub fn launch_arguments_via(self, minecraft: &str, local: Option<SocketAddr>) -> Res<LaunchArgs> {
         let version = super::minecraft_version(minecraft).ok_or(UNSUPPORTED)?;
-        let address = self.address();
+        let local = local.filter(|a| a.ip().is_loopback() && a.is_ipv4());
+        let address = local.map_or_else(|| self.address(), |a| a.to_string());
+        let (host, port) = local.map_or_else(|| (HOST.to_string(), self.port), |a| (a.ip().to_string(), a.port()));
         let mut args = LaunchArgs::default();
         // 01.12: и мод VORDA Link знает адрес — если игра всё же осталась в главном меню, он зайдёт сам (LinkClient.autoJoin)
         args.jvm_arguments.push(format!("-Dvorda.join={address}"));
@@ -100,7 +107,7 @@ impl JoinTarget {
             // --quickPlayMultiplayer есть с 1.20; новая схема 26.x — тоже.
             [1, minor, ..] if *minor >= 20 => vec!["--quickPlayMultiplayer".into(), address],
             [major, ..] if *major >= 26 => vec!["--quickPlayMultiplayer".into(), address],
-            [1, ..] => vec!["--server".into(), HOST.into(), "--port".into(), self.port.to_string()],
+            [1, ..] => vec!["--server".into(), host, "--port".into(), port.to_string()],
             _ => return Err(UNSUPPORTED.into()),
         };
         Ok(args)
@@ -153,7 +160,61 @@ pub fn present_guest_ticket(ticket: &str, host: &str, port: u64, cancel: &Cancel
     guest_exchange(address, ticket, Duration::from_secs(8))
 }
 
+/// 05.12: то же, что `present_guest_ticket`, и попытка напрямую (link/direct.rs): лаунчер предлагает ретранслятору
+/// свой отпечаток; если хост тоже умеет, попытка идёт в фоне (`Pending::wait` — до ~3 с), иначе — через ретранслятор.
+pub fn present_guest_ticket_direct(
+    ticket: &str,
+    host: &str,
+    port: u64,
+    cancel: &Cancel,
+) -> Res<(JoinTarget, Option<super::direct::Pending>)> {
+    if !host.eq_ignore_ascii_case(HOST) || port != u64::from(CONTROL_PORT) {
+        return Err("Сайт прислал неизвестный адрес VORDA Link.".into());
+    }
+    let mut addresses = resolve(HOST, CONTROL_PORT, cancel, DNS_LIMIT).map_err(|error| {
+        if error.kind() == io::ErrorKind::Interrupted {
+            CANCELLED
+        } else {
+            "Не удалось найти адрес VORDA Link. Проверь интернет."
+        }
+    })?;
+    addresses.retain(SocketAddr::is_ipv4);
+    let address = *addresses.first().ok_or("У VORDA Link нет адреса IPv4. Проверь интернет.")?;
+    // Мир на ретрансляторе — тот же узел, порт мира (как у Minecraft: playvorda.ru:N по IPv4).
+    guest_exchange_direct(address, ticket, Duration::from_secs(8), |target| SocketAddr::new(address.ip(), target.port()))
+}
+
+/// Обмен с прямым путём; `world` — адрес мира на ретрансляторе (запасной путь прокси гостя).
+pub(crate) fn guest_exchange_direct(
+    address: SocketAddr,
+    ticket: &str,
+    limit: Duration,
+    world: impl FnOnce(JoinTarget) -> SocketAddr,
+) -> Res<(JoinTarget, Option<super::direct::Pending>)> {
+    let prep = super::direct::GuestPrep::new(address);
+    let (target, reply, stream) = exchange(address, ticket, limit, prep.as_ref().map(super::direct::GuestPrep::request))?;
+    let relay_world = world(target);
+    let pending = match prep {
+        Some(prep) if reply.get("direct").is_some() => super::direct::start_guest(prep, &reply, stream, relay_world),
+        _ => None,
+    };
+    if pending.is_none() {
+        super::direct::note_relay(address);
+    }
+    Ok((target, pending))
+}
+
 fn guest_exchange(address: SocketAddr, ticket: &str, limit: Duration) -> Res<JoinTarget> {
+    exchange(address, ticket, limit, None).map(|(target, _, _)| target)
+}
+
+/// {"t":"guest","ticket",["direct"]} → порт мира, весь ответ и соединение (ретранслятор с прямым путём держит его до «punch»).
+fn exchange(
+    address: SocketAddr,
+    ticket: &str,
+    limit: Duration,
+    direct: Option<serde_json::Value>,
+) -> Res<(JoinTarget, serde_json::Value, TcpStream)> {
     if ticket.is_empty() || ticket.len() > TICKET_MAX || !ticket.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("Сайт VORDA прислал неверный пропуск в мир друга.".into());
     }
@@ -161,7 +222,11 @@ fn guest_exchange(address: SocketAddr, ticket: &str, limit: Duration) -> Res<Joi
     let mut stream = TcpStream::connect_timeout(&address, limit).map_err(|_| OFFLINE)?;
     let _ = stream.set_write_timeout(Some(limit));
     let _ = stream.set_read_timeout(Some(limit));
-    let mut line = serde_json::json!({"t": "guest", "ticket": ticket}).to_string();
+    let mut request = serde_json::json!({"t": "guest", "ticket": ticket});
+    if let Some(direct) = direct {
+        request["direct"] = direct;
+    }
+    let mut line = request.to_string();
     line.push('\n');
     stream.write_all(line.as_bytes()).map_err(|_| OFFLINE)?;
     let mut reply = Vec::new();
@@ -176,7 +241,7 @@ fn guest_exchange(address: SocketAddr, ticket: &str, limit: Duration) -> Res<Joi
     }
     let reply: serde_json::Value = serde_json::from_slice(&reply).map_err(|_| OFFLINE)?;
     match reply["t"].as_str() {
-        Some("ok") => JoinTarget::from_port(reply["port"].as_u64().unwrap_or(0)),
+        Some("ok") => Ok((JoinTarget::from_port(reply["port"].as_u64().unwrap_or(0))?, reply, stream)),
         Some("error") if reply["code"] == "ticket_used_elsewhere" => Err(USED_ELSEWHERE.into()),
         Some("error") => Err(reply["error"].as_str().map(|t| util::clean_text(t, 300)).filter(|t| !t.is_empty()).unwrap_or_else(|| "VORDA Link не пустил в мир друга.".into())),
         _ => Err(OFFLINE.into()),

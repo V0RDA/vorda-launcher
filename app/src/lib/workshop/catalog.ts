@@ -45,6 +45,8 @@ export interface WItem {
   conflicts?: string[];
   /** Граффити: номер клетки в атласе мода (GRAFFITI_ATLAS, 8 колонок по 64 px) */
   cell?: number;
+  /** Плащ из «Ателье игроков»: готовая текстура 64×32 (data URL) вместо узора по m/p */
+  tex?: string;
 }
 type Row = [Slot, string, string, Rarity, string, string, string, Record<string, unknown>?];
 export interface CatalogFile {
@@ -63,7 +65,7 @@ export const RARITY: Record<Rarity, { name: string; color: string; rank: number 
   mythic: { name: 'Мифическое', color: '#ff6b9a', rank: 6 },
 };
 
-export type TabId = 'shop' | 'mine' | 'looks' | 'skin' | 'head' | 'body' | 'cape' | 'wings' | 'pet' | 'aura' | 'emote' | 'dance' | 'scene' | 'graffiti';
+export type TabId = 'shop' | 'mine' | 'looks' | 'skin' | 'head' | 'body' | 'cape' | 'wings' | 'pet' | 'aura' | 'emote' | 'dance' | 'scene' | 'graffiti' | 'atelier';
 export interface Tab {
   id: TabId;
   label: string;
@@ -78,7 +80,7 @@ export const TABS: Tab[] = [
   { id: 'skin', label: 'Скины', icon: 'shirt', slots: ['skin'], hint: 'Объёмные образы VORDA Skin+, конструктор и классические PNG 64×64' },
   { id: 'head', label: 'Голова', icon: 'hat', slots: ['hat', 'hair', 'face', 'ears'], subs: [['hat', 'Шляпы'], ['hair', 'Причёски'], ['face', 'Лицо'], ['ears', 'Уши и рога']], hint: 'Шляпы, причёски, очки и маски, уши и рога.' },
   { id: 'body', label: 'Тело', icon: 'shield', slots: ['body'], subs: [['armor', 'Доспехи'], ['clothes', 'Одежда'], ['gear', 'Снаряжение'], ['magic', 'Магия']], hint: 'Доспехи, одежда и снаряжение поверх скина.' },
-  { id: 'cape', label: 'Плащи', icon: 'cape', slots: ['cape'], subs: [['emblem', 'Гербы'], ['nature', 'Стихии'], ['flags', 'Флаги'], ['living', 'Живые']], hint: 'Плащ и крылья вместе не носятся — надетое заменит другое.' },
+  { id: 'cape', label: 'Плащи', icon: 'cape', slots: ['cape'], subs: [['emblem', 'Гербы'], ['nature', 'Стихии'], ['flags', 'Флаги'], ['living', 'Живые'], ['atelier', 'Ателье']], hint: 'Плащ и крылья вместе не носятся — надетое заменит другое.' },
   { id: 'wings', label: 'Крылья', icon: 'wings', slots: ['wings'], subs: [['feather', 'Перья'], ['membrane', 'Перепонки'], ['insect', 'Лёгкие'], ['magic', 'Магия и техника']], hint: 'Крылья машут в игре, когда ты прыгаешь и летаешь.' },
   { id: 'pet', label: 'Питомцы', icon: 'pet', slots: ['pet'], subs: [['ground', 'Бегают'], ['flying', 'Летают'], ['spirits', 'Духи']], hint: 'Питомец ходит рядом в игре и в лобби.' },
   { id: 'aura', label: 'Ауры', icon: 'aura', slots: ['aura'], subs: [['nature', 'Природа'], ['magic', 'Магия'], ['elements', 'Стихии'], ['fun', 'Праздник']], hint: 'Частицы вокруг героя. В игре их можно приглушить в настройках Nexus.' },
@@ -86,6 +88,8 @@ export const TABS: Tab[] = [
   { id: 'dance', label: 'Танцы', icon: 'dance', slots: ['emote'], kind: 'dance', subs: [['street', 'Уличные'], ['party', 'Вечеринка'], ['classic', 'Классика'], ['funny', 'Смешные']], hint: 'Танцы видят все рядом с модом VORDA Nexus. Парные — зови друга.' },
   // раздела «Фон» нет (27.11, решение владельца: лагал); купленные фоны остаются в аккаунте — slot scene, см. visible
   { id: 'graffiti', label: 'Граффити', icon: 'palette', slots: ['graffiti'], subs: [['words', 'Слова'], ['fun', 'Приколы'], ['vibe', 'Вайб'], ['anime', 'Аниме'], ['crown', 'Короны']], hint: 'В игре: клавиша G — колесо граффити. Бесплатные уже в колесе, купленные добавятся к ним.' },
+  // «Ателье игроков» (lib/atelier): свой редактор плаща и граффити, лента работ игроков — вещей каталога во вкладке нет
+  { id: 'atelier', label: 'Ателье', icon: 'palette', slots: [], hint: 'Нарисуй плащ или граффити, продавай в ленте и получай половину с каждой продажи.' },
   { id: 'mine', label: 'Моё', icon: 'check', slots: [], hint: 'Всё, что у тебя есть: купленное, награды и открытое «Костром».' },
   { id: 'looks', label: 'Образы', icon: 'layers', slots: [], hint: 'Сохрани до 12 образов и переключайся одним кликом.' },
 ];

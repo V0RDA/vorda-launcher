@@ -77,7 +77,8 @@ impl Default for Preferences {
             do_not_disturb: false,
             sleep: true,
             share_activity: true,
-            usage_stats: false,
+            // Политика конфиденциальности: обезличенная статистика — «если Пользователь не отключил её в настройках».
+            usage_stats: true,
             beta_channel: false,
             onboarding_done: false,
             favorite_themes: Vec::new(),

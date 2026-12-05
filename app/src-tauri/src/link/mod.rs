@@ -1,6 +1,8 @@
 //! VORDA Link: «Войти к другу» (join), «Открыть мир друзьям» (host + lifecycle),
-//! мод VORDA Nexus и LAN-агент (nexus), обязательный мод VORDA Link (linkmod), отпечаток сборки (identity).
+//! мод VORDA Nexus и LAN-агент (nexus), обязательный мод VORDA Link (linkmod), отпечаток сборки (identity),
+//! прямое соединение хоста и гостя по QUIC с ретранслятором как запасным путём (direct, 05.12).
 
+pub mod direct;
 pub mod host;
 pub mod identity;
 pub mod join;

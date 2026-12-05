@@ -10,6 +10,7 @@ import type { ShopCommands, ChallengeRunState } from './shop';
 import type { WatchCommands } from './watch';
 import type { MonetizeCommands } from './monetize';
 import type { Quests2Commands, TrialRun } from './quests2';
+import type { AtelierCommands } from './atelier';
 import type { InviteLinkCommands } from './invite-links';
 import type { GuideCommands } from './guide';
 import type { ChatCommands } from './chat';
@@ -28,6 +29,7 @@ export * from './shop';
 export * from './watch';
 export * from './monetize';
 export * from './quests2';
+export * from './atelier';
 export * from './invite-links';
 export * from './chat';
 
@@ -981,6 +983,11 @@ export interface NexusChoice {
 
 /* ---------- Ссылки на сборки (docs/ideas/pack-links.md) ---------- */
 /** Ссылка, с которой открыли лаунчер (vorda://…). Игрок её не видит: делится https-ссылкой playvorda.ru */
+/** 05.12: как идёт игра с другом. guest — я в мире друга; host — друзья в моём мире напрямую (остальные — через сервер). */
+export type LinkDirectStatus = {
+  guest: { path: 'direct' | 'relay'; ms: number | null; relay_ms: number | null; handshake_ms?: number; lost?: boolean } | null;
+  host: { nick: string | null; path: 'direct'; ms: number }[];
+};
 export type DeepLink = { kind: 'pack'; id: string } | { kind: 'invite'; code: string } | { kind: 'join'; server: string } | { kind: 'link'; code: string } | { kind: 'share'; code: string } | { kind: 'selftest'; guest: boolean } | { kind: 'filming'; friend: boolean };
 export interface ShareResult {
   url: string;
@@ -1002,7 +1009,7 @@ export interface SharedPack {
   manual: number;
 }
 
-export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands, SelftestCommands, FilmingCommands, CompanyCommands {
+export interface Commands extends ShopCommands, MonetizeCommands, Quests2Commands, AtelierCommands, WatchCommands, InviteLinkCommands, GuideCommands, ChatCommands, HostingCommands, MigrateCommands, GenesisCommands, SelftestCommands, FilmingCommands, CompanyCommands {
   system_info: [void, SystemInfo];
   read_preferences: [void, Preferences];
   save_preferences: [{ prefs: Preferences }, Preferences];
@@ -1061,6 +1068,8 @@ export interface Commands extends ShopCommands, MonetizeCommands, Quests2Command
   instance_russify: [{ slug: string }, void];
   instance_share: [{ slug: string }, ShareResult];
   deep_link_pending: [void, DeepLink | null];
+  /** 05.12: VORDA Link «напрямую» — путь и пинг игры с другом (ядро link/direct.rs) */
+  link_direct_status: [void, LinkDirectStatus];
   world_open_friends: [void, OpenWorldReply];
   link_guests: [void, LinkGuests | null];
   /** Статус для друзей (POST presence): занятие из списка сайта и кого пускает открытый мир */

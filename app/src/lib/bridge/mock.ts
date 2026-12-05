@@ -15,6 +15,7 @@ import { watchMock } from './watch-mock';
 import { friendsMock, mockAsks, ALL_FRIENDS } from './friends-mock';
 import { monetizeMock } from './monetize-mock';
 import { quests2Mock } from './quests2-mock';
+import { atelierMock } from './atelier-mock';
 import { inviteLinksMock } from './invite-links';
 import { guideMock } from './guide';
 import { chatMock } from './chat';
@@ -614,6 +615,7 @@ const h: Handlers = {
   ...monetizeMock,
   // «Задания» 2.0 (quests-v2): «Вдвоём» и испытания сезона
   ...quests2Mock((e, p) => emit(e, p)),
+  ...atelierMock,
   // «Смотреть друга» — только во внутренней сборке (аудит R2-1); в dev-моке включается VITE_VORDA_WATCH=1
   ...(import.meta.env.VITE_VORDA_WATCH === '1' ? watchMock : ({} as typeof watchMock)),
   ...inviteLinksMock,
@@ -935,6 +937,7 @@ const h: Handlers = {
     return { url: 'https://playvorda.ru/p/Ab3dEf6hIj9kLm2nOp5qRs', manual };
   },
   deep_link_pending: () => null,
+  link_direct_status: () => ({ guest: null, host: [] }),
   // Первый раз — как будто один клик не сработал (запасной шаг «Esc → Открыть для сети»), дальше — открыто
   // Nexus в сборке нет → друзья без лицензии не зайдут, пока не нажмёшь «Добавить VORDA Nexus»
   link_guests: () => ({ guests: nexusOn ? 'any' : 'licensed', nexusOffer: !nexusOn, slug: game.state === 'running' ? game.slug : null }),

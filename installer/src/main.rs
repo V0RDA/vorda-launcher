@@ -10,6 +10,9 @@ mod install;
 mod invite;
 mod layout;
 mod leftovers;
+// Источник для воронки: слово из метки Zone.Identifier своего файла (docs/handoff/funnel.md).
+#[cfg_attr(not(windows), allow(dead_code))]
+mod source;
 mod store;
 #[cfg(windows)]
 mod ui;

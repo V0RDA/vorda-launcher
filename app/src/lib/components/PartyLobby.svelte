@@ -5,6 +5,7 @@
   import Avatar from './Avatar.svelte';
   import GenCover from './GenCover.svelte';
   import Switch from './Switch.svelte';
+  import LinkPath from './LinkPath.svelte';
   import { party } from '../state/party.svelte';
   import { packCovers } from '../state/packCovers.svelte';
   import type { PartyMember } from '../bridge';
@@ -80,6 +81,9 @@
       <button class="addb fx" onclick={oninvite}><span class="plus"><Icon name="userPlus" size={20} /></span><b>Позвать ещё</b></button>
     </li>
   </ul>
+
+  <!-- 05.12: кто из друзей играет напрямую и с каким пингом (VORDA Link «напрямую») -->
+  <LinkPath compact />
 
   <!-- 01.12: пати — лобби «Поиска пати» (сайт), кто вступит — сразу в пати; выключить — только позванные друзья -->
   <div class="vis">

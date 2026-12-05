@@ -1,10 +1,12 @@
 <script lang="ts">
-  // Карточка приглашения по ссылке у приглашённого (docs/features/invite-link.md §7): «Стив зовёт тебя в Celestia».
-  // Видна поверх любого экрана, даже входа и регистрации: приглашение висит сверху и не теряется.
+  // «Играть со мной» у приглашённого (docs/handoff/play-link.md): «Петя зовёт в мир «Остров» · сборка X · N МБ» →
+  // «Установить и зайти» — сборка, OptiFine и шейдеры друга, вход в мир. Мир закрыт или друг не в игре — почему и
+  // «Напомнить, когда откроет». Видна поверх любого экрана, даже входа и регистрации: приглашение не теряется.
   // Одна медная кнопка на шаг, вторая — стеклянная. Свернуть — в полоску сверху.
   import Icon from '../icons/Icon.svelte';
   import { app } from '../state/app.svelte';
   import { sfx } from '../sound/audio';
+  import { hostText, inviteLine, leftText } from '../bridge';
   import { inviteLink } from './invite.svelte';
 
   const ph = $derived(inviteLink.phase);
@@ -12,18 +14,16 @@
   const r = $derived('r' in ph ? ph.r : undefined);
   const nick = $derived(r?.inviter.nickname ?? v?.from.nickname ?? (ph.s === 'error' ? ph.nick : 'Друг'));
   const has = $derived(r ? inviteLink.has(r) : null);
-  const pid = $derived(r ? inviteLink.packId(r) : null);
-  const inst = $derived(pid ? app.installs[pid] : undefined);
   const signedIn = $derived(!!app.account);
   // после «Принять» — то, что поставится на самом деле: название и обложка из каталога (аудит R2-4)
   const cat = $derived(inviteLink.cat);
   const shownName = $derived(cat?.name ?? v?.pack.name ?? '');
   const shownCover = $derived(cat ? cat.cover : (v?.pack.cover ?? null));
-
-  // установка закончилась — дальше мир друга
-  $effect(() => {
-    if (ph.s === 'installing' && has && !inst) void inviteLink.afterInstall();
-  });
+  const worldName = $derived(r?.worldName ?? v?.worldName ?? null);
+  // «Петя зовёт в мир «Остров»» / «Петя зовёт в свой мир» / «Петя зовёт тебя в Celestia»
+  const title = $derived(v?.world ? `${nick} зовёт в ${worldName ? `мир «${worldName}»` : 'свой мир'}` : `${nick} зовёт тебя в ${shownName}`);
+  const line = $derived(v ? inviteLine(shownName, v.pack) : '');
+  const mainLabel = $derived(has ? (v?.world ? 'Зайти' : 'Играть') : v?.world ? 'Установить и зайти' : 'Установить');
 
   let first = $state<HTMLButtonElement>();
   $effect(() => {
@@ -43,8 +43,8 @@
 {#if inviteLink.folded}
   <button class="pill fx" onclick={() => ((inviteLink.folded = false), sfx('open'))} aria-label="Открыть приглашение">
     <Icon name="userPlus" size={16} />
-    <span><b>{nick}</b> зовёт тебя{shownName ? ` в ${shownName}` : ''}</span>
-    <span class="go">{signedIn ? 'Открыть' : 'Войди — и примешь'}</span>
+    <span>{v ? title : `${nick} зовёт тебя играть`}</span>
+    <span class="go">{signedIn ? 'Открыть' : 'Войди — и продолжим'}</span>
   </button>
 {:else}
   <div class="card panel" role="dialog" aria-labelledby="il-t" aria-describedby="il-d" tabindex="-1" onkeydown={key}>
@@ -76,52 +76,49 @@
       <div class="row">
         <span class="cover" style:background-image={shownCover ? `url(${shownCover})` : undefined} aria-hidden="true">{#if !shownCover}<Icon name="cube" size={28} />{/if}</span>
         <div class="t">
-          <b id="il-t">{nick} зовёт тебя в {shownName}</b>
-          <span id="il-d">Minecraft {v.pack.minecraft} · {v.pack.loader}{v.world ? ` · сразу в мир ${nick}` : ''}</span>
+          <b id="il-t">{title}</b>
+          <span id="il-d">{line}</span>
+          <span class="tech">Minecraft {v.pack.minecraft} · {v.pack.loader}{ph.s === 'view' ? ` · ссылка ${leftText(v.expiresAt)}` : ''}</span>
         </div>
       </div>
 
       {#if ph.s === 'view' || ph.s === 'redeeming'}
-        {#if !signedIn}<p class="hint">Войди — приглашение подождёт здесь</p>{/if}
+        {#if !signedIn}<p class="hint">Войди или зарегистрируйся — дальше всё само: приглашение подождёт здесь.</p>{/if}
         <!-- аудит R2-10: до «Принять» сказать, что это дружба -->
-        <p class="hint friend"><Icon name="friends" size={14} />Принять — значит добавить {nick} в друзья: он увидит, во что ты играешь, и сможет звать тебя в мир.</p>
+        <p class="hint friend"><Icon name="friends" size={14} />«{mainLabel}» — это ещё и дружба с {nick}: он увидит, во что ты играешь, и сможет звать тебя в мир.</p>
         <div class="acts">
           {#if signedIn}
-            <button bind:this={first} class="btn primary fx" disabled={ph.s === 'redeeming'} onclick={() => inviteLink.accept()}><Icon name={ph.s === 'redeeming' ? 'loader' : 'check'} size={16} />{ph.s === 'redeeming' ? 'Принимаем…' : 'Принять'}</button>
+            <button bind:this={first} class="btn primary fx" disabled={ph.s === 'redeeming'} onclick={() => (inviteLink.go(), sfx('select'))}><Icon name={ph.s === 'redeeming' ? 'loader' : has ? 'play' : 'download'} size={16} />{ph.s === 'redeeming' ? 'Принимаем…' : mainLabel}</button>
           {:else}
-            <button bind:this={first} class="btn primary fx" onclick={() => ((inviteLink.folded = true), sfx('select'))}><Icon name="user" size={16} />Войти и принять</button>
+            <button bind:this={first} class="btn primary fx" onclick={() => (inviteLink.go(), sfx('select'))}><Icon name="user" size={16} />Войти и продолжить</button>
           {/if}
           <button class="btn glass fx" onclick={() => ((inviteLink.folded = true), sfx('back'))}>Позже</button>
         </div>
-      {:else if ph.s === 'ready'}
-        <p class="hint">Теперь вы с {nick} друзья. {has ? 'Сборка уже стоит.' : 'Осталось поставить сборку.'}</p>
-        <div class="acts">
-          {#if has}
-            <button bind:this={first} class="btn primary fx" onclick={() => inviteLink.afterInstall()}><Icon name="play" size={16} />Открыть</button>
-          {:else}
-            <button bind:this={first} class="btn primary fx" onclick={() => (inviteLink.install(), sfx('select'))}><Icon name="download" size={16} />Установить</button>
-          {/if}
-          <button class="btn glass fx" onclick={() => inviteLink.close()}>Не сейчас</button>
-        </div>
       {:else if ph.s === 'installing'}
-        {@const pr = inst?.progress ?? 0}
-        <div class="prog" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pr * 100)} aria-label="Установка сборки">
-          <div class="pt"><b>{inst?.stage ?? 'Ставим сборку'}</b><span class="mono">{Math.round(pr * 100)}%</span></div>
-          <span class="bar"><span style:transform="scaleX({pr})"></span></span>
+        {@const pr = ph.progress}
+        <ol class="steps" aria-label="Что делаем">
+          <li class:on={ph.step === 'pack'} class:ok={ph.step !== 'pack'}>Сборка</li>
+          <li class:on={ph.step === 'extras'} class:ok={ph.step === 'join'}>Как у {nick}</li>
+          {#if r?.world}<li class:on={ph.step === 'join'}>Мир</li>{/if}
+        </ol>
+        <div class="prog" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pr === null ? undefined : Math.round(pr * 100)} aria-label={ph.detail}>
+          <div class="pt"><b>{ph.detail}</b>{#if pr !== null}<span class="mono">{Math.round(pr * 100)}%</span>{/if}</div>
+          <span class="bar" class:indet={pr === null}><span style:transform={pr === null ? undefined : `scaleX(${pr})`}></span></span>
         </div>
-        <p class="hint">{v.world ? `После установки сразу зайдём в мир ${nick}.` : 'После установки можно играть.'}</p>
+        <p class="hint">{r?.world ? `Дальше сразу зайдём в мир ${nick}. Можно свернуть — всё продолжится само.` : 'После установки можно играть.'}</p>
       {:else if ph.s === 'waiting'}
+        {@const h = hostText(ph.host, nick)}
         <div class="wait">
-          <span class="dot" aria-hidden="true"></span>
-          <div><b>Ждём, когда {nick} откроет мир</b><span>Проверяем раз в 30 секунд{ph.checks > 1 ? ` · проверок: ${ph.checks}` : ''}</span></div>
+          <span class="dot" class:off={ph.host === 'offline'} aria-hidden="true"></span>
+          <div><b>{h.title}</b><span>{h.text}</span><span class="tech">Сборка готова{ph.checks > 1 ? ` · проверили ${ph.checks} раз` : ''}</span></div>
         </div>
         <div class="acts">
-          <button bind:this={first} class="btn primary fx" onclick={() => (inviteLink.solo(), sfx('select'))}><Icon name="play" size={16} />Играть пока одному</button>
-          <button class="btn glass fx" onclick={() => inviteLink.askFriend()}><Icon name="message" size={16} />Позвать {nick}</button>
+          <button bind:this={first} class="btn primary fx" onclick={() => (inviteLink.remind(), sfx('select'))}><Icon name="bell" size={16} />Напомнить, когда откроет</button>
+          <button class="btn glass fx" onclick={() => (inviteLink.solo(), sfx('select'))}><Icon name="play" size={16} />Играть пока одному</button>
           <button class="ibtn fx" onclick={() => inviteLink.recheck()} aria-label="Проверить сейчас" title="Проверить сейчас"><Icon name="refresh" size={16} /></button>
         </div>
       {:else if ph.s === 'open'}
-        <p class="hint">{r?.world ? `Мир ${nick} открыт — заходи, он уже ждёт.` : 'Сборка готова.'}</p>
+        <p class="hint">{r?.world ? `Мир ${nick} открыт — заходи, он уже ждёт.` : 'Сборка готова — всё как у друга.'}</p>
         <div class="acts">
           <button bind:this={first} class="btn primary fx" onclick={() => (inviteLink.join(), sfx('launch'))}><Icon name="play" size={16} />{r?.world ? `Войти в мир ${nick}` : 'Играть'}</button>
           <button class="btn glass fx" onclick={() => inviteLink.close()}>Позже</button>
@@ -199,6 +196,51 @@
   }
   .hint {
     margin: 0;
+  }
+  .tech {
+    font-size: 12px !important;
+    color: var(--ink-4) !important;
+  }
+  .steps {
+    display: flex;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+    color: var(--ink-4);
+  }
+  .steps li {
+    padding: 3px 10px;
+    border-radius: 99px;
+    border: 1px solid var(--line);
+  }
+  .steps li.on {
+    color: var(--ink);
+    border-color: var(--ac-line);
+  }
+  .steps li.ok {
+    color: var(--ink-3);
+  }
+  .steps li.ok::before {
+    content: '✓ ';
+    color: var(--ac);
+  }
+  .bar.indet > span {
+    width: 35%;
+    animation: indet 1.2s var(--ease) infinite;
+  }
+  @keyframes indet {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
+  }
+  .dot.off {
+    background: var(--ink-4);
+    animation: none;
   }
   .hint.friend {
     display: flex;
@@ -301,7 +343,8 @@
     .card,
     .dot,
     .sk,
-    .sk-l {
+    .sk-l,
+    .bar.indet > span {
       animation: none;
     }
   }

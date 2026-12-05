@@ -156,6 +156,10 @@ fn invite_code(cli: &Cli) -> Option<String> {
 
 /// После установки: `pending-invite.json` для ядра. Сбой записи не валит установку — код всё равно уйдёт аргументом.
 fn hand_over_invite(env: &Env, code: Option<&str>) {
+    // Воронка: откуда пришёл игрок (source.rs) — лаунчер возьмёт слово, только если «Анонимная статистика» включена.
+    if let Some(path) = crate::source::hand_over(env, code.is_some()) {
+        log(&format!("источник → {}", path.display()));
+    }
     let Some(code) = code else { return };
     match invite::write_pending(env, code) {
         Ok(path) => log(&format!("приглашение {code} → {}", path.display())),

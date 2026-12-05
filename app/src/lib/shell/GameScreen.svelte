@@ -8,6 +8,7 @@
   import GenCover from '../components/GenCover.svelte';
   import InviteWorld from './InviteWorld.svelte';
   import LinkSwitch from '../components/LinkSwitch.svelte';
+  import LinkPath from '../components/LinkPath.svelte';
   import { app } from '../state/app.svelte';
   import { sleep } from '../state/sleep.svelte';
   import { perf } from '../state/perf.svelte';
@@ -228,6 +229,8 @@
             <!-- 30.11: VORDA Link этой сборки — включил, и мир откроется друзьям сам при входе; дальше только «Позвать друзей» -->
             <div class="lrow"><InviteWorld {slug} opened={open.s === 'open'} onopen={async () => { await openWorld(); return open.s === 'open'; }} /><LinkSwitch {slug} compact /></div>
           {/if}
+          <!-- 05.12: VORDA Link — напрямую или через сервер, и пинг (link/direct.rs) -->
+          <LinkPath />
           {#if open.s === 'open'}
             <p class="ok"><Icon name="check" size={16} />Мир открыт друзьям</p>
             {#if guests?.bedrock}

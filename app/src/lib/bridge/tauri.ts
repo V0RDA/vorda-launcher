@@ -16,6 +16,7 @@ const seenAsks = new Set<string>();
 import { watchTauri } from './watch-tauri';
 import { monetizeTauri } from './monetize-tauri';
 import { quests2Tauri } from './quests2-tauri';
+import { atelierTauri } from './atelier-tauri';
 import { pulseTauri, pulseFromGame } from './pulse-tauri';
 import { inviteLinksTauri } from './invite-links';
 import { guideTauri } from './guide';
@@ -553,6 +554,7 @@ const h: H = {
   ...shopTauri(call, api),
   ...monetizeTauri(api),
   ...quests2Tauri(call, api),
+  ...atelierTauri(api),
   // «Смотреть друга» — только во внутренней сборке (VITE_VORDA_WATCH=1): условие прямо здесь, чтобы Rollup выкинул
   // мост целиком и в публичном tauri-*.js не было ни команд watch_*, ни маршрутов watch/* (аудит R2-1)
   ...(import.meta.env.VITE_VORDA_WATCH === '1' ? watchTauri(call, api) : ({} as ReturnType<typeof watchTauri>)),
@@ -955,6 +957,7 @@ const h: H = {
     return { ok: false as const, error: r.error ?? 'Не получилось открыть мир.', retry: !!r.retry, askLink: r.ask === 'link' };
   },
   deep_link_pending: () => call<T.DeepLink | null>('deep_link_pending').catch(() => null),
+  link_direct_status: () => call<T.LinkDirectStatus>('link_direct_status').catch(() => ({ guest: null, host: [] })),
   // 29.11: все три вида ссылок сайта (custom, catalog, recipe старого лаунчера 1.x) — logic/sharedPack.ts.
   // code «cf-<id>» / «mr-<id>» — ссылка vorda://pack/cf-… от лаунчера 2.0.0: сборка CurseForge/Modrinth целиком.
   async shared_pack_get({ code }) {

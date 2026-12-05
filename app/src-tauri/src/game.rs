@@ -304,7 +304,8 @@ fn valid_link_host(h: &str) -> bool {
 /// Гостевой тикет VORDA Link: привязка игрового аккаунта → тикет сайта (POST link/join) → ретранслятор, который
 /// с этого IP пускает в мир друга. Ответ — адрес мира на ретрансляторе. Общий для запуска с входом (`launch`) и
 /// входа в уже идущую игру (`join_running`, 03.12).
-async fn guest_ticket(accounts: &Accounts, guest: &LinkGuest, host_id: &str, cancel: &Cancel) -> Res<link::JoinTarget> {
+/// 05.12: вместе с адресом — попытка напрямую (link/direct.rs), которая идёт в фоне, пока мир друга проверяется.
+async fn guest_ticket(accounts: &Accounts, guest: &LinkGuest, host_id: &str, cancel: &Cancel) -> Res<(link::JoinTarget, Option<link::direct::Pending>)> {
     // Сначала — привязка игрового аккаунта (account/minecraft), иначе сайт ответит 409 link_nick_mismatch:
     // интерфейс шлёт её после входа без ожидания и мог не успеть.
     let _ = accounts.api("POST", "account/minecraft", Some(guest.binding.clone())).await;
@@ -327,17 +328,17 @@ async fn guest_ticket(accounts: &Accounts, guest: &LinkGuest, host_id: &str, can
         let relay_port = reply.data["port"].as_u64().unwrap_or(25600);
         let c = cancel.clone();
         let kept = ticket.clone();
-        match tokio::task::spawn_blocking(move || link::join::present_guest_ticket(&ticket, &relay_host, relay_port, &c))
+        match tokio::task::spawn_blocking(move || link::join::present_guest_ticket_direct(&ticket, &relay_host, relay_port, &c))
             .await
             .map_err(|_| "Подключение прервалось.")?
         {
             Err(error) if attempt == 1 && link::join::ticket_used_elsewhere(&error) => continue,
-            Ok(target) => {
+            Ok((target, direct)) => {
                 // «Мир компании»: с этим пропуском гость станет участником, если мир — компании (link/world).
                 link::world::remember_guest_ticket(target.port(), &kept);
-                return Ok(target);
+                return Ok((target, direct));
             }
-            other => return other,
+            Err(error) => return Err(error),
         }
     }
 }
@@ -439,14 +440,22 @@ impl Game {
         let Some((dir, guest, since)) = ready else { return Ok(false) };
         let Ok(mut target) = link::JoinTarget::parse(server) else { return Ok(false) };
         let cancel = Cancel::new();
+        let mut direct = None;
         if let Some(host_id) = link_host.filter(|h| valid_link_host(h)) {
-            target = guest_ticket(accounts, &guest, host_id, &cancel).await?;
+            (target, direct) = guest_ticket(accounts, &guest, host_id, &cancel).await?;
         }
         let _ = target.save_to_servers(&dir);
         let c = cancel.clone();
         tokio::task::spawn_blocking(move || target.wait_until_ready(&c)).await.map_err(|_| "Подключение прервалось.")??;
         let address = target.address();
-        let (this, root, d, a) = (self.clone(), root.to_path_buf(), dir.clone(), address.clone());
+        // 05.12: вышло напрямую — мод заходит на прокси лаунчера (127.0.0.1:…), иначе на адрес ретранслятора.
+        let local = match direct {
+            Some(pending) => tokio::task::spawn_blocking(move || pending.wait()).await.ok().flatten(),
+            None => None,
+        };
+        log_line(&dir, &format!("[VORDA] VORDA Link: {}", link::direct::describe_guest()));
+        let mod_address = local.map_or_else(|| address.clone(), |a| a.to_string());
+        let (this, root, d, a) = (self.clone(), root.to_path_buf(), dir.clone(), mod_address);
         let joined = tokio::task::spawn_blocking(move || {
             link::host::ask_mod_to_join(&root, &d, &a, JOIN_RUNNING_WAIT, || this.running_since() == Some(since))
         })
@@ -833,15 +842,22 @@ impl Game {
         if let Some(mut target) = target {
             self.set_phase("launch", 0, 0)?;
             // Гостевой тикет: ретранслятор пускает в мир друга только IP, предъявивший подписанный сайтом пропуск.
+            let mut direct = None;
             if let Some(host_id) = options.link_host.as_deref().filter(|h| valid_link_host(h)) {
-                target = guest_ticket(&deps.accounts, &link_guest, host_id, &cancel).await?;
+                (target, direct) = guest_ticket(&deps.accounts, &link_guest, host_id, &cancel).await?;
             }
             let _ = target.save_to_servers(&dir);
             let c = cancel.clone();
             tokio::task::spawn_blocking(move || target.wait_until_ready(&c)).await.map_err(|_| "Подключение прервалось.")??;
+            // 05.12: попытка напрямую шла, пока проверяли мир; вышло — игра идёт через прокси лаунчера (127.0.0.1).
+            let local = match direct {
+                Some(pending) => tokio::task::spawn_blocking(move || pending.wait()).await.ok().flatten(),
+                None => None,
+            };
+            log_line(&dir, &format!("[VORDA] VORDA Link: {}", link::direct::describe_guest()));
             // 30.11 (владелец: «нажал войти — ничего не вошло, зашёл сам через «Сетевую игру»»): вход отдавался VORDA Nexus
             // (-Dvorda.linkJoin, 1.20.1), а тот не заходил. Теперь всегда — быстрый вход самой игры, как у всех версий 1.20+.
-            let args = target.launch_arguments(&minecraft, false)?;
+            let args = target.launch_arguments_via(&minecraft, local)?;
             options_launch.extra_jvm.extend(args.jvm_arguments);
             options_launch.extra_game.extend(args.game_arguments);
             joined = Some(target.address());
@@ -1140,6 +1156,7 @@ impl Game {
                 (stopped, learned, reached_menu)
             };
             link::world::game_exited(&dir2);
+            link::direct::game_exited();
             // Самообучение: сборка с fatal дошла до главного меню — снимаем вердикт для этой конфигурации.
             if let Some(issues) = learned {
                 library::learn_false_positive(&dir2, &issues, &mc2, loader2.as_deref());
@@ -1195,6 +1212,11 @@ impl Game {
             running.last_line = util::time_ms();
             if !running.menu && (line.contains("Sound engine started") || line.contains("Connecting to ") || line.contains("Started serving on")) {
                 running.menu = true;
+                crate::usage::mark("menu");
+            }
+            // Воронка: игрок в мире — одиночный мир принял игрока или пошло подключение к серверу (не из чата).
+            if game_message(line).is_some_and(|m| m.starts_with("Connecting to ") || m.contains(" logged in with entity id ")) {
+                crate::usage::mark("world");
             }
             // «Connecting to host, port» — игрок заходит на сервер.
             if let Some(rest) = game_message(line).and_then(|m| m.strip_prefix("Connecting to ")) {

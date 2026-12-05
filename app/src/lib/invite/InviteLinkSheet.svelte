@@ -1,11 +1,12 @@
 <script lang="ts">
-  // «Позвать по ссылке» (docs/features/invite-link.md §7, зовущий): сколько человек (1 / 5 / 10), «Сразу в мой мир»,
-  // готовая ссылка крупно — «Скопировать», Telegram, VK — и «Мои ссылки» с местами, сроком и «Отозвать».
-  // Ссылка живёт 24 часа; друг без лаунчера скачает VORDA прямо со страницы ссылки.
+  // «Играть со мной» / «Позвать по ссылке» (docs/handoff/play-link.md, зовущий): сколько человек (1 / 5 / 10), на сколько
+  // (2 часа / сутки / 3 дня), «Сразу в мой мир» и как он называется, готовая ссылка крупно — «Скопировать», Telegram, VK —
+  // и честно, что поедет другу (моды, OptiFine, шейдеры, размер; чего нет на Modrinth — не поедет). «Мои ссылки» — места,
+  // срок, сколько ждут мир, «Отозвать». Друг без лаунчера скачает VORDA прямо со страницы ссылки.
   import Sheet from '../components/Sheet.svelte';
   import Switch from '../components/Switch.svelte';
   import Icon from '../icons/Icon.svelte';
-  import { call, leftText, shareUrls, type InviteLinkMine } from '../bridge';
+  import { call, includedText, INVITE_TTLS, leftText, shareUrls, type InviteCreated, type InviteLinkMine, type InviteTtl } from '../bridge';
   import { app } from '../state/app.svelte';
   import { presence } from '../state/presence.svelte';
   import { toasts } from '../state/toasts.svelte';
@@ -20,9 +21,23 @@
   const worldOpen = $derived(!!cur && presence.world?.slug === cur);
 
   let uses = $state<1 | 5 | 10>(5);
+  let ttl = $state<InviteTtl>(24);
   let world = $state(true);
+  // название мира — по желанию, запоминается для сборки («Петя зовёт в мир «Остров»»)
+  const WN = 'vorda.invite.world-names';
+  const names = (): Record<string, string> => {
+    try {
+      return JSON.parse(localStorage.getItem(WN) || '{}');
+    } catch {
+      return {};
+    }
+  };
+  let worldName = $state('');
+  $effect(() => {
+    worldName = cur ? (names()[cur] ?? '') : '';
+  });
   let busy = $state(false);
-  let made = $state<{ code: string; url: string; expiresAt: string; maxUses: number } | null>(null);
+  let made = $state<InviteCreated | null>(null);
   let mine = $state<InviteLinkMine[] | null>(null);
   const live = $derived((mine ?? []).filter((l) => l.state === 'live'));
 
@@ -35,7 +50,15 @@
     if (!cur) return;
     busy = true;
     try {
-      made = await call('invite_link_create', { slug: cur, maxUses: uses, world: worldOpen && world, cover: inst?.cover ?? null });
+      const inWorld = worldOpen && world;
+      if (inWorld) {
+        try {
+          localStorage.setItem(WN, JSON.stringify({ ...names(), [cur]: worldName.trim().slice(0, 40) }));
+        } catch {
+          /* приватный режим */
+        }
+      }
+      made = await call('invite_link_create', { slug: cur, maxUses: uses, world: inWorld, cover: inst?.cover ?? null, ttlHours: ttl, worldName: inWorld ? worldName.trim() || null : null });
       sfx('ready');
       void refresh();
     } catch (e) {
@@ -62,7 +85,7 @@
   }
 </script>
 
-<Sheet title="Позвать по ссылке" {onclose} width={460}>
+<Sheet title="Играть со мной" {onclose} width={460}>
   <div class="il">
 
     {#if !slug}
@@ -89,17 +112,36 @@
           {/each}
         </div>
       </div>
+      <div class="fld">
+        <span class="lb">Сколько живёт ссылка</span>
+        <div class="seg" role="radiogroup" aria-label="Сколько живёт ссылка">
+          {#each INVITE_TTLS as t (t.h)}
+            <button class="fx" class:on={ttl === t.h} role="radio" aria-checked={ttl === t.h} onclick={() => (ttl = t.h)}>{t.label}</button>
+          {/each}
+        </div>
+      </div>
       {#if worldOpen}
         <Switch bind:checked={world} label="Сразу в мой мир" />
+        {#if world}
+          <label class="fld">
+            <span class="lb">Как называется мир — по желанию</span>
+            <input class="input" bind:value={worldName} maxlength="40" placeholder="Например, Остров" autocomplete="off" />
+          </label>
+        {/if}
       {:else}
         <p class="note"><Icon name="worlds" size={16} />Открой мир в игре — ссылка поведёт прямо в него</p>
       {/if}
-      <button class="btn primary big fx" disabled={busy} onclick={create}><Icon name={busy ? 'loader' : 'link'} />{busy ? 'Создаём…' : 'Создать ссылку'}</button>
+      <p class="note"><Icon name="info" size={16} />Друг получит сборку как у тебя: моды тех же версий, OptiFine, шейдеры и ресурспаки. Чужой по этой ссылке после срока или без свободного места не войдёт.</p>
+      <button class="btn primary big fx" disabled={busy} onclick={create}><Icon name={busy ? 'loader' : 'link'} />{busy ? 'Собираем ссылку…' : 'Создать ссылку'}</button>
     {/if}
 
     {#if made}
       <div class="made">
         <span class="lb">Ссылка на {made.maxUses} {made.maxUses === 1 ? 'человека' : 'человек'} · {leftText(made.expiresAt)}</span>
+        {#if made.included}
+          <span class="inc">Поедет другу: {includedText(made.included)}</span>
+          {#if made.included.manual.length}<span class="inc warn">Не поедут (нет на Modrinth): {made.included.manual.slice(0, 3).join(', ')}{made.included.manual.length > 3 ? ` и ещё ${made.included.manual.length - 3}` : ''}</span>{/if}
+        {/if}
         <button class="url mono fx" onclick={() => made && copy(made.url)} title="Скопировать">{made.url.replace(/^https:\/\//, '')}</button>
         <div class="acts">
           <button class="btn primary fx" onclick={() => made && copy(made.url)}><Icon name="copy" size={16} />Скопировать</button>
@@ -114,7 +156,7 @@
         <span class="lb">Мои ссылки</span>
         {#each live as l (l.code)}
           <div class="lk">
-            <span class="ln"><b>{l.packName}</b><span>{l.uses} из {l.maxUses} мест · {leftText(l.expiresAt)}{l.world ? ' · в мир' : ''}</span></span>
+            <span class="ln"><b>{l.worldName ? `«${l.worldName}» · ${l.packName}` : l.packName}</b><span>{l.uses} из {l.maxUses} мест · {leftText(l.expiresAt)}{l.world ? ' · в мир' : ''}{l.waiting ? ` · ждут мир: ${l.waiting}` : ''}</span></span>
             <button class="btn sm glass fx tight" onclick={() => copy(l.url)} aria-label="Скопировать ссылку {l.packName}"><Icon name="copy" size={14} /></button>
             <button class="btn sm glass fx tight" onclick={() => revoke(l)}>Отозвать</button>
           </div>
@@ -143,6 +185,13 @@
     display: grid;
     gap: 8px;
   }
+  .inc {
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+  .inc.warn {
+    color: var(--ink-3);
+  }
   .seg {
     display: inline-grid;
     grid-auto-flow: column;
@@ -161,6 +210,8 @@
     color: var(--ink-2, var(--ink));
     font: inherit;
     font-weight: 600;
+    text-align: center;
+    justify-content: center;
     cursor: pointer;
   }
   .seg button.on {

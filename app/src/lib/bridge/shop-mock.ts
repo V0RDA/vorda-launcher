@@ -111,6 +111,14 @@ function charge(cost: number, kind: S.WalletEntry['kind'], note: string, wish?: 
   st.paid -= cost - fromBonus;
   st.history = [{ id: 'h' + Date.now(), amount: -cost, bonus: -fromBonus, kind, note, at: Date.now() }, ...st.history].slice(0, 50);
 }
+/** Списание из общего кошелька мока для других моков (Ателье игроков); null — не хватает, баланс не тронут. */
+export function mockWalletSpend(cost: number, note: string, wish?: number): number | null {
+  if (spendableFor(cost, wish) < cost) return null;
+  charge(cost, 'cosmetic', note, wish);
+  commit();
+  return total();
+}
+export const mockWalletTotal = () => total();
 function credit(paid: number, bonus: number, kind: S.WalletEntry['kind'], note: string) {
   st.paid += paid;
   st.bonus += bonus;

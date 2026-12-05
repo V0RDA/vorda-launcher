@@ -2,6 +2,7 @@
 //! и ретранслятор VORDA Link (playvorda.ru:25600), который даёт миру публичный адрес.
 
 use super::{
+    direct,
     join::{self, JoinTarget},
     nexus,
 };
@@ -304,6 +305,14 @@ impl RelayTicket {
         &self.0
     }
 
+    /// Сколько друзей пускает мир (число «f<N>» в пропуске; старый пропуск без числа — 2, как у ретранслятора).
+    pub(crate) fn friends(&self) -> usize {
+        self.0
+            .split('.')
+            .find_map(|part| part.strip_prefix('f').filter(|n| (1..=2).contains(&n.len())).and_then(|n| n.parse().ok()))
+            .map_or(2, |n: usize| n.min(12))
+    }
+
     /// Разбирает ответ POST /api/link/ticket. Узел и порт обязаны быть ретранслятором VORDA.
     pub fn parse(reply: &Value) -> Res<Self> {
         if reply.get("host").and_then(Value::as_str) != Some(PUBLIC_HOST)
@@ -347,6 +356,8 @@ type Sockets = (TcpStream, TcpStream);
 struct Active {
     open: AtomicBool,
     forwards: Mutex<HashMap<String, Option<Sockets>>>,
+    /// 05.12: лимит друзей — общий для ретранслятора и прямого пути (link/direct.rs).
+    gate: Arc<direct::Gate>,
 }
 
 impl Active {
@@ -392,6 +403,9 @@ pub struct RelaySession {
     company: Option<Value>,
     /// Адрес ретранслятора — для пакетов мира компании (отдельные соединения к тому же узлу).
     relay: SocketAddr,
+    /// 05.12: прямой путь к гостям (QUIC), ретранслятор — встреча и запасной путь. Живёт, пока открыт мир:
+    /// Drop закрывает прямые соединения.
+    _direct: direct::HostDirect,
 }
 
 /// Сообщения ретранслятора о мире компании (members, changing, handed, alone, rebase, ready, error) — в link/world.
@@ -566,12 +580,18 @@ impl RelaySession {
         control.set_nodelay(true).map_err(|_| SETUP)?;
         control.set_read_timeout(Some(HANDSHAKE_POLL)).map_err(|_| SETUP)?;
         control.set_write_timeout(Some(Duration::from_secs(3))).map_err(|_| SETUP)?;
-        // Старый ретранслятор поля bedrock/mc не знает и просто их не читает — мир откроется как обычно.
-        let hello = match (crossplay, &world) {
+        // Старый ретранслятор поля bedrock/mc/direct не знает и просто их не читает — мир откроется как обычно.
+        let mut hello = match (crossplay, &world) {
             (_, Some(world)) => json!({ "t": "host", "ticket": ticket.0, "world": world }),
             (Some(minecraft), None) => json!({ "t": "host", "ticket": ticket.0, "bedrock": true, "mc": minecraft }),
             (None, None) => json!({ "t": "host", "ticket": ticket.0 }),
         };
+        // 05.12: этот лаунчер умеет прямой путь (link/direct.rs) — ретранслятор будет сводить с ним гостей.
+        if direct::available() {
+            hello["direct"] = json!(1);
+        }
+        // Мир компании: лимит держит ретранслятор (у мира свой, бывает больше, чем в пропуске хоста).
+        let gate = direct::Gate::new(if world.is_some() { 12 } else { ticket.friends() });
         send(&mut control, hello)
             .map_err(|_| "VORDA Link не принял запрос на открытие мира.")?;
         let read_socket = control.try_clone().map_err(|_| "Соединение VORDA Link недоступно.")?;
@@ -617,9 +637,17 @@ impl RelaySession {
         };
         // Дальше поток управления спит в чтении; закрытие сессии будит его через shutdown.
         control.set_read_timeout(Some(IDLE_READ)).map_err(|_| SETUP)?;
-        let active = Arc::new(Active { open: AtomicBool::new(true), forwards: Mutex::new(HashMap::new()) });
+        let active = Arc::new(Active { open: AtomicBool::new(true), forwards: Mutex::new(HashMap::new()), gate: Arc::clone(&gate) });
         let worker = Arc::clone(&active);
         let mut write_socket = control.try_clone().map_err(|_| "Соединение VORDA Link недоступно.")?;
+        let on_full = Arc::new(Mutex::new(on_full));
+        let full = Arc::clone(&on_full);
+        let direct = direct::HostDirect::new(
+            local_port,
+            gate,
+            Box::new(move |friends| (full.lock().unwrap_or_else(PoisonError::into_inner))(friends)),
+        );
+        let peers = direct.handle();
         thread::Builder::new()
             .name("vorda-link-control".into())
             .spawn(move || {
@@ -648,9 +676,16 @@ impl RelaySession {
                             if let Some(friends) =
                                 message.get("friends").and_then(Value::as_u64).filter(|value| *value <= 12)
                             {
-                                on_full(friends as u8);
+                                (on_full.lock().unwrap_or_else(PoisonError::into_inner))(friends as u8);
                             }
                         }
+                        // 05.12, прямой путь: гость хочет напрямую / адрес гостя для пробива NAT.
+                        Some("peer") => {
+                            if let Ok(mut stream) = write_socket.try_clone() {
+                                peers.peer(&message, address.ip(), Box::new(move |line| send(&mut stream, line).is_ok()));
+                            }
+                        }
+                        Some("punch") => peers.punch(&message),
                         Some("error") => {
                             match &on_company {
                                 Some(on_company) => on_company(message),
@@ -672,7 +707,7 @@ impl RelaySession {
                 let _ = write_socket.shutdown(Shutdown::Both);
             })
             .map_err(|_| "Не удалось запустить соединение VORDA Link.")?;
-        Ok(Self { target, control, active, bedrock, company, relay: address })
+        Ok(Self { target, control, active, bedrock, company, relay: address, _direct: direct })
     }
 }
 
@@ -781,6 +816,18 @@ fn pipe(active: &Active, address: SocketAddr, local_port: u16, id: &str) -> io::
     relay.set_write_timeout(None)?;
     game.set_nodelay(true)?;
     relay.set_nodelay(true)?;
+    // 05.12: вход в игру занимает место друга — общий счёт с прямым путём; мест нет — «Мир полон» самому гостю.
+    let _slot = match direct::gate_relay(&active.gate, &mut relay)? {
+        Ok((first, slot)) => {
+            game.write_all(&first)?;
+            slot
+        }
+        Err(full) => {
+            let _ = relay.write_all(&full);
+            let _ = relay.shutdown(Shutdown::Write);
+            return Ok(());
+        }
+    };
     let mut game_writer = game.try_clone()?;
     let mut relay_reader = relay.try_clone()?;
     thread::scope(|scope| {
@@ -1043,7 +1090,7 @@ mod tests {
             control.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut lines = BufReader::new(control.try_clone().unwrap());
             let mut pending = Vec::new();
-            assert_eq!(line(&mut lines, &mut pending).unwrap().unwrap(), json!({ "t": "host", "ticket": secret }));
+            assert_eq!(line(&mut lines, &mut pending).unwrap().unwrap(), json!({ "t": "host", "ticket": secret, "direct": 1 }));
             send(&mut control, json!({ "t": "ping" })).unwrap();
             assert_eq!(line(&mut lines, &mut pending).unwrap().unwrap(), json!({ "t": "pong" }));
             send(&mut control, json!({ "t": "ready", "port": 25690 })).unwrap();
@@ -1107,7 +1154,7 @@ mod tests {
                 let mut pending = Vec::new();
                 assert_eq!(
                     line(&mut lines, &mut pending).unwrap().unwrap(),
-                    json!({ "t": "host", "ticket": secret, "bedrock": true, "mc": BEDROCK_JAVA })
+                    json!({ "t": "host", "ticket": secret, "bedrock": true, "mc": BEDROCK_JAVA, "direct": 1 })
                 );
                 send(&mut control, json!({ "t": "ready", "port": 25692, "bedrock": offered })).unwrap();
                 let mut byte = [0];

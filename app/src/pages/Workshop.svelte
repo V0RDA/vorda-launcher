@@ -40,6 +40,9 @@
   // монетизация 27.11: наборы «образ целиком» и подарок другу (docs/handoff/monetization.md)
   import Bundles from '$lib/workshop/Bundles.svelte';
   import { gift } from '$lib/state/gifts.svelte';
+  import Atelier from '$lib/atelier/Atelier.svelte';
+  import { atelierItems } from '$lib/atelier/render';
+  import type { AtelierOwned } from '$lib/bridge';
 
   /* ---------- Данные ---------- */
   let file = $state<CatalogFile | null>(null);
@@ -63,11 +66,29 @@
   let graffiti = $state.raw<GraffitiFile | null>(null);
   void fetch('/graffiti/catalog.json').then((r) => (r.ok ? r.json() : null)).then((g) => (graffiti = g as GraffitiFile | null)).catch(() => undefined);
 
-  const items = $derived(file ? [...buildItems(file, showcase, streakBest), ...(graffiti ? buildGraffiti(graffiti, showcase) : [])] : []);
+  // «Ателье игроков»: купленные и свои одобренные плащи — обычными вещами (надеть, «Моё», образ, мод)
+  let atelierOwned = $state.raw<AtelierOwned[]>([]);
+  async function loadAtelier() {
+    atelierOwned = await call('atelier_owned').catch(() => atelierOwned);
+  }
+  void loadAtelier();
+  // «Надеть» сразу после покупки: список купленного мог ещё не догрузиться — дождаться и надеть
+  async function wearAtelier(id: string) {
+    let it = byKey.get('cape:' + id);
+    if (!it) {
+      await loadAtelier();
+      it = items.find((x) => x.key === 'cape:' + id);
+    }
+    if (!it) return void toasts.error('Не получилось надеть', 'Плащ ещё не пришёл с сайта — открой «Моё» через минуту.');
+    atelierCape = null;
+    pick(it);
+  }
+  const items = $derived(file ? [...buildItems(file, showcase, streakBest), ...(graffiti ? buildGraffiti(graffiti, showcase) : []), ...atelierItems(atelierOwned)] : []);
   const byKey = $derived(new Map(items.map((i) => [i.key, i])));
   // крылья без своей модели мода (Радужные, Пустоты) — перекрашенная модель той же формы (workshop/procWings.ts)
   const allModels = $derived(withProcWings(models, items));
-  const exists = (k: string) => byKey.has(k);
+  // работа Ателье может прийти позже каталога — не выкидывать её из сохранённого образа (владение проверяет onlyOwned)
+  const exists = (k: string) => byKey.has(k) || /^cape:atelier-[0-9a-f]{10}$/.test(k);
   const owns = (k: string) => byKey.get(k)?.owned ?? false;
   const shopOpen = $derived(!!showcase?.shop);
 
@@ -420,7 +441,9 @@
   let allChips = $state(false);
   const wornSlots = $derived(LOOK_SLOTS.filter((sl) => look[sl] !== 'none'));
   const capeItem = $derived(look.cape !== 'none' ? byKey.get('cape:' + look.cape) : null);
-  const cape = $derived(capeItem ? capeTexture(capeItem.m, capeItem.p) : null);
+  // Ателье рисует плащ прямо на манекене (atelierCape) — поверх надетого, пока открыта вкладка
+  let atelierCape = $state<string | null>(null);
+  const cape = $derived(atelierCape ?? (capeItem ? (capeItem.tex ?? capeTexture(capeItem.m, capeItem.p)) : null));
   const worn = $derived(Object.fromEntries(LOOK_SLOTS.filter((s) => s !== 'cape').map((s) => [s, look[s] !== 'none' ? (byKey.get(`${s}:${look[s]}`) ?? null) : null])));
   const emoteItem = $derived(byKey.get('emote:' + look.emote));
   const scene = $derived(SCENES[byKey.get('scene:' + look.scene)?.m ?? 'studio'] ?? SCENES.studio);
@@ -444,7 +467,7 @@
       <div class="floor" aria-hidden="true"></div>
       {#key celebrate}{#if celebrate && opened}<RarityReveal tier={opened.tier} name={opened.name} />{:else if celebrate}<div class="confetti" aria-hidden="true">{#each Array(24) as _, k (k)}<i style:--k={k}></i>{/each}</div>{/if}{/key}
       <div class="fig" bind:this={figEl} style:transform={fitY ? `translateY(${fitY}px)` : null}>
-        <GlMannequin {skin} slim={look.model === 'slim'} {px} {yaw} items={worn} models={allModels} {cape} capeItem={capeItem ?? null} move={anim === 'walk' ? { id: 'walk', sub: '' } : playing && emoteItem ? { id: emoteItem.id, sub: emoteItem.sub } : null} still={!perf.rich} skinplus={spView} clip={playing && emoteItem ? (clips[emoteItem.id] ?? null) : null} rate={speed} paused={paused} seek={scrub} fx={fxOn} ghost={onlyItem} />
+        <GlMannequin {skin} slim={look.model === 'slim'} {px} {yaw} items={worn} models={allModels} {cape} capeItem={atelierCape ? null : (capeItem ?? null)} move={anim === 'walk' ? { id: 'walk', sub: '' } : playing && emoteItem ? { id: emoteItem.id, sub: emoteItem.sub } : null} still={!perf.rich} skinplus={spView} clip={playing && emoteItem ? (clips[emoteItem.id] ?? null) : null} rate={speed} paused={paused} seek={scrub} fx={fxOn} ghost={onlyItem} />
       </div>
 
       <!-- плашки надетого и переключатель анимации — одна строка: плашки переносятся, после трёх — «+N»,
@@ -454,7 +477,7 @@
           {#each wornSlots.slice(0, allChips ? wornSlots.length : CHIPS) as s (s)}
             {@const it = byKey.get(`${s}:${look[s]}`)}
             <span class="wchip" class:try={it && !it.owned} style:--rc={it ? RARITY[it.rarity].color : 'var(--ink-3)'}>
-              <span class="muted">{SLOT_NAME[s]}</span><span class="wname">{it?.name ?? look[s]}</span>
+              <span class="muted">{SLOT_NAME[s]}</span><span class="wname">{it?.name ?? (String(look[s]).startsWith('atelier-') ? 'Работа из Ателье' : look[s])}</span>
               <button class="ibtn tiny" aria-label="Снять: {it?.name ?? s}" onclick={(e) => (e.stopPropagation(), takeOff(s))}><Icon name="x" size={12} /></button>
             </span>
           {/each}
@@ -566,12 +589,12 @@
     <nav class="tabs scroll" aria-label="Разделы Мастерской" bind:this={tabsEl} use:dragScroll>
       {#each TABS as t (t.id)}
         <button class="tab fx" class:on={f.tab === t.id} aria-pressed={f.tab === t.id} onclick={() => setTab(t.id)}>
-          <Icon name={t.icon} size={18} /><span>{t.label}</span>{#if file}<small>{counts[t.id]}</small>{/if}
+          <Icon name={t.icon} size={18} /><span>{t.label}</span>{#if file && t.id !== 'atelier'}<small>{counts[t.id]}</small>{/if}
         </button>
       {/each}
     </nav>
 
-    {#if f.tab !== 'looks' && f.tab !== 'skin'}
+    {#if f.tab !== 'looks' && f.tab !== 'skin' && f.tab !== 'atelier'}
       <div class="fbar">
         <label class="search">
           <Icon name="search" size={16} />
@@ -600,6 +623,12 @@
       </div>
     {/if}
 
+    {#if f.tab === 'atelier'}
+      <div class="grid scroll atelier">
+        <Atelier onpreview={(t) => (atelierCape = t)} onturn={(y) => (yaw = y)} onowned={() => void loadAtelier()} onshort={(n) => openWallet('topup', n)}
+          onwear={(id) => void wearAtelier(id)} />
+      </div>
+    {:else}
     <div class="grid scroll" use:dragScroll>
       {#if !file}
         {#each Array(12) as _, k (k)}<div class="skel"></div>{/each}
@@ -649,6 +678,7 @@
         {#if list.length > shown}<div class="more" bind:this={more}>Ещё {list.length - shown}…</div>{/if}
       {/if}
     </div>
+    {/if}
   </section>
 </div>
 

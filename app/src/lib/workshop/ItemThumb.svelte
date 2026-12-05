@@ -109,7 +109,7 @@
   {:else if item.slot === 'skin'}
     <span class="skin" style:background-image="url({skinUrl(item)})" style:--s="{size / 8 / 1.6}px"></span>
   {:else if item.slot === 'cape'}
-    <span class="cape" style:background-image="url({capeTexture(item.m, item.p)})" style:--s="{size / 18}px"></span>
+    <span class="cape" style:background-image="url({item.tex ?? capeTexture(item.m, item.p)})" style:--s="{size / 18}px"></span>
   {:else if wing}
     <svg viewBox="0 0 100 60" class="wing" style:--w1={wing.pal[0]} style:--w2={wing.pal[1]}>
       <g transform="translate(50 6)">

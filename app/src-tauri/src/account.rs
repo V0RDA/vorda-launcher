@@ -144,8 +144,12 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         // «Приглашение по ссылке» (docs/features/invite-link.md) и «Путеводитель» (docs/features/guide.md).
         // Методы строго (аудит R2-11): создать или свои — GET/POST; приглашение — GET/DELETE; принять — POST.
         ["invite-links"] => read || method == "POST",
+        // «Играть со мной» (docs/handoff/play-link.md): подхватить приглашение после установки (страница ссылки
+        // запомнила его для этого IP) и «Напомнить, когда откроет» — ждать мир друга / не ждать.
+        ["invite-links", "handoff"] => method == "POST",
         ["invite-links", code] => (read || method == "DELETE") && valid_invite_code(code),
         ["invite-links", code, "redeem"] => method == "POST" && valid_invite_code(code),
+        ["invite-links", code, "wait"] => (method == "POST" || method == "DELETE") && valid_invite_code(code),
         ["presence", id] => read && seg_ok(id, 150),
         ["guide"] => write,
         ["guide", key] => read && key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -174,6 +178,11 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         ["museum", "media", id, "like" | "report" | "moderate" | "view"] => crate::museum::ENABLED && write && id.len() == 22 && seg_ok(id, 22),
         ["museum", id] => crate::museum::ENABLED && any && id.len() == 22 && seg_ok(id, 22),
         ["museum", id, "like" | "report" | "moderate" | "view"] => crate::museum::ENABLED && write && id.len() == 22 && seg_ok(id, 22),
+        // «Ателье игроков» (site/lib/atelier.mjs, docs/handoff/atelier.md): лента и отправка, правила, свои, купленные;
+        // покупка, лайк, отзыв — по id работы (10 hex). Модерация и журнал продаж — только админка сайта.
+        ["atelier"] => read || method == "POST",
+        ["atelier", "rules" | "mine" | "owned"] => read,
+        ["atelier", id, "buy" | "like" | "withdraw"] => method == "POST" && id.len() == 10 && id.bytes().all(|b| b.is_ascii_hexdigit()),
         ["cf", "search" | "files" | "mods"] => read,
         ["cf", "mod" | "modfiles", id] => read && id.bytes().all(|b| b.is_ascii_digit()) && id.len() <= 12,
         ["mr", "search" | "files"] => read,
@@ -281,7 +290,8 @@ fn body_limit(route: &str) -> usize {
         "profile/avatar" => 320 * 1024,
         // Баннер профиля 4:1 (site/lib/banners.mjs): PNG до 800 КБ — в base64 ~1,07 МБ.
         "profile/banner" => 1100 * 1024,
-        "invite-links" => 24 * 1024,
+        // рецепт своей сборки — до 400 модов (путь, SHA-1, проект, отпечаток) + шейдеры и ресурспаки: до ~90 КБ
+        "invite-links" => 96 * 1024,
         "guide" => 600 * 1024,
         r if r.starts_with("guide/") && r.ends_with("/next") => 200 * 1024,
         "museum" => 410 * 1024,
@@ -821,7 +831,10 @@ mod tests {
         assert!(!route_allowed("GET", "invite-links/..%2Ffriends"));
         assert!(route_allowed("GET", "presence/u_123") && !route_allowed("POST", "presence/u_123"));
         assert!(route_allowed("GET", "cosmetics/rights") && !route_allowed("POST", "cosmetics/rights"));
-        assert_eq!(body_limit("invite-links"), 24 * 1024);
+        assert_eq!(body_limit("invite-links"), 96 * 1024);
+        assert!(route_allowed("POST", "invite-links/handoff") && !route_allowed("GET", "invite-links/handoff") && !route_allowed("DELETE", "invite-links/handoff"));
+        assert!(route_allowed("POST", "invite-links/Kx7Pq2mWa9/wait") && route_allowed("DELETE", "invite-links/Kx7Pq2mWa9/wait"));
+        assert!(!route_allowed("GET", "invite-links/Kx7Pq2mWa9/wait") && !route_allowed("POST", "invite-links/short/wait") && !route_allowed("POST", "invite-links/handoff/wait"));
         let key = "a".repeat(64);
         assert!(route_allowed("POST", "guide") && route_allowed("GET", &format!("guide/{key}")) && route_allowed("POST", &format!("guide/{key}/next")));
         assert!(!route_allowed("GET", "guide") && !route_allowed("GET", "guide/xyz"));
@@ -831,6 +844,11 @@ mod tests {
         assert!(route_allowed("GET", "feed?kind=clip&limit=20&before=2026-12-04T10%3A00%3A00.000Z") && route_allowed("POST", "feed/react"));
         assert!(route_allowed("POST", "invites/ask") && route_allowed("DELETE", "invites/ask") && !route_allowed("GET", "invites/ask"));
         assert!(!route_allowed("POST", "feed") && !route_allowed("GET", "feed/react") && !route_allowed("GET", "feed/x"));
+        // Ателье: игроку — лента, отправка, свои, покупка; модерация и журнал продаж — нет
+        assert!(route_allowed("GET", "atelier?sort=week&kind=cape&offset=24") && route_allowed("POST", "atelier") && route_allowed("GET", "atelier/owned"));
+        assert!(route_allowed("POST", "atelier/a1b2c3d4e5/buy") && route_allowed("POST", "atelier/a1b2c3d4e5/like"));
+        assert!(!route_allowed("POST", "atelier/a1b2c3d4e5/moderate") && !route_allowed("GET", "atelier/admin") && !route_allowed("GET", "atelier/admin/sales"));
+        assert!(!route_allowed("POST", "atelier/zz/buy") && !route_allowed("GET", "atelier/a1b2c3d4e5/buy") && !route_allowed("DELETE", "atelier"));
         let friends = serde_json::json!({"items": [
             {"nickname": "Old_one", "status": "accepted", "last_seen": "2026-11-01T00:00:00Z"},
             {"nickname": "Fresh", "mc_name": "FreshMC", "status": "accepted", "last_seen": "2026-11-19T00:00:00Z"},
