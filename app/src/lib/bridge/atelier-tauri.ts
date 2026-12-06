@@ -20,7 +20,8 @@ export function atelierTauri(api: Api): Handlers {
   return {
     async atelier_rules() {
       const r = await api<AtelierRules>('GET', 'atelier/rules').catch(() => null);
-      return r && r.status < 300 && Array.isArray(r.data?.prices) ? r.data : ATELIER_DEFAULTS;
+      // сайт старше 06.12 не знает price (тогда цены были списком) — границы берём свои, сайт всё равно проверит
+      return r && r.status < 300 && Array.isArray(r.data?.prices) ? { ...ATELIER_DEFAULTS, ...r.data, price: r.data.price ?? ATELIER_DEFAULTS.price } : ATELIER_DEFAULTS;
     },
     async atelier_feed({ sort, kind = '', offset = 0 }) {
       const qs = `?sort=${sort}${kind ? '&kind=' + kind : ''}${offset ? '&offset=' + Math.max(0, Math.floor(offset)) : ''}`;

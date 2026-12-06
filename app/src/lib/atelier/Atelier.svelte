@@ -1,6 +1,6 @@
 <script lang="ts">
   // «Ателье игроков» (Мастерская → Ателье, концепт docs/concepts-04-12/launcher.html): игрок рисует плащ 10×16 или
-  // граффити 16×16 — плащ сразу на манекене Мастерской слева; отправляет на проверку с названием и ценой из правил сайта;
+  // граффити 16×16 — плащ сразу на манекене Мастерской слева; отправляет на проверку с названием и своей ценой (границы — из правил сайта);
   // в ленте — работы игроков: клик примеряет на себя, «Купить» — то же окно оплаты с бонусными, что у всех покупок.
   // Автор получает долю с каждой продажи (сайт: site/lib/atelier.mjs). Логика холста — grid.ts (тесты рядом).
   import { onMount } from 'svelte';
@@ -240,16 +240,14 @@
   const problem = $derived(pictureProblem(px));
   const nameOk = $derived(name.trim().length >= rules.limits.nameMin);
   const blocked = $derived(mine ? (mine.left.pending <= 0 ? `На проверке уже ${rules.limits.pending} работы — дождись ответа.` : mine.left.today <= 0 ? 'Сегодня отправок больше нет — возвращайся завтра.' : null) : null);
-  const priceOk = $derived(rules.prices.includes(price));
-  $effect(() => {
-    if (!priceOk && rules.prices.length) price = rules.prices[Math.min(1, rules.prices.length - 1)];
-  });
+  // цену автор назначает сам: целое число вордов в границах сайта (сайт проверяет ещё раз); 40 / 60 / 90 — подсказки
+  const priceOk = $derived(Number.isInteger(price) && price >= rules.price.min && price <= rules.price.max);
   async function loadMine() {
     mine = await call('atelier_mine').catch(() => mine);
   }
   void loadMine();
   async function submit() {
-    if (sending || problem || !nameOk || blocked) return;
+    if (sending || problem || !nameOk || !priceOk || blocked) return;
     sending = true;
     try {
       mine = await call('atelier_submit', { kind, name: name.trim(), price, pixels: px.slice() });
@@ -450,23 +448,27 @@
           <input class="input" bind:value={name} maxlength={rules.limits.nameMax} placeholder="Например, «Рассвет над Краем»" />
         </label>
         <div class="field">
-          <span class="lbl">Цена</span>
-          <div class="seg">
-            {#each rules.prices as p (p)}<button class:on={price === p} aria-pressed={price === p} onclick={() => (price = p)}>{p}</button>{/each}
+          <span class="lbl">Цена, ворды</span>
+          <div class="pricebox">
+            <input class="input price" type="number" inputmode="numeric" min={rules.price.min} max={rules.price.max} step="1" bind:value={price} aria-invalid={!priceOk} aria-label="Цена в вордах, от {rules.price.min} до {rules.price.max}" />
+            <div class="seg" title="Частые цены">
+              {#each rules.prices as p (p)}<button class:on={price === p} aria-pressed={price === p} onclick={() => (price = p)}>{p}</button>{/each}
+            </div>
           </div>
         </div>
         <div class="field earn">
           <span class="lbl">Тебе с продажи</span>
-          <span class="sum"><VordMark size={18} /><b>{royalty(price, rules.share)}</b><span class="muted">· {rules.share}%{rules.royaltyKind === 'bonus' ? ' бонусными' : ''}</span></span>
+          <span class="sum"><VordMark size={18} /><b>{priceOk ? royalty(price, rules.share) : '—'}</b><span class="muted">· {rules.share}%</span></span>
         </div>
       </div>
       <div class="row go">
-        <button class="btn primary" disabled={sending || !!problem || !nameOk || !!blocked} onclick={submit}>
+        <button class="btn primary" disabled={sending || !!problem || !nameOk || !priceOk || !!blocked} onclick={submit}>
           <Icon name="shield" size={17} />{sending ? 'Отправляем…' : 'Отправить на проверку'}
         </button>
         <span class="muted small tip">
           {#if problem}{problem}
           {:else if !nameOk}Придумай название — от {rules.limits.nameMin} символов.
+          {:else if !priceOk}Цена — целое число вордов от {rules.price.min} до {rules.price.max}.
           {:else if blocked}{blocked}
           {:else}Проверка — до 24 часов. Нельзя: чужие работы, логотипы брендов, мат, 18+.{#if mine} Сегодня можно ещё {mine.left.today}.{/if}{/if}
         </span>
@@ -524,7 +526,7 @@
       <div class="row">
         <h3>Мой прилавок</h3>
         <span class="grow"></span>
-        {#if mine}<span class="muted small">заработано за неделю: <b class="ink"><VordMark size={13} /> {mine.earnedWeek}</b>{rules.royaltyKind === 'bonus' ? ' бонусными' : ''}</span>{/if}
+        {#if mine}<span class="muted small">заработано за неделю: <b class="ink"><VordMark size={13} /> {mine.earnedWeek}</b></span>{/if}
       </div>
       {#if !mine}
         {#each Array(3) as _, k (k)}<div class="skel line"></div>{/each}
@@ -547,14 +549,14 @@
           </div>
         {/each}
       {/if}
-      <p class="muted small">Одобренная работа сразу твоя: её можно надеть в «Плащи» или «Моё». Доля с продаж приходит на баланс вордов{rules.royaltyKind === 'bonus' ? ' бонусными — ими можно оплатить до половины любой покупки' : ''}.</p>
+      <p class="muted small">Одобренная работа сразу твоя: её можно надеть в «Плащи» или «Моё». Доля с продаж — {rules.share}% цены — приходит вордами на баланс VORDA, теми же, какими платил покупатель: обычными или бонусными. Если работа снята за нарушение, ворды не возвращаются.</p>
     </section>
   {/if}
 </div>
 
 {#if buying}
   {@const w = buying}
-  <PayConfirm title="Работа из Ателье" name={w.name} sub="Автор — {w.author.nickname}. {rules.share}% цены получит автор." icon="cape" cost={w.price} payLabel="Купить" onpay={pay} onclose={() => (buying = null)}>
+  <PayConfirm title="Работа из Ателье" name={w.name} sub="Автор — {w.author.nickname}, ему {rules.share}% цены. Если работу снимут за нарушение, ворды не возвращаются." icon="cape" cost={w.price} payLabel="Купить" onpay={pay} onclose={() => (buying = null)}>
     <img alt="" class="pix paythumb" class:g={w.kind === 'graffiti'} src={thumb(w.pixels, w.kind)} />
   </PayConfirm>
 {/if}
@@ -809,6 +811,18 @@
   .field .input {
     height: 40px;
     min-width: 220px;
+  }
+  .pricebox {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .field .input.price {
+    min-width: 0;
+    width: 88px;
+  }
+  .input.price[aria-invalid='true'] {
+    box-shadow: inset 0 0 0 1px var(--bad);
   }
   .earn .sum {
     display: inline-flex;

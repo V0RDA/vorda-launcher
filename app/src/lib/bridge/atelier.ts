@@ -1,16 +1,18 @@
 // «Ателье игроков» (Мастерская → Ателье): игрок рисует плащ или граффити, отправляет на проверку, продаёт работы в ленте.
 // Отдельный файл, как quests2.ts: Commands расширяет AtelierCommands. Всё решает сайт (site/lib/atelier.mjs): лимиты,
-// проверка названия, цены, покупка с правилом 50 % бонусными, доля автора. Пиксели: 0xRRGGBB, -1 — прозрачно.
+// проверка названия, цены, покупка с правилом 50 % бонусными, доля автора (теми же вордами, какими платил покупатель). Пиксели: 0xRRGGBB, -1 — прозрачно.
 
 export type AtelierKind = 'cape' | 'graffiti';
 export type AtelierStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'removed';
 export interface AtelierRules {
   kinds: Record<AtelierKind, { w: number; h: number; alpha: boolean; title: string }>;
-  /** цены, из которых выбирает автор (ворды) */
+  /** цену автор назначает сам: целое число вордов в этих границах (проверяет и сайт) */
+  price: { min: number; max: number };
+  /** подсказки в поле цены (ворды) */
   prices: number[];
   /** доля автора, % */
   share: number;
-  /** чем приходит доля: bonus — бонусными, split — как платил покупатель */
+  /** чем приходит доля: split — теми же вордами, какими платил покупатель (обычные — обычными, бонусные — бонусными) */
   royaltyKind: 'bonus' | 'split';
   limits: { pending: number; daily: number; live: number; nameMin: number; nameMax: number };
 }
@@ -83,8 +85,9 @@ export interface AtelierCommands {
 /** Правила, пока сайт не ответил (те же, что в site/public/shared/atelier.mjs). */
 export const ATELIER_DEFAULTS: AtelierRules = {
   kinds: { cape: { w: 10, h: 16, alpha: false, title: 'Плащ' }, graffiti: { w: 16, h: 16, alpha: true, title: 'Граффити' } },
+  price: { min: 10, max: 500 },
   prices: [40, 60, 90],
   share: 50,
-  royaltyKind: 'bonus',
-  limits: { pending: 3, daily: 5, live: 40, nameMin: 3, nameMax: 28 },
+  royaltyKind: 'split',
+  limits: { pending: 3, daily: 10, live: 40, nameMin: 3, nameMax: 28 },
 };

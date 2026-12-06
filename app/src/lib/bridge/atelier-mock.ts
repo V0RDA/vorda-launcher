@@ -76,7 +76,8 @@ const mine: AtelierMineWork[] = [
   { id: 'bb22cc33dd', kind: 'cape', name: 'Северяне', price: 40, pixels: ART.check.map((p) => p ^ 0x203040), status: 'pending', reason: null, sales: 0, likes: 0, earned: 0, createdAt: '2026-12-05T09:00:00Z' },
   { id: 'cc33dd44ee', kind: 'cape', name: 'Свуш', price: 60, pixels: ART.stripes.map((p) => p ^ 0x102010), status: 'rejected', reason: 'Логотип или знак бренда: знак Nike по центру', sales: 0, likes: 0, earned: 0, createdAt: '2026-12-04T18:00:00Z' },
 ];
-const left = () => ({ pending: Math.max(0, 3 - mine.filter((w) => w.status === 'pending').length), today: Math.max(0, 5 - mine.filter((w) => Date.now() - Date.parse(w.createdAt) < 864e5).length) });
+const D = ATELIER_DEFAULTS.limits;
+const left = () => ({ pending: Math.max(0, D.pending - mine.filter((w) => w.status === 'pending').length), today: Math.max(0, D.daily - mine.filter((w) => Date.now() - Date.parse(w.createdAt) < 864e5).length) });
 const mineOut = (): AtelierMine => ({ items: mine.map((w) => ({ ...w })), earnedWeek: 214, left: left() });
 const wait = (ms = 220) => new Promise((r) => setTimeout(r, ms));
 
@@ -103,8 +104,10 @@ export const atelierMock: Handlers = {
   async atelier_submit({ kind, name, price, pixels }) {
     await wait(500);
     const l = left();
-    if (!l.pending) throw new Error('На проверке уже 3 работы — дождись ответа по ним.');
-    if (!l.today) throw new Error('За сутки — не больше 5 отправок. Возвращайся завтра.');
+    if (!l.pending) throw new Error(`На проверке уже ${D.pending} работы — дождись ответа по ним.`);
+    if (!l.today) throw new Error(`За сутки — не больше ${D.daily} отправок. Возвращайся завтра.`);
+    const { min, max } = ATELIER_DEFAULTS.price;
+    if (!Number.isInteger(price) || price < min || price > max) throw new Error(`Цена — целое число вордов от ${min} до ${max}.`);
     if (/nike|найк|adidas|адидас/i.test(name)) throw new Error('Без названий брендов и чужих игр — их рисунки нельзя продавать.');
     const key = pixels.join(',');
     if (feed.some((w) => w.pixels.join(',') === key)) throw new Error('Такая работа уже есть у другого автора — копии не принимаем.');
