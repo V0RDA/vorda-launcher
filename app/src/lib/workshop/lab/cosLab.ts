@@ -6,8 +6,9 @@ import { mount } from 'svelte';
 import CosLab from './CosLab.svelte';
 import Bench from './Bench.svelte';
 import SpLab from './SpLab.svelte';
+import PetCheck from './PetCheck.svelte';
 
 // ?row=bench — замер манекена (полный образ и танец), ?engine=gl — WebGL2-манекен
-// ?row=sp — Skin+ × вещи головы (SpLab)
+// ?row=sp — Skin+ × вещи головы (SpLab), ?row=pets — карточка питомца = примерка (PetCheck)
 const row = new URLSearchParams(location.search).get('row');
-mount(row === 'bench' ? Bench : row === 'sp' ? SpLab : CosLab, { target: document.getElementById('app')! });
+mount(row === 'bench' ? Bench : row === 'sp' ? SpLab : row === 'pets' ? PetCheck : CosLab, { target: document.getElementById('app')! });

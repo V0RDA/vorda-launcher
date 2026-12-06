@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asksOf, feedOf, siteMediaUrl } from '../bridge/friends';
+import { asksOf, cardsOf, feedOf, friendProfileOf, siteMediaUrl, wallOf } from '../bridge/friends';
 
 describe('лента друзей: разбор ответа сайта', () => {
   it('берёт известные виды, битые записи отбрасывает, курсор передаёт как есть', () => {
@@ -38,5 +38,28 @@ describe('лента друзей: разбор ответа сайта', () => 
       { fromName: 'NoId', createdAt: '2026-12-04T11:58:00Z', expiresAt: '2026-12-04T12:08:00Z' },
     ] } }, now);
     expect(a.map((x) => [x.from.id, x.from.nick, x.from.avatar])).toEqual([['u1', 'Meeky', 'knight']]);
+  });
+});
+
+describe('карточки и профиль друга (06.12): разбор ответа сайта', () => {
+  it('карточки: до 4 вещей и 3 значков, битые записи отброшены', () => {
+    const c = cardsOf({ data: { items: [{ id: 'u1', level: 14, worn: [{ slot: 'cape', id: 'x', name: 'Плащ', rarity: 'epic' }, { bad: 1 }], badges: [{ id: 'early', rarity: 'legendary' }, { id: 'BAD!' }], fav: { name: 'Immortal', hours: 10 } }, { nope: 1 }] } });
+    expect(c).toEqual([{ id: 'u1', level: 14, worn: [{ slot: 'cape', id: 'x', name: 'Плащ', rarity: 'epic' }], badges: [{ id: 'early', rarity: 'legendary' }], fav: { name: 'Immortal', hours: 10 } }]);
+    expect(cardsOf(null)).toEqual([]);
+  });
+  it('профиль: ник Minecraft только валидный, «вместе» и стена', () => {
+    const p = friendProfileOf({ data: { self: false, user: { id: 'u1', nickname: 'Lisa', avatar: 'fox', mcName: 'bad name!', since: '2026-01-01T00:00:00Z' }, level: { level: 5, levels: 30, season: 'Зима' }, worn: [], badges: { showcase: ['early'], items: [] }, packs: [{ id: 'imm', name: 'Immortal', hours: 3 }], totalHours: 3, challenges: [{ id: 'one-block', title: 'Один блок', rank: 'time', timeMs: 1000, me: { timeMs: 2000 } }], challengesDone: 1, together: { games: 2, last: '2026-12-05T00:00:00Z', pack: 'Immortal' }, wall: { canWrite: true } } });
+    expect(p?.user.mcName).toBeNull();
+    expect(p?.level?.level).toBe(5);
+    expect(p?.together?.games).toBe(2);
+    expect(p?.challenges[0].me?.timeMs).toBe(2000);
+    expect(p?.wall.canWrite).toBe(true);
+    expect(friendProfileOf({ data: { error: 'нет' } })).toBeNull();
+  });
+  it('стена: аватар — только сайт или встроенный', () => {
+    const w = wallOf({ data: { items: [{ id: 'c1', text: 'ну ты ****', at: '2026-12-06T10:00:00Z', author: 'Rude', avatar: '/avatars/fox.svg', mine: false, canDelete: false }, { id: 'c2', text: 'x', avatar: 'https://evil/x.png' }], total: 2, canWrite: false, why: 'friends' } });
+    expect(w.items.map((x) => x.avatar)).toEqual(['/avatars/fox.svg', '/avatars/traveler.svg']);
+    expect(w.why).toBe('friends');
+    expect(w.items[0].text).toBe('ну ты ****');
   });
 });

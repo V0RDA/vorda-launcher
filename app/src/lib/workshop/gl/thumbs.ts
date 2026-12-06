@@ -15,6 +15,9 @@ export interface ThumbJob {
   px: number;
   yaw: number;
   pitch: number;
+  /** поза питомца Bedrock (look.ts petStill) и его подъём — неподвижный кадр как в примерке */
+  petPose?: Float64Array | null;
+  petLift?: number;
   /** размер холста в CSS-пикселях */
   w: number;
   h: number;
@@ -103,6 +106,8 @@ async function pump() {
     f.yaw = j.yaw;
     f.pitch = j.pitch;
     f.live = false;
+    f.petPose = j.petPose ?? null;
+    f.petLift = j.petLift ?? 0;
     const world = s.update(f);
     const { f: vf, u } = gl.fxBuffer(0);
     writeShadow(vf, u, 0, s.defs.length);

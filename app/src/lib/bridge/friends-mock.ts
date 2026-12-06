@@ -31,13 +31,13 @@ export const MANY_FRIENDS: Friend[] = Array.from({ length: 118 }, (_, i): Friend
     lastSeen: presence === 'offline' ? t0 - Math.round((0.2 + r * 300) * H) : null,
   };
 });
-// ?mockFriends=2 — проверить экран, когда друзей мало (скриншот владельца 06.12: два друга не в сети)
-const FEW = typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('mockFriends')) || 0;
+// ?mockFriends=2 или localStorage vorda.mock.friends=2 — проверить экран, когда друзей мало (скриншот владельца 06.12: два друга не в сети)
+const FEW = typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('mockFriends') || localStorage.getItem('vorda.mock.friends')) || 0;
 export const ALL_FRIENDS: Friend[] = FEW ? [...FRIENDS, ...MANY_FRIENDS].filter((f) => f.presence === 'offline').slice(0, FEW) : [...FRIENDS, ...MANY_FRIENDS];
 
 const pick = <V>(a: V[], n: number) => a[n % a.length];
 const fr = (n: number) => {
-  const f = pick(ALL_FRIENDS.filter((x) => x.presence !== 'offline' || x.id.startsWith('m')), n);
+  const f = pick([...FRIENDS, ...MANY_FRIENDS].filter((x) => x.presence !== 'offline' || x.id.startsWith('m')), n);
   return { id: f.id, nick: f.nick, avatar: f.avatar, avatarUrl: null };
 };
 const ITEMS: [string, string, string, string][] = [['pet', 'wisp-frost', 'Морозный дух', 'legendary'], ['wings', 'shop-rainbow-wings', 'Радужные крылья', 'epic'], ['cape', 'shop-starfall', 'Звездопад', 'epic'], ['aura', 'shop-campfire-sparks', 'Искры костра', 'rare']];

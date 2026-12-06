@@ -65,7 +65,8 @@
   const atTop = $derived(visibleRange(off, scrollTop, 1, 0)[0]);
   // настоящий заголовок группы у самого верха (в зоне липкого) — липкий не нужен, иначе он закроет новую группу
   const headNear = $derived(rows[atTop]?.kind === 'head' || (rows[atTop + 1]?.kind === 'head' && off[atTop + 1] < scrollTop + 44));
-  const stick = $derived(scrollTop > 4 && !headNear ? sectionAt(rows, atTop) : null);
+  // ниже сетки («Найти компанию») липкий заголовок не нужен
+  const stick = $derived(scrollTop > 4 && !headNear && scrollTop < off[off.length - 1] - 44 ? sectionAt(rows, atTop) : null);
   const HINT: Record<Section, string> = { play: 'в мир друга — только по его приглашению', on: '«Играть со мной» — позовёт в твою игру', off: '' };
   const chips = $derived([
     { id: 'all', name: 'Все', n: friends.length },

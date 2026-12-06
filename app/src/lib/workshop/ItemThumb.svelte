@@ -2,7 +2,8 @@
   // Миниатюра вещи для карточки: кубики для головы, тела и питомцев, текстура для плащей и скинов,
   // силуэт для крыльев, частицы для аур, градиент для фонов, значок с ритмом для движений.
   import Icon from '../icons/Icon.svelte';
-  import { bodyBoxes, earBoxes, faceBoxes, hairBoxes, hatBoxes, petBoxes, wingShape, withRarity, type Box } from './accessories';
+  import { untrack } from 'svelte';
+  import type { Box } from './accessories';
   import { capeTexture, SCENES } from './texture';
   import { palette } from './palettes';
   import { skinUrl } from './skins';
@@ -11,7 +12,13 @@
   import Aura from './Aura.svelte';
   import { inView } from './inView';
   import { type Clip } from './clip';
-  import { thumbOf, type VModel } from './vox';
+  import { loadModels, thumbOf, type VModel } from './vox';
+  import { loadPets, type PetsBundle } from './pets';
+  import { previewOf, SOLID } from './preview';
+  import { petStill, rigOf, WING_D } from './gl/look';
+  import { petBounds } from './gl/scene';
+  import { cancelThumb, requestThumb } from './gl/thumbs';
+  import { webgl2 } from './gl/GlMannequin.svelte';
   import { boxThumb, cached, cachedBoxThumb, cachedPoseThumb, enqueue, poseThumb, thumbPx, type PoseThumbArgs } from './thumbs';
   import { GRAFFITI_ATLAS, GRAFFITI_COLS, graffitiPos, type WItem } from './catalog';
   import { sceneStill } from '../backgrounds/still';
@@ -32,11 +39,29 @@
     };
   });
 
+  // Из чего рисовать — то же решение, что у примерки (preview.ts): питомец Bedrock, модель мода, коробки, SVG-крылья.
+  // Страница не дала модель (Путь, Battle Pass, подарки, наборы) — берём сами из общего кэша loadModels/loadPets,
+  // только когда карточка рядом с экраном: раньше там рисовались коробки вместо модели игры.
+  let ownModels = $state<Record<string, VModel> | null>(null);
+  let pets = $state<PetsBundle | null | undefined>(undefined);
+  $effect(() => {
+    if (!seen || !SOLID.has(item.slot)) return;
+    const needPets = item.slot === 'pet', needModels = !model;
+    untrack(() => {
+      if (needModels && !ownModels) void loadModels().then((m) => (ownModels = m));
+      if (needPets && pets === undefined) void loadPets().then((b) => (pets = b));
+    });
+  });
+  // питомец ждёт pets.json: иначе на миг мелькнула бы старая воксельная модель вместо модели Bedrock
+  const waiting = $derived(item.slot === 'pet' && pets === undefined);
+  const src = $derived(waiting ? null : previewOf(item, model ? { [item.key]: model } : ownModels, webgl2() ? (pets ?? null) : null));
+  const solidModel = $derived(src?.kind === 'model' ? src.model : null);
+
   // Миниатюра по модели мода (та же геометрия, что в игре) — рисуется в простое, пока показывается приближение
   let img = $state<string | null>(null);
   $effect(() => {
     // эффекты читают только пропсы, а состояние лишь пишут: иначе запись и чтение одного $state зацикливаются
-    const m = model;
+    const m = solidModel;
     if (!m) return void (img = null);
     if (!seen) return;
     // через общую очередь миниатюр (thumbs.ts): по одной модели за простой, а не пачкой в одном кадре.
@@ -56,19 +81,24 @@
   const HEAD: Box = { x: 0, y: -4, z: 0, w: 8, h: 8, d: 8, c: '#5a5f6e' };
   // кубики рисуются в корзине размера (thumbPx), как и модели: одна картинка на карточку, панель и окно покупки
   const S = $derived(thumbPx(size));
+  // основа под коробками (голова-манекен, торс) и кадр — по слоту, сами коробки — previewOf (как на манекене)
+  const BASE: Record<string, { base: Box[]; k: number; dy: number }> = {
+    hat: { base: [HEAD], k: 22, dy: 0.62 },
+    hair: { base: [HEAD], k: 20, dy: 0.6 },
+    face: { base: [HEAD], k: 16, dy: 0.62 },
+    ears: { base: [HEAD], k: 22, dy: 0.66 },
+    body: { base: [{ x: 0, y: 6, z: 0, w: 8, h: 12, d: 4, c: '#5a5f6e' }], k: 22, dy: 0.2 },
+    pet: { base: [], k: 14, dy: 0.72 },
+  };
   const boxes = $derived.by((): { list: Box[]; px: number; dy: number } | null => {
-    const { slot, m, p, sub } = item;
-    if (slot === 'hat') return { list: [HEAD, ...withRarity(hatBoxes(m, p), item.rarity, p)], px: S / 22, dy: 0.62 };
-    if (slot === 'hair') return { list: [HEAD, ...hairBoxes(m, p)], px: S / 20, dy: 0.6 };
-    if (slot === 'face') return { list: [HEAD, ...withRarity(faceBoxes(m, p), item.rarity, p, 'black')], px: S / 16, dy: 0.62 };
-    if (slot === 'ears') return { list: [HEAD, ...withRarity(earBoxes(m, p), item.rarity, p, 'grey')], px: S / 22, dy: 0.66 };
-    if (slot === 'body') return { list: [{ x: 0, y: 6, z: 0, w: 8, h: 12, d: 4, c: '#5a5f6e' }, ...withRarity(bodyBoxes(m, p, sub), item.rarity, p)], px: S / 22, dy: 0.2 };
-    if (slot === 'pet') return { list: withRarity(petBoxes(m, p, false), item.rarity, p, 'ginger'), px: S / 14, dy: 0.72 };
-    return null;
+    if (src?.kind !== 'boxes') return null;
+    const b = BASE[item.slot] ?? BASE.body;
+    return { list: [...b.base, ...src.boxes], px: S / b.k, dy: b.dy };
   });
-  const wing = $derived(item.slot === 'wings' ? { shape: wingShape(item.m, item.sub), pal: palette(item.p, 'white') } : null);
+  // крылья без модели мода — та же SVG-форма, что на манекене (gl/look.ts WING_D), а не общий силуэт
+  const wing = $derived(src?.kind === 'svgWings' ? { d: WING_D[src.shape], alpha: src.shape === 'insect' ? 0.7 : src.shape === 'crystal' ? 0.75 : 1, pal: palette(item.p, 'white') } : null);
   // движение (эмоция, танец) — последняя ветка разметки: всё, что не модель, не кубики и не текстура
-  const isMove = $derived(!model && !boxes && !['skin', 'cape', 'wings', 'scene', 'graffiti'].includes(item.slot) && !(item.slot === 'aura' && item.aura));
+  const isMove = $derived(!SOLID.has(item.slot) && !['skin', 'cape', 'scene', 'graffiti'].includes(item.slot) && !(item.slot === 'aura' && item.aura));
 
   // Граффити — клетка атласа мода 64 px; кратно 64 рисуется пиксель в пиксель, мельче — сглаженно
   const gpx = $derived(size >= 64 ? Math.floor(size / 64) * 64 : size);
@@ -78,7 +108,7 @@
   $effect(() => {
     const b = boxes;
     if (!seen) return;
-    if (!b || model) return;
+    if (!b) return;
     const key = item.key;
     const ready = cachedBoxThumb(key, S);
     boxImg = ready;
@@ -86,6 +116,27 @@
     let alive = true;
     void boxThumb(key, b.list, b.px, b.dy, S).then((u) => alive && (boxImg = u)).catch(() => undefined);
     return () => (alive = false);
+  });
+  // Питомец Bedrock — та же модель, текстура и поза покоя, что в примерке и в игре: общий WebGL2-контекст миниатюр
+  // (gl/thumbs.ts, кадр рисуется один раз и запоминается), питомец в середине карточки
+  let petCanvas = $state<HTMLCanvasElement>();
+  $effect(() => {
+    const t = petCanvas, sp = src?.kind === 'bedrock' && pets ? pets.species[pets.pets[item.id].species] : null;
+    if (!t || !sp || src?.kind !== 'bedrock') return;
+    const scale = sp.scale ?? 0.6, fit = petBounds(rigOf(sp)).size * scale;
+    requestThumb({
+      key: 'pet|' + item.id,
+      look: () => ({ slim: false, hideHat: false, parts: [], headBoxes: [], torsoBoxes: [], petBoxes: null, cape: false, pet: { rig: rigOf(sp), scale, fly: sp.kind !== 'ground' }, petVox: [], petFly: false, prop: null, fx: false, lod: 1, petOnly: true }),
+      tex: { pet: src.tex },
+      px: (S * 0.8) / Math.max(4, fit),
+      yaw: -24,
+      pitch: -8,
+      petPose: petStill(sp),
+      w: S,
+      h: S,
+      target: t,
+    });
+    return () => cancelThumb(t);
   });
   let poseImg = $state<string | null>(null);
   $effect(() => {
@@ -101,7 +152,11 @@
 </script>
 
 <span class="th" use:inView={() => (seen = true)} style:width="{size}px" style:height="{size}px" aria-hidden="true">
-  {#if img}
+  {#if src?.kind === 'bedrock'}
+    <canvas class="model" bind:this={petCanvas} style:width="{size}px" style:height="{size}px"></canvas>
+  {:else if waiting}
+    <!-- питомец: ждём pets.json (доли секунды) -->
+  {:else if img}
     <img class="model" src={img} alt="" width={size} height={size} />
   {:else if boxes}
     <!-- пока картинка рисуется в простое — пусто (доли секунды), без 3D-граней -->
@@ -111,11 +166,10 @@
   {:else if item.slot === 'cape'}
     <span class="cape" style:background-image="url({item.tex ?? capeTexture(item.m, item.p)})" style:--s="{size / 18}px"></span>
   {:else if wing}
-    <svg viewBox="0 0 100 60" class="wing" style:--w1={wing.pal[0]} style:--w2={wing.pal[1]}>
-      <g transform="translate(50 6)">
-        <path d="M0 6 C-20 -6 -46 -4 -48 4 L-38 12 L-46 20 L-30 24 L-36 34 L-14 34 L0 26 Z" />
-        <path d="M0 6 C20 -6 46 -4 48 4 L38 12 L46 20 L30 24 L36 34 L14 34 L0 26 Z" />
-      </g>
+    <svg viewBox="0 0 210 74" class="wing" style:--w1={wing.pal[0]} style:--w2={wing.pal[1]} style:--wa={wing.alpha}>
+      {#each [1, -1] as side (side)}
+        <g transform="translate(105 2) scale({side} 1)">{#each wing.d as d (d)}<path {d} />{/each}</g>
+      {/each}
     </svg>
   {:else if item.slot === 'aura' && item.aura}
     <!-- та же аура, что на персонаже: один кадр, при наведении — живая -->
@@ -182,8 +236,13 @@
   }
   .wing path {
     fill: var(--w1);
+    fill-opacity: var(--wa, 1);
     stroke: var(--w2);
-    stroke-width: 2;
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+  }
+  canvas.model {
+    display: block;
   }
   .aura {
     position: absolute;

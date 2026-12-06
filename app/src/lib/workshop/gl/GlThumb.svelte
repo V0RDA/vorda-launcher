@@ -5,7 +5,7 @@
   import Mannequin from '../Mannequin.svelte';
   import { webgl2 } from './GlMannequin.svelte';
   import { cancelThumb, requestThumb } from './thumbs';
-  import { faceTexture, lookOf, petSpeciesOf, wingPalette, wingTexture } from './look';
+  import { faceTexture, lookOf, petSpeciesOf, petStill, wingPalette, wingTexture } from './look';
   import { loadPets } from '../pets';
   import type { VModel } from '../vox';
   import type { WItem } from '../catalog';
@@ -52,13 +52,14 @@
     if (!t) return;
     const look = () => lookOf({ slim, items, models, cape, capeItem, skinplus, fx: false, pets, prop: null });
     const L = lookOf({ slim, items, models, cape, capeItem, skinplus, fx: false, pets, prop: null });
+    const petSp = petSpeciesOf(items, pets);
     requestThumb({
       key,
       look,
       tex: {
         skin,
         cape,
-        pet: petSpeciesOf(items, pets)?.tex,
+        pet: petSp?.tex,
         sptex: skinplus?.tex,
         face: faceTexture(skinplus),
         wing: L.svgWings ? wingTexture(L.svgWings.shape, wingPalette(items.wings)) : null,
@@ -66,6 +67,9 @@
       px,
       yaw,
       pitch,
+      // питомец — в позе покоя примерки (раньше — в позе модели без поворотов костей)
+      petPose: petSp ? petStill(petSp.sp) : null,
+      petLift: petSp?.sp.hover ?? 0,
       w: CW * px,
       h: CH * px,
       target: t,
