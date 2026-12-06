@@ -205,7 +205,37 @@ fn display_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
 
-/// Атомарная запись: временный файл рядом → fsync → rename поверх.
+/// Файл на миг занят чужим процессом: антивирус или индексатор Windows открывают только что созданный файл
+/// (06.12: «Не удалось сохранить spawn.mcfunction … os error 32» трижды подряд при включённой защите Windows).
+/// 32 — sharing violation, 33 — lock violation, 5 — access denied (так отвечает rename поверх открытого файла).
+fn is_busy(e: &std::io::Error) -> bool {
+    cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Повторяет операцию, пока файл занят: 8 попыток, в сумме не дольше ~0,9 с. Другие ошибки возвращает сразу.
+pub fn retry_busy<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const WAITS_MS: [u64; 7] = [15, 30, 60, 120, 200, 200, 250];
+    let mut attempt = 0;
+    loop {
+        match op() {
+            Err(e) if is_busy(&e) && attempt < WAITS_MS.len() => {
+                std::thread::sleep(std::time::Duration::from_millis(WAITS_MS[attempt]));
+                attempt += 1;
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Удаление папки целиком, с повтором, если файл внутри на миг занят (см. `retry_busy`).
+pub fn remove_dir_all_retry(path: &Path) -> std::io::Result<()> {
+    retry_busy(|| match fs::remove_dir_all(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        other => other,
+    })
+}
+
+/// Атомарная запись: временный файл рядом → fsync → rename поверх (rename — с повтором, если файл занят).
 pub fn atomic_write(path: &Path, data: &[u8]) -> Res<()> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let parent = path.parent().ok_or("Не удалось определить папку файла.")?;
@@ -224,7 +254,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Res<()> {
             file.write_all(data)?;
             file.sync_all()
         });
-    let result = written.and_then(|()| fs::rename(&temp, path));
+    let result = written.and_then(|()| retry_busy(|| fs::rename(&temp, path)));
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
@@ -381,6 +411,69 @@ pub fn redact(text: &str, secrets: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 06.12: антивирус на миг держит новый файл — запись повторяется, а не падает «файл занят другим процессом».
+    #[test]
+    fn retry_busy_waits_out_a_short_lock_and_passes_other_errors() {
+        let mut calls = 0;
+        let busy = || std::io::Error::from_raw_os_error(32);
+        let r = retry_busy(|| {
+            calls += 1;
+            if calls < 3 { Err(busy()) } else { Ok(calls) }
+        });
+        if cfg!(windows) {
+            assert_eq!(r.unwrap(), 3, "две занятости подряд пережидаются");
+        } else {
+            assert!(r.is_err() && calls == 1, "вне Windows код 32 — не «занят»");
+        }
+        // Настоящая ошибка (нет файла) — сразу, без повторов.
+        let mut calls = 0;
+        let r: std::io::Result<()> = retry_busy(|| {
+            calls += 1;
+            Err(std::io::Error::from(ErrorKind::NotFound))
+        });
+        assert!(r.is_err() && calls == 1);
+        // Занят всегда — попытки кончаются, ошибка возвращается (8 вызовов).
+        let mut calls = 0;
+        let r: std::io::Result<()> = retry_busy(|| {
+            calls += 1;
+            Err(busy())
+        });
+        assert!(r.is_err());
+        assert_eq!(calls, if cfg!(windows) { 8 } else { 1 });
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn atomic_write_survives_a_file_held_by_another_process() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("film.json");
+        atomic_write(&path, b"old").unwrap();
+        // Как антивирус: открыть без права на совместный доступ и отпустить через 150 мс.
+        let held = OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(held);
+        });
+        atomic_write(&path, b"new").unwrap();
+        t.join().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(fs::read_dir(dir.path()).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with(".tmp")), "временный файл не остался");
+        // И папка с занятым файлом удаляется после короткого ожидания.
+        let sub = dir.path().join("pack");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("a.txt"), b"x").unwrap();
+        let held = OpenOptions::new().read(true).share_mode(0).open(sub.join("a.txt")).unwrap();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(held);
+        });
+        remove_dir_all_retry(&sub).unwrap();
+        t.join().unwrap();
+        assert!(!sub.exists());
+        remove_dir_all_retry(&sub).unwrap(); // уже нет — не ошибка
+    }
 
     #[test]
     fn iso_round_trip() {

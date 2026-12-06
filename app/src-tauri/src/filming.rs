@@ -424,7 +424,7 @@ pub fn write_world(game_dir: &Path, now_ms: u64) -> Res<bool> {
     util::atomic_write(&world.join(FILM_FILE), FILM.as_bytes())?;
     let pack = world.join("datapacks").join(DATAPACK);
     if pack.exists() {
-        std::fs::remove_dir_all(&pack).map_err(|_| "Не удалось обновить пакет данных сцены (закрой игру и повтори).")?;
+        util::remove_dir_all_retry(&pack).map_err(|_| "Не удалось обновить пакет данных сцены (закрой игру и повтори).")?;
     }
     for (path, text) in SCENE {
         let dest = pack.join(path);
