@@ -5,7 +5,9 @@ import '../../design/base.css';
 import { mount } from 'svelte';
 import CosLab from './CosLab.svelte';
 import Bench from './Bench.svelte';
+import SpLab from './SpLab.svelte';
 
 // ?row=bench — замер манекена (полный образ и танец), ?engine=gl — WebGL2-манекен
-const bench = new URLSearchParams(location.search).get('row') === 'bench';
-mount(bench ? Bench : CosLab, { target: document.getElementById('app')! });
+// ?row=sp — Skin+ × вещи головы (SpLab)
+const row = new URLSearchParams(location.search).get('row');
+mount(row === 'bench' ? Bench : row === 'sp' ? SpLab : CosLab, { target: document.getElementById('app')! });
