@@ -225,6 +225,19 @@ pub fn apply_answers(party_id: &str, invites: &Value) -> Option<Value> {
     .ok()
 }
 
+/// 07.12 (обращения про пати): сайт не принял приглашение (не друзья, лимит, старая сборка) — раньше ядро молчало, и
+/// у хозяина друг вечно «ждал ответа», а сам друг ничего не получал. Теперь — «Не смог зайти»: видно, что позвать ещё раз.
+pub fn send_failed(party_id: &str, member_id: &str) -> Option<Value> {
+    with(party_id, |p| match p.members.iter_mut().find(|m| m.id == member_id && m.state == "invited") {
+        Some(m) => {
+            m.state = "stuck".into();
+            Ok(view(p))
+        }
+        None => Err(String::new()),
+    })
+    .ok()
+}
+
 /// Принял, но не зашёл за это время — «Не смог зайти» (у гостя ошибка: позвать ещё раз или написать ему).
 pub const STUCK_MS: u64 = 4 * 60_000;
 
@@ -403,5 +416,25 @@ mod tests {
         assert!(invite(&id, many, util::time_ms()).is_err());
         assert_eq!(current().unwrap()["members"].as_array().unwrap().len(), 2, "пати не дополнено наполовину");
         leave(&id);
+    }
+
+    /// 07.12: сайт отклонил приглашение — друг не «ждёт ответа» вечно, а «Не смог зайти», и его можно позвать снова.
+    #[test]
+    fn party_invite_rejected_by_site() {
+        let _guard = serial();
+        let p = create(&json!({"kind": "pack", "slug": "pack-1", "name": "Сборка"}), member("host")).unwrap();
+        let id = p["id"].as_str().unwrap().to_string();
+        invite(&id, vec![member("a"), member("b")], util::time_ms()).unwrap();
+        start(&id).unwrap();
+        take_invites(&id, util::time_ms()).unwrap();
+        let p = send_failed(&id, "a").expect("отказ сайта виден хозяину");
+        assert_eq!(p["members"][1]["state"], "stuck");
+        assert_eq!(p["members"][2]["state"], "invited");
+        assert!(send_failed(&id, "a").is_none(), "повтор ничего не меняет");
+        assert!(send_failed(&id, "host").is_none());
+        let (_, now) = invite(&id, vec![member("a")], util::time_ms()).unwrap();
+        assert_eq!(now, vec!["a".to_string()], "позвать ещё раз — сразу");
+        leave(&id);
+        assert!(send_failed(&id, "b").is_none());
     }
 }

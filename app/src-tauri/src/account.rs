@@ -434,12 +434,17 @@ impl Accounts {
     pub async fn request(&self, method: &str, route: &str, body: Option<&Value>, token: Option<&str>) -> Res<(ApiReply, Option<u64>)> {
         let url = format!("{}/api/{route}", self.0.origin);
         let method = reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "Неверный метод запроса.")?;
+        let is_get = method == reqwest::Method::GET;
         let mut request = self.0.client.request(method, url).timeout(timeout_for(route)).header("Accept", "application/json");
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }
-        if let Some(body) = body {
-            request = request.json(body);
+        // Сайт принимает любой не-GET только с телом JSON (service.mjs: 415 «Требуется JSON.»). Вызов без тела —
+        // `{}`: так 05.12 «Зайти» в «Поиске пати» (POST lobbies/:id/join без тела) упиралось в эту ошибку.
+        match body {
+            Some(body) => request = request.json(body),
+            None if !is_get => request = request.json(&json!({})),
+            None => {}
         }
         let response = request.send().await.map_err(|e| offline_text(&e))?;
         let status = response.status().as_u16();

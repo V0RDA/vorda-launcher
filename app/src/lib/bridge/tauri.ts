@@ -1380,7 +1380,7 @@ const h: H = {
     return raw.map(lobbyOf).filter((l): l is T.Lobby => !!l);
   },
   async party_join({ id }) {
-    const r = await api<{ error?: string }>('POST', `lobbies/${id}/join`);
+    const r = await api<{ error?: string }>('POST', `lobbies/${encodeURIComponent(id)}/join`, {});
     if (r.status >= 300) throw new Error(r.data?.error ?? 'Не получилось вступить в пати.');
   },
   async party_lobby_mine() {

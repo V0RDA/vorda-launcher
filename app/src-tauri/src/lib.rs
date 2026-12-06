@@ -2617,7 +2617,7 @@ fn invite_now(core: &Arc<Core>, party_id: &str, view: &Value, now: Vec<String>, 
             })
             .await;
         }
-        party_send_invites(&core, &slug, &address, now).await;
+        party_send_invites(&core, &party_id, &slug, &address, now).await;
         if was_settled {
             party_follow(core, party_id, slug, true).await;
         }
@@ -2676,7 +2676,7 @@ async fn party_start(core: Core_<'_>, party_id: String) -> Res<()> {
 }
 
 /// Приглашения пати в открытый мир: адрес, «паспорт» и рецепт сборки (друг без неё соберёт такую же).
-async fn party_send_invites(core: &Arc<Core>, slug: &str, address: &str, ids: Vec<String>) {
+async fn party_send_invites(core: &Arc<Core>, party_id: &str, slug: &str, address: &str, ids: Vec<String>) {
     let identity = {
         let (c, s) = (core.clone(), slug.to_string());
         blocking(move || link::identity::read(&c.layout()?.root, &s, &Cancel::new())).await.ok().flatten()
@@ -2694,7 +2694,12 @@ async fn party_send_invites(core: &Arc<Core>, slug: &str, address: &str, ids: Ve
                 body["recipe"] = recipe.clone();
             }
         }
-        let _ = core.accounts.api("POST", "invites", Some(body)).await;
+        let sent = core.accounts.api("POST", "invites", Some(body)).await.is_ok_and(|r| (200..300).contains(&r.status));
+        if !sent {
+            if let Some(view) = party::send_failed(party_id, &id) {
+                core.emit("vorda:party", view);
+            }
+        }
     }
 }
 
@@ -2712,7 +2717,7 @@ async fn party_follow(core: Arc<Core>, party_id: String, slug: String, sent: boo
             let Some((_, ids, view)) = party::take_invites(&party_id, util::time_ms()) else { return };
             sent = true;
             core.emit("vorda:party", view);
-            party_send_invites(&core, &slug, &address, ids).await;
+            party_send_invites(&core, &party_id, &slug, &address, ids).await;
             continue;
         }
         if let Ok(reply) = core.accounts.api("GET", "invites", None).await {
