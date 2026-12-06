@@ -79,3 +79,25 @@ describe('друзья v2: подписи', () => {
     expect(seenShort(null)).toBe('давно');
   });
 });
+
+import { buildGridRows, colsFor, gridOffsets, CARD_H, CARD_GAP } from './list';
+describe('друзья 06.12: сетка карточек', () => {
+  it('колонки от ширины, «не в сети» — компактнее, мало друзей — крупные', () => {
+    expect(colsFor(1000, 'card')).toBe(4);
+    expect(colsFor(150, 'card')).toBe(1);
+    const rows = buildGridRows(sections(many, opts()), { closed: {}, width: 1000, few: false, searching: false });
+    const off = rows.filter((r) => r.kind === 'cards' && r.size === 'mini');
+    expect(off.length).toBe(Math.ceil(130 / colsFor(1000, 'mini')));
+    expect(rows.filter((r) => r.kind === 'cards' && r.size === 'card').flatMap((r) => (r.kind === 'cards' ? r.list : [])).length).toBe(20);
+    const few = buildGridRows(sections(many.slice(-2), opts()), { closed: {}, width: 1000, few: true, searching: false });
+    expect(few.map((r) => r.kind === 'cards' && r.size)).toEqual([false, 'big']);
+    expect(gridOffsets(few).at(-1)).toBe(44 + CARD_H.big + CARD_GAP);
+  });
+  it('окно рядов: при 150 друзьях рисуется несколько рядов, а не все', () => {
+    const rows = buildGridRows(sections(many, opts()), { closed: {}, width: 900, few: false, searching: false });
+    const off = gridOffsets(rows);
+    const [a, b] = visibleRange(off, 800, 600, 200);
+    expect(b - a).toBeLessThan(8);
+    expect(rows.length).toBeGreaterThan(20);
+  });
+});

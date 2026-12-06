@@ -14,6 +14,7 @@ import type { SkinPlusView } from '../../skins/SkinPlusLayer.svelte';
 import { attachPieces, ATTACH, shapeQuads, type Attach } from '../../skins/layer';
 import { tintPal, type Piece as SpPiece } from '../../skins/skinplus';
 import type { WingShape } from '../accessories';
+import { NO_RULE, type HeadRule } from '../headFit';
 import { builders, colorCube, mcUV, rgba, texCube, voxChunk, type Builders, type FaceUV } from './mesh';
 import { ident, m4, mulAt, poseBone, take, rotModel, rotX, rotY, rotZ, rotXr, rotYr, rotZr, scale, translate, type M4 } from './mat';
 
@@ -75,6 +76,10 @@ export interface LookInput {
   lod: number;
   /** VORDA Skin+: причёски, аксессуары, форма тела, лицо */
   skinplus?: SkinPlusView | null;
+  /** только питомец Bedrock в середине кадра — миниатюра карточки (ItemThumb), без фигуры */
+  petOnly?: boolean;
+  /** вещи головы поверх причёски Skin+ (headFit.ts headRule); нет — как на голой голове */
+  head?: HeadRule;
   /** крылья без модели мода — плоские SVG-формы (как .mq-wings у CSS-манекена) */
   svgWings?: { shape: WingShape; small: boolean; rank: number } | null;
 }
@@ -234,6 +239,7 @@ function prop(S: Scene, joint: number, model: PropModel, file: PropsFile, offset
 
 /* ---------- сборка ---------- */
 function build(S: Scene, L: LookInput) {
+  if (L.petOnly) return petCard(S, L);
   const slim = L.slim, ARM_W = slim ? 3 : 4;
   // корень: поворот фигуры вокруг середины роста (CSS .mq-fig: rotateX(pitch) rotateY(yaw), начало — центр рамки)
   const fig = S.bone(-1, null, (o, f) => {
@@ -350,11 +356,15 @@ function build(S: Scene, L: LookInput) {
     head: at2(head, fb.head!), body: at2(torso, flexChest),
     armR: at2(armR, fb.rightArm!), armL: at2(armL, fb.leftArm!), legR: at2(legR, fb.rightLeg!), legL: at2(legL, fb.leftLeg!),
   };
-  for (const { key, model } of L.parts) {
+  // шляпа-обруч и ушки на объёмной причёске: подъём на толщину макушки и шире — вокруг центра макушки (0, −8, 0)
+  const fit = L.head?.fit;
+  const fitted = fit ? joints.head.map((j) => S.bone(j, fixed((o) => (translate(o, 0, -8 - fit.lift, 0), scale(o, fit.k, fit.k, fit.k), translate(o, 0, 8, 0))))) : null;
+  for (const { key, slot, model } of L.parts) {
     if (key.startsWith('pet:')) continue;
+    const onHair = fitted && ((slot === 'hat' && !L.head!.underHat) || slot === 'ears');
     for (const part of model.parts) {
       const ax = ARM_W / 2 - 1, sxa = slim ? 0.75 : 1;
-      for (const j of part.bone === 'head' ? joints.head : part.bone === 'body' ? joints.body : [])
+      for (const j of part.bone === 'head' ? (onHair ? fitted : joints.head) : part.bone === 'body' ? joints.body : [])
         voxPart(S, j, part, part.bone === 'body' ? [0, 6, 0] : [0, 0, 0], false, 1, L.lod, L.fx);
       if (part.bone === 'arm') {
         for (const j of joints.armR) voxPart(S, j, part, [-ax, 0, 0], false, sxa, L.lod, L.fx);
@@ -366,7 +376,7 @@ function build(S: Scene, L: LookInput) {
     }
   }
   for (const j of joints.head) boxes(S, L.headBoxes, j, L.fx);
-  if (L.skinplus) skinPlus(S, L.skinplus, { head: joints.head[0], chest: joints.body[0], armR: joints.armR[0], armL: joints.armL[0], legR: joints.legR[0], legL: joints.legL[0] });
+  if (L.skinplus) skinPlus(S, L.skinplus, L.head ?? NO_RULE, { head: joints.head[0], chest: joints.body[0], armR: joints.armR[0], armL: joints.armL[0], legR: joints.legR[0], legL: joints.legL[0] });
   if (L.svgWings) for (const j of joints.body) svgWings(S, j, L.svgWings);
   for (const j of joints.body) boxes(S, L.torsoBoxes, j, L.fx);
   if (L.cape)
@@ -411,25 +421,7 @@ function build(S: Scene, L: LookInput) {
       translate(o, 0, -f.petLift, 0);
       scale(o, P.scale, -P.scale, P.scale); // three (y вверх) → манекен (y вниз)
     });
-    const bones = P.rig.bones.map((_, i) =>
-      S.bone(root, null, (o, f) => {
-        if (f.petPose) take(o, f.petPose, i * 16);
-      }),
-    );
-    for (const q of P.rig.quads) {
-      const B = q.mat === 2 ? S.B.petGlow : q.mat === 1 ? S.B.petGlass : S.B.pet;
-      const [u0, v0, u1, v1] = q.uv;
-      const [a, b, c, d] = q.pts;
-      // нормаль грани из углов (у Bedrock-кубов грани плоские)
-      const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
-      let nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
-      const l = Math.hypot(nx, ny, nz) || 1;
-      (nx /= -l), (ny /= -l), (nz /= -l);
-      B.reserve(4);
-      const uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-      const vi = [a, b, c, d].map((p, k) => B.vert(p[0], p[1], p[2], nx, ny, nz, uvs[k][0] / P.rig.tw, uvs[k][1] / P.rig.th, -1, bones[q.bone]));
-      B.quad(vi[0], vi[1], vi[2], vi[3]);
-    }
+    petMesh(S, P, root);
   } else if (L.petVox.length || L.petBoxes) {
     const root = S.bone(-1, null, (o, f) => {
       translate(o, petX, L.petFly ? 32 - 6.4 : 32, 0);
@@ -441,11 +433,59 @@ function build(S: Scene, L: LookInput) {
   }
 }
 
+/** Сетка питомца Bedrock на кости root: кости рига (поза — f.petPose) и квады по материалам */
+function petMesh(S: Scene, P: PetInput, root: number) {
+  const bones = P.rig.bones.map((_, i) =>
+    S.bone(root, null, (o, f) => {
+      if (f.petPose) take(o, f.petPose, i * 16);
+    }),
+  );
+  for (const q of P.rig.quads) {
+    const B = q.mat === 2 ? S.B.petGlow : q.mat === 1 ? S.B.petGlass : S.B.pet;
+    const [u0, v0, u1, v1] = q.uv;
+    const [a, b, c, d] = q.pts;
+    // нормаль грани из углов (у Bedrock-кубов грани плоские)
+    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    let nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+    const l = Math.hypot(nx, ny, nz) || 1;
+    (nx /= -l), (ny /= -l), (nz /= -l);
+    B.reserve(4);
+    const uvs = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+    const vi = [a, b, c, d].map((p, k) => B.vert(p[0], p[1], p[2], nx, ny, nz, uvs[k][0] / P.rig.tw, uvs[k][1] / P.rig.th, -1, bones[q.bone]));
+    B.quad(vi[0], vi[1], vi[2], vi[3]);
+  }
+}
+/** Габарит питомца в покое (пиксели рига, y вверх): центр и размер для кадра карточки */
+export function petBounds(rig: Rig) {
+  const a = [Infinity, Infinity, Infinity], z = [-Infinity, -Infinity, -Infinity];
+  for (const q of rig.quads) for (const p of q.pts) for (let k = 0; k < 3; k++) (a[k] = Math.min(a[k], p[k])), (z[k] = Math.max(z[k], p[k]));
+  if (!rig.quads.length) return { c: [0, 0, 0], size: 1 };
+  return { c: [(a[0] + z[0]) / 2, (a[1] + z[1]) / 2, (a[2] + z[2]) / 2], size: Math.max(z[1] - a[1], Math.hypot(z[0] - a[0], z[2] - a[2])) };
+}
+/** Миниатюра карточки: один питомец в середине рамки (0, 16), повёрнут как на манекене (yaw − 30, лицом к зрителю) */
+function petCard(S: Scene, L: LookInput) {
+  const P = L.pet;
+  if (!P) return;
+  const { c } = petBounds(P.rig);
+  const root = S.bone(-1, null, (o, f) => {
+    translate(o, 0, 16, 0);
+    rotX(o, f.pitch);
+    rotY(o, f.yaw - 30);
+    rotY(o, 180);
+    scale(o, P.scale, -P.scale, P.scale);
+    translate(o, -c[0], -c[1], -c[2]);
+  });
+  petMesh(S, P, root);
+}
+
 /* ---------- VORDA Skin+ (skins/layer.ts, SkinPlusLayer.svelte): детали, форма тела, лицо ---------- */
 const FACE_Z = 4.15;
-function skinPlus(S: Scene, v: SkinPlusView, joint: Record<Attach, number>) {
+function skinPlus(S: Scene, v: SkinPlusView, rule: HeadRule, joint: Record<Attach, number>) {
+  const hair = new Set<SpPiece>(v.sel.hair ? (v.cat.hair[v.sel.hair]?.pieces ?? []) : []);
+  // причёска Мастерской вместо причёски Skin+; под сплошной шляпой — без прядей hideUnderHat (как шлем в моде)
+  const skip = (p: SpPiece) => (rule.hideHair && hair.has(p)) || (rule.underHat && !!p.hideUnderHat);
   for (const at of Object.keys(joint) as Attach[]) {
-    const mine = attachPieces(v.cat, v.sel, at);
+    const mine = attachPieces(v.cat, v.sel, at).filter((p) => !skip(p));
     const build = (p: SpPiece, parent: number, depth: number, root: boolean) => {
       const off = ATTACH[p.bone][1], pv = p.pivot ?? [0, 0, 0];
       const a = root ? [off[0] + pv[0], off[1] + pv[1], off[2] + pv[2]] : pv;

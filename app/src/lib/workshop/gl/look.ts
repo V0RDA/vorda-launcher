@@ -4,13 +4,14 @@
 // Плюс текстуры, которые рисует код: SVG-крылья и три кадра лица Skin+.
 import { lodFor, voxCount, type VModel } from '../vox';
 import { bodyBoxes, capeExtras, earBoxes, faceBoxes, hairBoxes, hatBoxes, petBoxes, RANK, wingExtras, wingShape, withRarity, type Box, type WingShape } from '../accessories';
-import { buildRig, type PetsBundle, type PetSpecies } from '../pets';
+import { buildRig, clipFor, parseAnims, poseRig, type PetsBundle, type PetSpecies, type Rig } from '../pets';
 import { palette } from '../palettes';
 import { faceFrame } from '../../skins/skinplus';
 import type { PropModel, PropsFile } from '../props';
 import type { WItem } from '../catalog';
 import type { SkinPlusView } from '../../skins/SkinPlusLayer.svelte';
 import type { LookInput } from './scene';
+import { headRule, NO_RULE } from '../headFit';
 
 export interface LookArgs {
   slim: boolean;
@@ -30,6 +31,23 @@ export function petSpeciesOf(items: Partial<Record<string, WItem | null>>, pets:
   const p = id && pets ? pets.pets[id] : null;
   const sp = p ? pets!.species[p.species] : null;
   return sp && p ? { sp, tex: `/nexus/pets/${p.texture}${pets!.rev ? `?v=${pets!.rev}` : ''}` } : null;
+}
+const rigs = new WeakMap<PetSpecies, Rig>();
+/** Риг вида (один на вид за запуск: витрина карточек и примерка строят его один раз) */
+export function rigOf(sp: PetSpecies): Rig {
+  let r = rigs.get(sp);
+  if (!r) rigs.set(sp, (r = buildRig(sp.geo)));
+  return r;
+}
+const stills = new WeakMap<PetSpecies, Float64Array>();
+/** Поза покоя питомца для неподвижных кадров (карточка, мини-образы): первый кадр клипа «стоит», как в примерке */
+export function petStill(sp: PetSpecies): Float64Array {
+  let p = stills.get(sp);
+  if (!p) {
+    const idle = clipFor(parseAnims(sp.animation), 'idle');
+    stills.set(sp, (p = poseRig(rigOf(sp), idle ? [{ clip: idle, t: 0, w: 1 }] : [])));
+  }
+  return p;
 }
 /** Палитра SVG-крыльев (как --w1..--w3 у .mq-wings) */
 export const wingPalette = (it: WItem | null | undefined) => palette(it?.p, 'white');
@@ -61,15 +79,19 @@ export function lookOf(a: LookArgs): LookInput {
   const petSp = petSpeciesOf(items, a.pets);
   const petModel = petIt && !petSp ? modelOf(petIt) : null;
   const w = proc('wings');
+  // вещи головы поверх причёски Skin+ (headFit.ts): причёска Мастерской вместо неё, сплошная шляпа — макушка под
+  // шляпой, обруч и ушки — на волосах
+  const head = a.skinplus ? headRule(a.skinplus.cat, a.skinplus.sel, !!items.hair, items.hat ? modelOf(items.hat) : null) : NO_RULE;
   return {
     slim: a.slim,
-    hideHat: !!a.skinplus?.sel.hair,
+    hideHat: !head.hatLayer,
+    head,
     parts,
     headBoxes,
     torsoBoxes,
     petBoxes: petIt && !petSp && !petModel ? withRarity(petBoxes(petIt.m, petIt.p, petIt.sub === 'flying' || petIt.sub === 'spirits'), petIt.rarity, petIt.p, 'ginger') : null,
     cape: !!a.cape,
-    pet: petSp ? { rig: buildRig(petSp.sp.geo), scale: petSp.sp.scale ?? 0.6, fly: petSp.sp.kind !== 'ground' } : null,
+    pet: petSp ? { rig: rigOf(petSp.sp), scale: petSp.sp.scale ?? 0.6, fly: petSp.sp.kind !== 'ground' } : null,
     petVox: petModel ? petModel.parts.filter((p) => p.bone === 'pet') : [],
     petFly: !!petIt && petIt.sub !== 'ground',
     prop: a.prop,
@@ -82,7 +104,8 @@ export function lookOf(a: LookArgs): LookInput {
 
 /* ---------- текстуры, которые рисует код ---------- */
 // SVG-формы крыльев (viewBox 100×70) — как сниппет wingPath в Mannequin.svelte
-const WING_D: Record<WingShape, string[]> = {
+/** Контуры SVG-крыльев (одно крыло, корень слева, поле 100×70) — текстура сцены и силуэт карточки */
+export const WING_D: Record<WingShape, string[]> = {
   membrane: ['M0 8 L100 0 L92 22 L80 18 L74 40 L60 32 L50 56 L36 42 L22 64 L0 30 Z'],
   insect: ['M0 20 C30 -10 95 -6 96 22 C96 40 60 42 0 34 Z', 'M0 36 C30 40 70 50 62 68 C50 76 14 60 0 44 Z'],
   tech: ['M0 10 H96 V20 H80 V30 H64 V40 H44 V50 H24 V60 H0 Z'],

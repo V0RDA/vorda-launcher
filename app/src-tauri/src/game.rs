@@ -318,7 +318,7 @@ async fn guest_ticket(accounts: &Accounts, guest: &LinkGuest, host_id: &str, can
         if reply.status != 200 {
             let text = match reply.data["code"].as_str() {
                 Some("link_nick_mismatch") => Some("Игровой аккаунт не совпадает с привязкой в профиле VORDA. Выбери аккаунт в меню профиля ещё раз и повтори вход.".to_string()),
-                Some("link_nick_taken") => Some("Под этим ником в мире друга уже кто-то есть. Зайди с другого аккаунта или попроси друга проверить список игроков.".to_string()),
+                Some("link_nick_taken") => Some("Твой игровой ник совпадает с ником хозяина мира. Выбери другой игровой аккаунт в меню профиля и зайди снова.".to_string()),
                 _ => reply.data["error"].as_str().map(|t| util::clean_text(t, 300)).filter(|t| !t.is_empty()),
             };
             return Err(text.unwrap_or_else(|| format!("Сайт VORDA не пустил в мир друга (HTTP {}).", reply.status)));

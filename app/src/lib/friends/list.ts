@@ -121,10 +121,10 @@ export function visibleRange(off: readonly number[], top: number, height: number
 }
 
 /** Группа строки, к которой относится строка i (для липкого заголовка над окном) */
-export function sectionAt(rows: readonly Row[], i: number): Extract<Row, { kind: 'head' }> | null {
+export function sectionAt<R extends { kind: string }>(rows: readonly R[], i: number): Extract<R, { kind: 'head' }> | null {
   for (let k = Math.min(i, rows.length - 1); k >= 0; k--) {
     const r = rows[k];
-    if (r.kind === 'head') return r;
+    if (r.kind === 'head') return r as Extract<R, { kind: 'head' }>;
   }
   return null;
 }
@@ -152,4 +152,43 @@ export function seenShort(ts: number | null, now = Date.now()): string {
   if (h < 24) return `${h} ч`;
   const d = Math.round(h / 24);
   return d < 30 ? `${d} д` : 'давно';
+}
+
+/* ---------- Сетка карточек (06.12, концепт docs/concepts-06-12/friends-cards.html) ---------- */
+export type CardSize = 'card' | 'mini' | 'big';
+/** высота карточки по виду (px) и зазор между рядами */
+export const CARD_H: Record<CardSize, number> = { card: 206, mini: 170, big: 272 };
+export const CARD_GAP = 12;
+/** минимальная ширина карточки — от неё считается число колонок */
+export const CARD_MIN: Record<CardSize, number> = { card: 212, mini: 196, big: 300 };
+/** Друзей мало — карточки крупнее, ниже «Найти компанию» (экран владельца 06.12: два друга на пустом фоне) */
+export const FEW_FRIENDS = 6;
+
+export type GridRow =
+  | { kind: 'head'; key: string; section: Section; count: number; closed: boolean; h: number }
+  | { kind: 'cards'; key: string; list: Friend[]; size: CardSize; h: number; cols: number };
+
+export const colsFor = (width: number, size: CardSize) => Math.max(1, Math.floor((width + CARD_GAP) / (CARD_MIN[size] + CARD_GAP)));
+
+/** Ряды сетки: заголовок группы и ряды карточек по cols. «Не в сети» — компактные (mini), при малом числе друзей — big. */
+export function buildGridRows(s: Record<Section, Friend[]>, opt: { closed: Partial<Record<Section, boolean>>; width: number; few: boolean; searching: boolean }): GridRow[] {
+  const rows: GridRow[] = [];
+  for (const k of ['play', 'on', 'off'] as const) {
+    const list = s[k];
+    if (!list.length) continue;
+    const closed = !!opt.closed[k] && !opt.searching;
+    rows.push({ kind: 'head', key: 'h:' + k, section: k, count: list.length, closed, h: 44 });
+    if (closed) continue;
+    const size: CardSize = opt.few ? 'big' : k === 'off' ? 'mini' : 'card';
+    const cols = colsFor(opt.width, size);
+    for (let i = 0; i < list.length; i += cols) rows.push({ kind: 'cards', key: `c:${k}:${list[i].id}`, list: list.slice(i, i + cols), size, h: CARD_H[size] + CARD_GAP, cols });
+  }
+  return rows;
+}
+/** Начала рядов сетки (последний элемент — полная высота) */
+export function gridOffsets(rows: readonly GridRow[]): number[] {
+  const out = new Array<number>(rows.length + 1);
+  out[0] = 0;
+  for (let i = 0; i < rows.length; i++) out[i + 1] = out[i] + rows[i].h;
+  return out;
 }

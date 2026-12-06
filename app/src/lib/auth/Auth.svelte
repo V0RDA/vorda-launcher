@@ -51,7 +51,11 @@
     if (s !== 'device') stopPoll();
   }
   // Ядро отвечает строкой с причиной («не находится адрес… Код ошибки: DNS») — показываем её, а не общее «проверь интернет».
-  const coreText = (e: unknown) => (typeof e === 'string' && e.length < 400 ? e : undefined);
+  // 06.12: call() бросает BridgeError, а не строку — раньше здесь всегда было undefined, и любая причина становилась «Нет связи».
+  const coreText = (e: unknown) => {
+    const t = typeof e === 'string' ? e : e instanceof Error ? e.message : '';
+    return t && t.length < 400 && t !== 'Что-то пошло не так.' ? t : undefined;
+  };
   function fail(code: AuthErrorCode, retryAfter?: number, message?: string) {
     err = authError(code, retryAfter);
     // Ядро присылает готовый русский текст — он точнее общего, кнопка-действие остаётся нашей

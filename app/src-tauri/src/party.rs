@@ -30,6 +30,8 @@ struct Party {
     sent_at: Option<u64>,
     /// Когда участник принял приглашение (id → мс): принял, но так и не зашёл за STUCK_MS — «Не смог зайти».
     accepted_at: Vec<(String, u64)>,
+    /// 06.12: кого позвали ещё раз после рассылки (id → мс) — ответы на прежнее, сгоревшее приглашение не считаются.
+    reinvited: Vec<(String, u64)>,
 }
 
 static PARTY: Mutex<Option<Party>> = Mutex::new(None);
@@ -74,7 +76,7 @@ pub fn current() -> Option<Value> {
 
 pub fn create(target: &Value, host: Member) -> Res<Value> {
     let target = clean_target(target)?;
-    let party = Party { id: format!("p{:x}", util::time_ms()), target, members: vec![Member { state: "host".into(), ..host }], state: "gathering".into(), sent_at: None, accepted_at: Vec::new() };
+    let party = Party { id: format!("p{:x}", util::time_ms()), target, members: vec![Member { state: "host".into(), ..host }], state: "gathering".into(), sent_at: None, accepted_at: Vec::new(), reinvited: Vec::new() };
     let out = view(&party);
     *lock() = Some(party);
     Ok(out)
@@ -88,22 +90,44 @@ fn with<R>(party_id: &str, f: impl FnOnce(&mut Party) -> Res<R>) -> Res<R> {
     }
 }
 
-/// Позвать друзей (только проверенные друзья — их ядро берёт из GET friends). Повторно не добавляет.
-pub fn invite(party_id: &str, friends: Vec<Member>) -> Res<Value> {
+/// Позвать друзей (только проверенные друзья — их ядро берёт из GET friends). До открытия мира — ждут вместе со всеми.
+/// 06.12 (пати, «не могу зайти»): мир уже открыт — новых друзей и тех, кто пропустил приглашение («Не придёт»: оно живёт
+/// 30 с), не смог зайти или так и не ответил, зовём сразу: второй элемент — кому слать приглашение сейчас. Раньше после
+/// запуска позвать было нельзя совсем, а интерфейс глотал отказ — друг, проспавший приглашение, оставался за бортом.
+pub fn invite(party_id: &str, friends: Vec<Member>, now_ms: u64) -> Res<(Value, Vec<String>)> {
     with(party_id, |p| {
-        if p.state != "gathering" {
-            return Err("Игра уже запускается — позвать можно в следующий раз.".into());
+        let open = p.sent_at.is_some();
+        let mut fresh: Vec<&Member> = Vec::new();
+        for f in &friends {
+            if !p.members.iter().any(|m| m.id == f.id) && !fresh.iter().any(|m| m.id == f.id) {
+                fresh.push(f);
+            }
         }
+        // Места проверяем до изменений: отказ не должен оставлять пати наполовину дополненным.
+        let guests = p.members.iter().filter(|m| m.state != "host").count();
+        if guests + fresh.len() > MAX_GUESTS {
+            return Err(format!("В пати — до {MAX_GUESTS} друзей."));
+        }
+        let mut now = Vec::new();
         for f in friends {
-            if p.members.iter().any(|m| m.id == f.id) {
+            if let Some(m) = p.members.iter_mut().find(|m| m.id == f.id) {
+                if open && matches!(m.state.as_str(), "declined" | "stuck" | "invited") && !now.contains(&f.id) {
+                    m.state = "invited".into();
+                    now.push(f.id.clone());
+                }
                 continue;
             }
-            if p.members.len() > MAX_GUESTS {
-                return Err(format!("В пати — до {MAX_GUESTS} друзей."));
+            if open {
+                now.push(f.id.clone());
             }
             p.members.push(Member { state: "invited".into(), ..f });
         }
-        Ok(view(p))
+        for id in &now {
+            p.accepted_at.retain(|(x, _)| x != id);
+            p.reinvited.retain(|(x, _)| x != id);
+            p.reinvited.push((id.clone(), now_ms));
+        }
+        Ok((view(p), now))
     })
 }
 
@@ -136,6 +160,7 @@ pub fn restart(party_id: &str) -> Res<Value> {
         p.state = "gathering".into();
         p.sent_at = None;
         p.accepted_at.clear();
+        p.reinvited.clear();
         for m in p.members.iter_mut().filter(|m| !matches!(m.state.as_str(), "host" | "declined")) {
             m.state = "invited".into();
         }
@@ -172,13 +197,15 @@ pub fn take_invites(party_id: &str, now_ms: u64) -> Option<(String, Vec<String>,
 /// Возвращает новое состояние пати, если что-то изменилось.
 pub fn apply_answers(party_id: &str, invites: &Value) -> Option<Value> {
     with(party_id, |p| {
-        let since = p.sent_at.map(|t| util::iso_from_ms(t.saturating_sub(5_000))).unwrap_or_default();
+        let since_ms = |id: &str| p.reinvited.iter().find(|(x, _)| x == id).map(|(_, t)| *t).max(p.sent_at).unwrap_or(0);
         let mut changed = false;
         for i in invites["outgoing"].as_array().into_iter().flatten() {
-            if i["createdAt"].as_str().unwrap_or_default() < since.as_str() {
+            let to = i["toUser"].as_str().unwrap_or_default();
+            // Ответ на приглашение до рассылки или до повторного зова — не про нынешнее приглашение
+            let since = util::iso_from_ms(since_ms(to).saturating_sub(5_000));
+            if since_ms(to) > 0 && i["createdAt"].as_str().unwrap_or_default() < since.as_str() {
                 continue;
             }
-            let to = i["toUser"].as_str().unwrap_or_default();
             let next = match i["status"].as_str() {
                 Some("accepted") => "joined",
                 Some("declined" | "expired") => "declined",
@@ -277,7 +304,7 @@ mod tests {
         assert_eq!(p["state"], "gathering");
         let states: Vec<&str> = p["members"].as_array().unwrap().iter().map(|m| m["state"].as_str().unwrap()).collect();
         assert_eq!(states, vec!["host", "invited", "declined", "invited"]);
-        assert!(invite(&id, vec![member("d")]).is_ok(), "после сброса снова можно звать друзей");
+        assert!(invite(&id, vec![member("d")], util::time_ms()).is_ok(), "после сброса снова можно звать друзей");
         // Второй круг: приглашения уходят заново (раньше take_invites отвечал «уже разосланы» навсегда)
         start(&id).unwrap();
         let (_, ids, p) = take_invites(&id, util::time_ms()).unwrap();
@@ -302,14 +329,17 @@ mod tests {
         let id = p["id"].as_str().unwrap().to_string();
         // 01.12: «a» играет с лицензией под другим ником — в мире его видно как Steve_MS
         let a = Member { game_nick: Some("Steve_MS".into()), ..member("a") };
-        let p = invite(&id, vec![a.clone(), member("b"), a]).unwrap();
+        let (p, now) = invite(&id, vec![a.clone(), member("b"), a], util::time_ms()).unwrap();
+        assert!(now.is_empty(), "до запуска приглашения ждут открытия мира");
         assert_eq!(p["members"].as_array().unwrap().len(), 3);
         let (slug, world, fresh, _) = start(&id).unwrap();
         assert_eq!((slug.as_str(), world.as_deref(), fresh), ("pack-1", Some("Мир"), false));
-        assert!(invite(&id, vec![member("c")]).is_err(), "после запуска не зовём");
+        // Мир ещё открывается: новый друг ждёт вместе со всеми (06.12: раньше — «позвать можно в следующий раз»)
+        let (_, now_ids) = invite(&id, vec![member("c")], util::time_ms()).unwrap();
+        assert!(now_ids.is_empty());
         let now = util::time_ms();
         let (_, ids, p) = take_invites(&id, now).unwrap();
-        assert_eq!(ids, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(ids, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
         assert_eq!(p["state"], "started");
         assert!(take_invites(&id, now).is_none(), "приглашения — один раз");
         // Ответы: старое приглашение не считается, принятое — joined, истёкшее — declined.
@@ -324,8 +354,9 @@ mod tests {
         assert_eq!(p["members"][1]["state"], "joined");
         assert_eq!(p["members"][2]["state"], "invited");
         assert!(!settled(&id));
-        let p = apply_answers(&id, &json!({"outgoing": [{"toUser": "b", "status": "expired", "createdAt": fresh_at}]})).unwrap();
+        let p = apply_answers(&id, &json!({"outgoing": [{"toUser": "b", "status": "expired", "createdAt": fresh_at}, {"toUser": "c", "status": "declined", "createdAt": fresh_at}]})).unwrap();
         assert_eq!(p["members"][2]["state"], "declined");
+        assert_eq!(p["members"][3]["state"], "declined");
         // 30.11: принявший зашёл в мир — «В игре»; второй принял, но не зашёл за 4 минуты — «Не смог зайти»
         assert!(!settled(&id));
         let now = util::time_ms();
@@ -340,5 +371,37 @@ mod tests {
         assert!(settled(&id));
         leave(&id);
         assert!(current().is_none());
+    }
+
+    /// 06.12 (пати, «не могу зайти»): пропустил 30-секундное приглашение — «Не придёт»; хозяин зовёт ещё раз, и
+    /// приглашение уходит сразу; старый ответ «expired» на прежнее приглашение не возвращает друга в «Не придёт».
+    #[test]
+    fn party_reinvite_after_missed_invite() {
+        let _guard = serial();
+        let p = create(&json!({"kind": "pack", "slug": "pack-1", "name": "Сборка"}), member("host")).unwrap();
+        let id = p["id"].as_str().unwrap().to_string();
+        invite(&id, vec![member("b")], util::time_ms()).unwrap();
+        start(&id).unwrap();
+        let t0 = util::time_ms().saturating_sub(120_000);
+        take_invites(&id, t0).unwrap();
+        let first = util::iso_from_ms(t0 + 1_000);
+        let p = apply_answers(&id, &json!({"outgoing": [{"toUser": "b", "status": "expired", "createdAt": first}]})).unwrap();
+        assert_eq!(p["members"][1]["state"], "declined");
+        assert!(settled(&id));
+        // «Позвать ещё раз»: друг снова ждёт, приглашение — сразу
+        let t1 = util::time_ms();
+        let (p, now) = invite(&id, vec![member("b")], t1).unwrap();
+        assert_eq!(now, vec!["b".to_string()]);
+        assert_eq!(p["members"][1]["state"], "invited");
+        assert!(!settled(&id), "присмотр за ответом нужен снова");
+        // Сайт ещё отдаёт старое «expired» — не считается; новое принятое — считается
+        assert!(apply_answers(&id, &json!({"outgoing": [{"toUser": "b", "status": "expired", "createdAt": first}]})).is_none());
+        let p = apply_answers(&id, &json!({"outgoing": [{"toUser": "b", "status": "accepted", "createdAt": util::iso_from_ms(t1 + 500)}]})).unwrap();
+        assert_eq!(p["members"][1]["state"], "joined");
+        // Мест нет — отказ ничего не меняет
+        let many: Vec<Member> = (0..MAX_GUESTS).map(|k| member(&format!("y{k}"))).collect();
+        assert!(invite(&id, many, util::time_ms()).is_err());
+        assert_eq!(current().unwrap()["members"].as_array().unwrap().len(), 2, "пати не дополнено наполовину");
+        leave(&id);
     }
 }

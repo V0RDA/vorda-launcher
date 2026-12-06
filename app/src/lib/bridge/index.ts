@@ -33,14 +33,33 @@ export class BridgeError extends Error {
   }
 }
 
-function humanize(raw: string): string {
-  const r = raw.toLowerCase();
-  if (r.includes('network') || r.includes('dns') || r.includes('timed out') || r.includes('offline'))
+// 06.12 (каталог ошибок, ai/errors.json): раньше текст подбирался по подстрокам — «Java heap space» становилось «Не хватает
+// места на диске», «Java not found» и любой «404 Not Found» — «функция недоступна», «namespace» — тоже «место на диске».
+// Теперь: ошибки Windows (os error N) и памяти Java — точные подсказки с тем, что делать; русский текст ядра — как есть
+// (ядро уже пишет по-человечески); английские сетевые — «нет связи»; «unknown command» — только про старую версию.
+const OS_HINTS: [RegExp, string][] = [
+  [/os error 112|no space left|not enough space on the disk|недостаточно места на диске/, 'На диске не хватает места. Освободи место или перенеси библиотеку VORDA на другой диск: Настройки → Хранилище.'],
+  [/os error 32\b|being used by another process|занят другим процессом/, 'Файл занят другой программой — чаще всего игрой или антивирусом. Закрой Minecraft и повтори.'],
+  [/os error 5\b|access is denied|permission denied|отказано в доступе/, 'Windows не дала записать файл: его держит игра или блокирует антивирус. Закрой Minecraft, добавь папку VORDA в исключения антивируса и повтори.'],
+  [/os error (?:206|3)\b|filename or extension is too long|слишком большую длину/, 'Слишком длинный путь к файлу. Перенеси библиотеку VORDA в короткую папку, например D:\\VORDA: Настройки → Хранилище.'],
+  [/outofmemoryerror|java heap space|could not reserve enough space|object heap/, 'Игре не хватило памяти. Открой сборку → «Память»: дай больше, но не больше половины ОЗУ — или закрой лишние программы.'],
+];
+const CYR = /[а-яё]/i;
+
+export function humanize(raw: string): string {
+  const text = String(raw ?? '').trim();
+  const r = text.toLowerCase();
+  for (const [re, hint] of OS_HINTS) {
+    if (!re.test(r)) continue;
+    // «Не удалось сохранить сборку (Отказано в доступе. (os error 5))» → что не вышло + что делать
+    const lead = CYR.test(text) ? text.split(/\s*\(/)[0].replace(/[.:\s]+$/, '') : '';
+    return lead && !lead.toLowerCase().includes(hint.slice(0, 20).toLowerCase()) ? `${lead}. ${hint}` : hint;
+  }
+  if (CYR.test(text)) return text;
+  if (/^unknown command\b/.test(r)) return 'Этого ещё нет в твоей версии лаунчера. Обнови его: Настройки → Обновления.';
+  if (/\b(?:network|dns|timed? ?out|connection (?:refused|reset)|error sending request|offline)\b/.test(r))
     return 'Нет связи с сервером VORDA. Проверь интернет и попробуй ещё раз.';
-  if (r.includes('not found') || r.includes('unknown command')) return 'Эта функция пока недоступна в этой версии лаунчера.';
-  if (r.includes('permission') || r.includes('access is denied')) return 'Нет доступа к файлу. Закрой игру и попробуй снова.';
-  if (r.includes('disk') || r.includes('space')) return 'Не хватает места на диске.';
-  return raw || 'Что-то пошло не так.';
+  return text || 'Что-то пошло не так.';
 }
 
 type ArgList<K extends CmdName> = CmdArgs<K> extends void ? [] : [CmdArgs<K>];

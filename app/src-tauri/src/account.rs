@@ -114,6 +114,10 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         // 04.12 (friends-v2): лента друзей и «Попросить приглашение» (site/lib/friends-feed.mjs) — в мир друга только по приглашению
         ["feed"] => read,
         ["feed", "react"] | ["invites", "ask"] => write,
+        // 06.12 (friends-v2): профиль друга в лаунчере (site/lib/friend-card.mjs) и стена комментариев (profile-social.mjs)
+        ["profile", "card", id] => read && seg_ok(id, 80),
+        ["profile", "comments", nick] => (read || method == "POST") && seg_ok(nick, 40),
+        ["profile", "comments", nick, id] => method == "DELETE" && seg_ok(nick, 40) && seg_ok(id, 60),
         ["lobbies", id] => any && seg_ok(id, 60),
         ["lobbies", id, "join" | "leave" | "kick" | "beat" | "message"] => write && seg_ok(id, 60),
         ["safety", "blocks" | "reports"] => any,
@@ -844,6 +848,9 @@ mod tests {
         assert!(route_allowed("GET", "feed?kind=clip&limit=20&before=2026-12-04T10%3A00%3A00.000Z") && route_allowed("POST", "feed/react"));
         assert!(route_allowed("POST", "invites/ask") && route_allowed("DELETE", "invites/ask") && !route_allowed("GET", "invites/ask"));
         assert!(!route_allowed("POST", "feed") && !route_allowed("GET", "feed/react") && !route_allowed("GET", "feed/x"));
+        assert!(route_allowed("GET", "friends/cards") && route_allowed("GET", "profile/card/u_123") && !route_allowed("POST", "profile/card/u_123"));
+        assert!(route_allowed("GET", "profile/comments/Lisa_fox?before=2026-12-06T10%3A00%3A00.000Z") && route_allowed("POST", "profile/comments/Lisa_fox"));
+        assert!(route_allowed("DELETE", "profile/comments/Lisa_fox/9b2f6c1e-1d2a") && !route_allowed("GET", "profile/comments/Lisa_fox/9b2f6c1e-1d2a"));
         // Ателье: игроку — лента, отправка, свои, покупка; модерация и журнал продаж — нет
         assert!(route_allowed("GET", "atelier?sort=week&kind=cape&offset=24") && route_allowed("POST", "atelier") && route_allowed("GET", "atelier/owned"));
         assert!(route_allowed("POST", "atelier/a1b2c3d4e5/buy") && route_allowed("POST", "atelier/a1b2c3d4e5/like"));

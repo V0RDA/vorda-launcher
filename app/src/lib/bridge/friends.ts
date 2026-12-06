@@ -1,5 +1,5 @@
 // Друзья с сайта (lib/service.mjs, GET friends): разбор ответа и «в сети / играет». Чистые функции — friends.test.ts.
-import type { FeedItem, FeedKind, FeedPage, FeedReaction, Invite, InviteAsk, Lobby, LobbyRoom, Presence } from './types';
+import type { FeedItem, FeedKind, FeedPage, FeedReaction, FriendCardInfo, FriendProfile, Invite, InviteAsk, Lobby, LobbyRoom, Presence, WallComment, WallPage, WornItem } from './types';
 import { rememberAvatar } from '../state/avatars.svelte';
 
 /** Загруженная аватарка из строки сайта (avatarUrl / avatar_url / fromAvatarUrl) → полная ссылка или null */
@@ -68,17 +68,30 @@ export function lobbyOf(x: Record<string, unknown>): Lobby | null {
   };
 }
 
+const firstSeen = new Map<string, number>();
+const INVITE_POLL_MS = 8_000;
 /**
  * Входящие приглашения из GET invites ({incoming:[…]}, строки сайта): только живые (pending, срок не вышел).
  * packId — catalogId из отпечатка сборки (как у сборок в библиотеке), иначе id проекта CurseForge.
  */
 export function invitesOf(r: { data: unknown } | null, now = Date.now()): Invite[] {
-  const d = r?.data as { incoming?: unknown } | null;
+  const d = r?.data as { incoming?: unknown; ttl?: unknown } | null;
   const list = (Array.isArray(d?.incoming) ? d.incoming : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+  // 06.12 (пати, каталог ошибок): срок приглашения — 30 с по часам сайта. Сверка с часами ПК теряла приглашения целиком:
+  // часы спешат на полминуты — карточки нет вовсе, отстают — карточка висит лишнее. Сайт с `ttl` сам отдаёт только живые,
+  // поэтому срок считаем от момента, когда приглашение впервые пришло (минус опрос 8 с), если часы ПК явно расходятся с сайтом.
+  const ttl = typeof d?.ttl === 'number' && d.ttl > 0 && d.ttl <= 600_000 ? d.ttl : 0;
+  for (const [id, at] of firstSeen) if (now - at > 600_000) firstSeen.delete(id);
   const out: Invite[] = [];
   for (const x of list) {
     if (x.id == null || x.status !== 'pending') continue;
-    const expiresAt = Date.parse(String(x.expiresAt ?? '')) || 0;
+    let expiresAt = Date.parse(String(x.expiresAt ?? '')) || 0;
+    if (ttl) {
+      const id = String(x.id);
+      if (!firstSeen.has(id)) firstSeen.set(id, now);
+      const left = expiresAt - now;
+      if (!(left > 0 && left <= ttl + 2_000)) expiresAt = firstSeen.get(id)! + Math.max(5_000, ttl - INVITE_POLL_MS);
+    }
     if (expiresAt <= now) continue;
     rememberAvatar(String(x.fromUser ?? x.from_user ?? ''), siteAvatarUrl(x.fromAvatarUrl ?? x.from_avatar_url));
     const ident = (x.packIdentity && typeof x.packIdentity === 'object' ? x.packIdentity : {}) as Record<string, unknown>;
@@ -162,4 +175,74 @@ export function asksOf(r: { data: unknown } | null, now = Date.now()): InviteAsk
     out.push({ from: { id, nick: str(o.fromName, 40) || 'Друг', avatar: (AVATAR_IDS.includes(str(o.fromAvatar)) ? str(o.fromAvatar) : 'traveler') as InviteAsk['from']['avatar'], avatarUrl }, at, expiresAt });
   }
   return out;
+}
+
+/* ---------- Карточки, профиль друга, стена (site/lib/friend-card.mjs, profile-social.mjs; 06.12) ---------- */
+const wornOf = (v: unknown): WornItem[] =>
+  (Array.isArray(v) ? v : [])
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof x.slot === 'string' && typeof x.id === 'string')
+    .slice(0, 12)
+    .map((x) => ({ slot: str(x.slot, 20), id: str(x.id, 60), name: str(x.name, 60) || 'Вещь', rarity: str(x.rarity, 20) || 'common' }));
+const badgesOf = (v: unknown) =>
+  (Array.isArray(v) ? v : [])
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{2,20}$/.test(x.id as string))
+    .slice(0, 12)
+    .map((x) => ({ id: x.id as string, ...(typeof x.tier === 'number' ? { tier: x.tier } : {}), rarity: str(x.rarity, 20) || 'common' }));
+/** GET friends/cards → карточки (по id друга) */
+export function cardsOf(r: { data: unknown } | null): FriendCardInfo[] {
+  const d = r?.data as { items?: unknown } | null;
+  return (Array.isArray(d?.items) ? d.items : [])
+    .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof x.id === 'string')
+    .map((x) => {
+      const fav = x.fav && typeof x.fav === 'object' ? (x.fav as Record<string, unknown>) : null;
+      return { id: str(x.id), level: num(x.level), worn: wornOf(x.worn).slice(0, 4), badges: badgesOf(x.badges).slice(0, 3), fav: fav && str(fav.name) ? { name: str(fav.name, 80), hours: num(fav.hours) ?? 0 } : null };
+    });
+}
+/** GET profile/card/<id> → профиль друга */
+export function friendProfileOf(r: { data: unknown } | null): FriendProfile | null {
+  const d = r?.data as Record<string, unknown> | null;
+  const u = (d?.user && typeof d.user === 'object' ? d.user : null) as Record<string, unknown> | null;
+  if (!d || !u || !str(u.id)) return null;
+  const lv = d.level && typeof d.level === 'object' ? (d.level as Record<string, unknown>) : null;
+  const b = (d.badges && typeof d.badges === 'object' ? d.badges : {}) as Record<string, unknown>;
+  const tg = d.together && typeof d.together === 'object' ? (d.together as Record<string, unknown>) : null;
+  const w = (d.wall && typeof d.wall === 'object' ? d.wall : {}) as Record<string, unknown>;
+  const avatarUrl = siteAvatarUrl(u.avatarUrl);
+  rememberAvatar(str(u.id), avatarUrl);
+  return {
+    self: !!d.self,
+    user: { id: str(u.id), nick: str(u.nickname, 40) || 'Игрок', avatar: (AVATAR_IDS.includes(str(u.avatar)) ? str(u.avatar) : 'traveler') as FriendProfile['user']['avatar'], avatarUrl, mcName: /^[A-Za-z0-9_]{3,16}$/.test(str(u.mcName)) ? str(u.mcName) : null, mcType: str(u.mcType, 20) || null, since: Date.parse(str(u.since, 40)) || null },
+    level: lv && num(lv.level) != null ? { level: num(lv.level)!, levels: num(lv.levels) ?? 30, season: str(lv.season, 40) || 'Сезон' } : null,
+    worn: wornOf(d.worn),
+    owned: num(d.owned),
+    badges: { showcase: (Array.isArray(b.showcase) ? b.showcase : []).filter((x): x is string => typeof x === 'string').slice(0, 5), items: badgesOf(b.items) },
+    packs: (Array.isArray(d.packs) ? d.packs : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').slice(0, 3).map((x) => ({ id: str(x.id, 80), name: str(x.name, 80) || 'Сборка', hours: num(x.hours) ?? 0 })),
+    totalHours: num(d.totalHours) ?? 0,
+    challenges: (Array.isArray(d.challenges) ? d.challenges : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').slice(0, 5).map((x) => {
+      const me = x.me && typeof x.me === 'object' ? (x.me as Record<string, unknown>) : null;
+      return { id: str(x.id, 60), title: str(x.title, 80) || 'Испытание', rank: str(x.rank, 10) || 'time', timeMs: num(x.timeMs), score: num(x.score), me: me ? { timeMs: num(me.timeMs), score: num(me.score) } : null };
+    }),
+    challengesDone: num(d.challengesDone) ?? 0,
+    together: tg ? { games: num(tg.games) ?? 0, last: Date.parse(str(tg.last, 40)) || null, pack: str(tg.pack, 80) || null } : null,
+    wall: { canWrite: !!w.canWrite, why: str(w.why, 20) || null },
+  };
+}
+/** Картинка автора комментария: загруженный аватар сайта или встроенный /avatars/<id>.svg */
+function wallAvatar(v: unknown): string {
+  const s = str(v, 120);
+  return siteAvatarUrl(s) ?? (/^\/avatars\/(traveler|knight|mage|fox|creeper|ender)\.svg$/.test(s) ? s : '/avatars/traveler.svg');
+}
+export function wallCommentOf(x: Record<string, unknown>, me = ''): WallComment {
+  return { id: str(x.id, 60), text: str(x.text, 400), at: Date.parse(str(x.at, 40)) || 0, author: str(x.author, 40) || me || 'Игрок', avatar: wallAvatar(x.avatar), mine: !!x.mine, canDelete: !!x.canDelete };
+}
+/** GET profile/comments/<ник> → страница стены */
+export function wallOf(r: { data: unknown } | null): WallPage {
+  const d = (r?.data ?? {}) as Record<string, unknown>;
+  return {
+    items: (Array.isArray(d.items) ? d.items : []).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof x.id === 'string').map((x) => wallCommentOf(x)),
+    total: num(d.total) ?? 0,
+    more: !!d.more,
+    canWrite: !!d.canWrite,
+    why: str(d.why, 20) || null,
+  };
 }

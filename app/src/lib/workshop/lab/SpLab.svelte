@@ -16,6 +16,7 @@
   const yaw = Number(q.get('yaw') ?? -30);
   const pitch = Number(q.get('pitch') ?? 0);
   const px = Number(q.get('px') ?? 14);
+  const dy = Number(q.get('dy') ?? 30);
   const only = q.get('looks')?.split(',') ?? null;
   const Mannequin = q.get('engine') === 'css' ? CssMannequin : GlMannequin;
 
@@ -28,7 +29,8 @@
   const all = $derived(file ? buildItems(file, null, 0) : []);
   const byKey = $derived(new Map(all.map((i) => [i.key, i])));
   const models = $derived(raw ? withProcWings(raw, all) : null);
-  const items = $derived({ hat: hat ? (byKey.get('hat:' + hat) ?? null) : null, hair: hair ? (byKey.get('hair:' + hair) ?? null) : null } as Record<string, WItem | null>);
+  const ears = q.get('ears') ?? '';
+  const items = $derived({ hat: hat ? (byKey.get('hat:' + hat) ?? null) : null, hair: hair ? (byKey.get('hair:' + hair) ?? null) : null, ears: ears ? (byKey.get('ears:' + ears) ?? null) : null } as Record<string, WItem | null>);
   const looks = $derived(cat ? Object.keys(cat.looks).filter((k) => !only || only.includes(k)) : []);
   const view = (id: string): SkinPlusView => {
     const L = cat!.looks[id];
@@ -42,7 +44,7 @@
     {#each looks as id (id)}
       {@const v = view(id)}
       <figure>
-        <div class="stage" style:--px="{px}px">
+        <div class="stage" style:--px="{px}px" style:top="{dy}px">
           <Mannequin skin={v.tex} slim {px} {yaw} {pitch} {items} {models} skinplus={v} still />
         </div>
         <figcaption>{cat.looks[id].name ?? id} · {v.sel.hair}</figcaption>

@@ -603,6 +603,57 @@ export interface FeedPage {
   /** курсор следующей страницы или null — дальше пусто */
   next: string | null;
 }
+/* ---------- Карточки и профиль друга (site/lib/friend-card.mjs, 06.12) ---------- */
+export interface WornItem {
+  slot: string;
+  id: string;
+  name: string;
+  rarity: string;
+}
+/** Данные карточки друга (сверх Friend): уровень Тропы, надетое, значки, любимая сборка */
+export interface FriendCardInfo {
+  id: string;
+  level: number | null;
+  worn: WornItem[];
+  badges: { id: string; tier?: number; rarity: string }[];
+  fav: { name: string; hours: number } | null;
+  /** только мок: свой PNG скина для превью (в лаунчере скин берётся по нику Minecraft) */
+  skin?: string | null;
+}
+export interface FriendProfile {
+  self: boolean;
+  user: { id: string; nick: string; avatar: AvatarId; avatarUrl: string | null; mcName: string | null; mcType: string | null; since: number | null };
+  level: { level: number; levels: number; season: string } | null;
+  worn: WornItem[];
+  /** сколько вещей в Мастерской; null — игрок скрыл витрину */
+  owned: number | null;
+  badges: { showcase: string[]; items: { id: string; tier?: number; rarity: string }[] };
+  packs: { id: string; name: string; hours: number }[];
+  totalHours: number;
+  challenges: { id: string; title: string; rank: string; timeMs: number | null; score: number | null; me: { timeMs: number | null; score: number | null } | null }[];
+  challengesDone: number;
+  together: { games: number; last: number | null; pack: string | null } | null;
+  wall: { canWrite: boolean; why: string | null };
+  /** только мок: свой PNG скина */
+  skin?: string | null;
+}
+export interface WallComment {
+  id: string;
+  text: string;
+  at: number;
+  author: string;
+  /** картинка автора: свой аватар или встроенный */
+  avatar: string;
+  mine: boolean;
+  canDelete: boolean;
+}
+export interface WallPage {
+  items: WallComment[];
+  total: number;
+  more: boolean;
+  canWrite: boolean;
+  why: string | null;
+}
 /** Друг просит позвать его в мой мир (POST invites/ask у него → GET invites → asks у меня) */
 export interface InviteAsk {
   from: FriendRef;
@@ -1163,6 +1214,16 @@ export interface Commands extends ShopCommands, MonetizeCommands, Quests2Command
   invite_ask: [{ friendId: string }, { ok: true } | { ok: false; message: string }];
   /** Хозяин убрал запрос («Не сейчас») */
   invite_ask_dismiss: [{ friendId: string }, void];
+  /** Карточки друзей: уровень, надетое, значки, любимая сборка — всем сразу */
+  friends_cards: [void, FriendCardInfo[]];
+  /** Профиль друга (или свой) для лаунчера */
+  friend_profile: [{ id: string }, FriendProfile];
+  /** Стена профиля: пишут только взаимные друзья, мат приходит уже звёздочками */
+  wall_list: [{ nick: string; before?: string | null }, WallPage];
+  wall_post: [{ nick: string; text: string }, { ok: true; comment: WallComment } | { ok: false; message: string }];
+  wall_delete: [{ nick: string; id: string }, void];
+  /** Жалоба на комментарий: автора сайт находит по commentId сам */
+  wall_report: [{ commentId: string; reason: 'insult' | 'spam' | 'nsfw' | 'other' }, void];
   invites_outgoing: [void, { to: string; status: 'pending' | 'accepted' | 'declined' | 'expired' | 'failed'; at: number }[]];
   party_lobbies: [void, Lobby[]];
   party_join: [{ id: string }, void];

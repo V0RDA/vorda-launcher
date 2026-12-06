@@ -1,6 +1,6 @@
 // Мок «Друзей» v2 (04.12): 120+ друзей для проверки списка, лента друзей страницами и «Попросить приглашение».
 // Только браузерный мок (npm run dev): в Tauri не грузится. Правила — как у сайта (site/lib/friends-feed.mjs).
-import type { AvatarId, CmdArgs, CmdResult, FeedItem, FeedReaction, Friend, InviteAsk } from './types';
+import type { AvatarId, CmdArgs, CmdResult, FeedItem, FeedReaction, Friend, FriendCardInfo, FriendProfile, InviteAsk, WallComment, WornItem } from './types';
 import { FRIENDS } from './mock-data';
 
 const AV: AvatarId[] = ['traveler', 'knight', 'mage', 'fox', 'creeper', 'ender'];
@@ -31,7 +31,9 @@ export const MANY_FRIENDS: Friend[] = Array.from({ length: 118 }, (_, i): Friend
     lastSeen: presence === 'offline' ? t0 - Math.round((0.2 + r * 300) * H) : null,
   };
 });
-export const ALL_FRIENDS: Friend[] = [...FRIENDS, ...MANY_FRIENDS];
+// ?mockFriends=2 — проверить экран, когда друзей мало (скриншот владельца 06.12: два друга не в сети)
+const FEW = typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('mockFriends')) || 0;
+export const ALL_FRIENDS: Friend[] = FEW ? [...FRIENDS, ...MANY_FRIENDS].filter((f) => f.presence === 'offline').slice(0, FEW) : [...FRIENDS, ...MANY_FRIENDS];
 
 const pick = <V>(a: V[], n: number) => a[n % a.length];
 const fr = (n: number) => {
@@ -59,7 +61,90 @@ let asks: InviteAsk[] = [{ from: { id: 'm2', nick: 'MaxGG', avatar: 'fox', avata
 const askedAt = new Map<string, number>();
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/* ---------- карточки, профиль, стена (06.12) ---------- */
+const LOOKS = ['courier', 'deep', 'dj', 'frost', 'gardener', 'graffiti', 'nomad', 'north', 'pixel', 'polar', 'ranger', 'runeguard', 'runner', 'samurai', 'skater', 'starmage', 'waves'];
+const skinOfMock = (id: string) => {
+  let h = 0;
+  for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h % 6 === 5 ? '/skins/explorer.png' : `/skinplus/looks/look-${LOOKS[h % LOOKS.length]}.png`;
+};
+const WEAR: WornItem[] = [
+  { slot: 'wings', id: 'shop-rainbow-wings', name: 'Радужные крылья', rarity: 'epic' },
+  { slot: 'pet', id: 'wisp-frost', name: 'Морозный дух', rarity: 'legendary' },
+  { slot: 'cape', id: 'shop-starfall', name: 'Звездопад', rarity: 'epic' },
+  { slot: 'aura', id: 'shop-campfire-sparks', name: 'Искры костра', rarity: 'rare' },
+  { slot: 'emote', id: 'point-step', name: 'Тыц-тыц', rarity: 'rare' },
+];
+const BADGE_IDS = ['early', 'hours', 'friends', 'challenger', 'stylist', 'campfire', 'winter2026'];
+function cardOf(f: Friend, i: number): FriendCardInfo {
+  const r = rnd(i + 11);
+  const worn = WEAR.filter((_, k) => rnd(i * 7 + k) > 0.55).slice(0, 4);
+  return { id: f.id, level: r < 0.12 ? null : Math.round(r * 26), worn, badges: BADGE_IDS.filter((_, k) => rnd(i * 3 + k) > 0.7).slice(0, 3).map((id) => ({ id, rarity: id === 'early' ? 'legendary' : 'rare' })), fav: r > 0.2 ? { name: pick(PACKS, i)[1], hours: Math.round(r * 120) } : null, skin: skinOfMock(f.id) };
+}
+const wall = new Map<string, WallComment[]>();
+const wallFor = (nick: string) => {
+  if (!wall.has(nick)) {
+    const t = Date.now();
+    wall.set(nick, [
+      { id: 'c1', text: 'Спасибо за вчерашний рейд, завтра в 19:00 снова?', at: t - 12 * 60_000, author: 'MaxGG', avatar: '/avatars/fox.svg', mine: false, canDelete: false },
+      { id: 'c2', text: 'Крылья — огонь. Где взял?', at: t - 2 * H, author: 'Kira_mur', avatar: '/avatars/mage.svg', mine: false, canDelete: false },
+      { id: 'c3', text: 'Ну ты ****, опять обогнал меня в паркуре', at: t - 3 * 24 * H, author: 'Dimon4ik', avatar: '/avatars/creeper.svg', mine: false, canDelete: false },
+    ]);
+  }
+  return wall.get(nick)!;
+};
+
 export const friendsMock = {
+  friends_cards: async (): Promise<FriendCardInfo[]> => {
+    await wait(180);
+    return ALL_FRIENDS.map(cardOf);
+  },
+  friend_profile: async ({ id }: CmdArgs<'friend_profile'>): Promise<FriendProfile> => {
+    await wait(220);
+    const self = id === 'me' || !ALL_FRIENDS.some((f) => f.id === id);
+    const i = Math.max(0, ALL_FRIENDS.findIndex((f) => f.id === id));
+    const f = ALL_FRIENDS[i];
+    const c = cardOf(f, i);
+    return {
+      self,
+      user: self ? { id, nick: 'Tester', avatar: 'traveler', avatarUrl: null, mcName: null, mcType: 'offline', since: t0 - 90 * 24 * H } : { id: f.id, nick: f.nick, avatar: f.avatar, avatarUrl: null, mcName: f.playingAs?.name ?? null, mcType: f.playingAs?.kind ?? null, since: t0 - 200 * 24 * H },
+      level: { level: c.level ?? 3, levels: 30, season: 'Зима' },
+      worn: self ? WEAR.slice(0, 3) : c.worn.length ? c.worn : WEAR.slice(1, 3),
+      owned: 27,
+      badges: { showcase: BADGE_IDS.slice(0, 4), items: BADGE_IDS.slice(0, 6).map((bid, k) => ({ id: bid, rarity: k ? 'rare' : 'legendary' })) },
+      packs: PACKS.slice(0, 3).map(([pid, name], k) => ({ id: pid, name, hours: [112, 61, 28][k] })),
+      totalHours: 214,
+      challenges: [
+        { id: 'one-block', title: 'Один блок', rank: 'time', timeMs: 298_200, score: null, me: self ? null : { timeMs: 820_000, score: null } },
+        { id: 'parkour-1', title: 'Паркур: первая трасса', rank: 'time', timeMs: 72_900, score: null, me: self ? null : { timeMs: 90_400, score: null } },
+        { id: 'dragon', title: 'Эндер-дракон на время', rank: 'time', timeMs: 1_100_500, score: null, me: null },
+      ],
+      challengesDone: 9,
+      together: self ? null : { games: 18, last: t0 - 26 * H, pack: 'Immortal' },
+      wall: { canWrite: true, why: null },
+      skin: self ? '/skins/arcanist.png' : c.skin,
+    };
+  },
+  wall_list: async ({ nick }: CmdArgs<'wall_list'>): Promise<CmdResult<'wall_list'>> => {
+    await wait(160);
+    const items = wallFor(nick);
+    return { items: items.map((x) => ({ ...x })), total: items.length, more: false, canWrite: true, why: null };
+  },
+  wall_post: async ({ nick, text }: CmdArgs<'wall_post'>): Promise<CmdResult<'wall_post'>> => {
+    await wait(200);
+    const t = text.trim();
+    if (!t) return { ok: false, message: 'Напиши комментарий.' };
+    if (/https?:\/\//.test(t)) return { ok: false, message: 'Ссылки в комментариях нельзя — только на playvorda.ru.' };
+    const c: WallComment = { id: 'c' + Date.now(), text: t.replace(/сука|бля/gi, (w) => '*'.repeat(w.length)), at: Date.now(), author: 'Tester', avatar: '/avatars/traveler.svg', mine: true, canDelete: true };
+    wallFor(nick).unshift(c);
+    return { ok: true, comment: c };
+  },
+  wall_delete: ({ nick, id }: CmdArgs<'wall_delete'>): void => {
+    wall.set(nick, wallFor(nick).filter((x) => x.id !== id));
+  },
+  wall_report: async (): Promise<void> => {
+    await wait(150);
+  },
   friends_list: (): Friend[] => ALL_FRIENDS,
   friends_feed: async ({ before, kind, limit }: CmdArgs<'friends_feed'>): Promise<CmdResult<'friends_feed'>> => {
     await wait(260);

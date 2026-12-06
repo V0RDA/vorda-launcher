@@ -2589,9 +2589,39 @@ async fn party_invite(core: Core_<'_>, party_id: String, friend_ids: Vec<String>
             })
         })
         .collect();
-    let view = party::invite(&party_id, members)?;
+    let was_settled = party::settled(&party_id);
+    let (view, now) = party::invite(&party_id, members, util::time_ms())?;
     core.emit("vorda:party", view.clone());
+    // 06.12: мир уже открыт — новым и пропустившим приглашение («Не придёт», «Не смог зайти») зовём сразу
+    invite_now(core.inner(), &party_id, &view, now, was_settled);
     Ok(view)
+}
+
+/// Приглашения в уже открытый мир: пропуск в мир (link-host.json, мод перечитывает его сам), приглашение каждому и,
+/// если прежний присмотр закончился, новый — за их ответами.
+fn invite_now(core: &Arc<Core>, party_id: &str, view: &Value, now: Vec<String>, was_settled: bool) {
+    if now.is_empty() {
+        return;
+    }
+    let core = core.clone();
+    let party_id = party_id.to_string();
+    let slug = view["target"]["slug"].as_str().unwrap_or_default().to_string();
+    tauri::async_runtime::spawn(async move {
+        let link = core.game.link_state();
+        let Some(address) = link["state"]["address"].as_str().filter(|_| link["state"]["state"] == "open").map(str::to_string) else { return };
+        {
+            let c = core.clone();
+            let _ = blocking(move || {
+                c.game.refresh_link_friends();
+                Ok(())
+            })
+            .await;
+        }
+        party_send_invites(&core, &slug, &address, now).await;
+        if was_settled {
+            party_follow(core, party_id, slug, true).await;
+        }
+    });
 }
 
 /// Участник лобби «Поиска пати» от интерфейса (state/party.svelte.ts, из ответа пульса лобби): только безопасные поля.
@@ -2611,27 +2641,8 @@ async fn party_add_members(core: Core_<'_>, party_id: String, members: Vec<Value
     let was_settled = party::settled(&party_id);
     let (view, now) = party::add_members(&party_id, members)?;
     core.emit("vorda:party", view.clone());
-    if !now.is_empty() {
-        let core = core.inner().clone();
-        let slug = view["target"]["slug"].as_str().unwrap_or_default().to_string();
-        tauri::async_runtime::spawn(async move {
-            let link = core.game.link_state();
-            let Some(address) = link["state"]["address"].as_str().filter(|_| link["state"]["state"] == "open").map(str::to_string) else { return };
-            {
-                let c = core.clone();
-                let _ = blocking(move || {
-                    c.game.refresh_link_friends();
-                    Ok(())
-                })
-                .await;
-            }
-            party_send_invites(&core, &slug, &address, now).await;
-            // Прежний присмотр уже закончился (все ответили) — новый, только за ответами новых участников
-            if was_settled {
-                party_follow(core, party_id, slug, true).await;
-            }
-        });
-    }
+    // Прежний присмотр уже закончился (все ответили) — новый, только за ответами новых участников
+    invite_now(core.inner(), &party_id, &view, now, was_settled);
     Ok(view)
 }
 

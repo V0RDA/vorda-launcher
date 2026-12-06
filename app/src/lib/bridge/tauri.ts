@@ -9,7 +9,7 @@ import { listen } from '@tauri-apps/api/event';
 import type { BridgeImpl } from './index';
 import type * as T from './types';
 import { shopTauri } from './shop-tauri';
-import { asksOf, feedOf, friendItems, invitesOf, lobbyOf, lobbyRoomOf, mineOf, presenceOf, reactionsOf } from './friends';
+import { asksOf, cardsOf, feedOf, friendItems, friendProfileOf, wallCommentOf, wallOf, invitesOf, lobbyOf, lobbyRoomOf, mineOf, presenceOf, reactionsOf } from './friends';
 // 04.12: слушатели «Попросить приглашение» — их кормит опрос GET invites (подписка 'invite')
 const askListeners = new Set<(a: T.InviteAsk) => void>();
 const seenAsks = new Set<string>();
@@ -1318,6 +1318,35 @@ const h: H = {
       if (sent) return { ok: true as const };
     }
     return { ok: false as const, message: (typeof r.data?.error === 'string' && r.data.error) || (r.status === 0 ? 'Нет связи с сайтом VORDA — попробуй через минуту.' : 'Не получилось попросить приглашение.') };
+  },
+  // 06.12 (friends-v2): карточки и профиль друга, стена — site/lib/friend-card.mjs, profile-social.mjs
+  async friends_cards() {
+    const r = await api<unknown>('GET', 'friends/cards').catch(() => null);
+    return r && r.status < 300 ? cardsOf(r) : [];
+  },
+  async friend_profile({ id }) {
+    const r = await api<{ error?: string }>('GET', `profile/card/${encodeURIComponent(id)}`);
+    const p = r.status < 300 ? friendProfileOf(r) : null;
+    if (!p) throw new Error((typeof r.data?.error === 'string' && r.data.error) || 'Профиль не загрузился.');
+    return p;
+  },
+  async wall_list({ nick, before }) {
+    const r = await api<{ error?: string }>('GET', `profile/comments/${encodeURIComponent(nick)}${before ? '?before=' + encodeURIComponent(before) : ''}`);
+    if (r.status >= 300) throw new Error((typeof r.data?.error === 'string' && r.data.error) || 'Стена не загрузилась.');
+    return wallOf(r);
+  },
+  async wall_post({ nick, text }) {
+    const r = await api<{ error?: string; comment?: Record<string, unknown> }>('POST', `profile/comments/${encodeURIComponent(nick)}`, { text }).catch(() => ({ status: 0, data: null as { error?: string; comment?: Record<string, unknown> } | null }));
+    if (r.status > 0 && r.status < 300 && r.data?.comment) return { ok: true as const, comment: wallCommentOf(r.data.comment) };
+    return { ok: false as const, message: (typeof r.data?.error === 'string' && r.data.error) || (r.status === 0 ? 'Нет связи с сайтом VORDA — попробуй через минуту.' : 'Комментарий не отправился.') };
+  },
+  async wall_delete({ nick, id }) {
+    const r = await api<{ error?: string }>('DELETE', `profile/comments/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`, {});
+    if (r.status >= 300) throw new Error((typeof r.data?.error === 'string' && r.data.error) || 'Не получилось удалить.');
+  },
+  async wall_report({ commentId, reason }) {
+    const r = await api<{ error?: string }>('POST', 'safety/reports', { reason, place: 'profile', commentId });
+    if (r.status >= 300) throw new Error((typeof r.data?.error === 'string' && r.data.error) || 'Жалоба не отправилась.');
   },
   async invite_ask_dismiss({ friendId }) {
     await api('DELETE', 'invites/ask', { userId: friendId }).catch(() => null);

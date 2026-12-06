@@ -1,36 +1,41 @@
 <script lang="ts">
-  // Список друзей v2: поиск (Ctrl+F), группы-фильтры, «В игре / В сети / Не в сети» (последние — сеткой голов, из
-  // варианта «Б»). Виртуальный: рисуются только строки в окне (lib/friends/list.ts) — 100–200 друзей без лагов.
+  // Друзья карточками (06.12, концепт docs/concepts-06-12/friends-cards.html; было — строки и сетка голов 04.12):
+  // поиск (Ctrl+F), группы-фильтры, «В игре / В сети / Не в сети» сеткой карточек. Виртуальная: рисуются только ряды
+  // в окне (lib/friends/list.ts) — 100–200 друзей без лагов. Друзей мало — карточки крупнее, ниже — «Найти компанию».
   import type { Snippet } from 'svelte';
   import Icon from '../icons/Icon.svelte';
-  import Avatar from '../components/Avatar.svelte';
-  import type { Friend } from '../bridge';
+  import type { Friend, FriendCardInfo } from '../bridge';
   import { friendsHub } from './hub.svelte';
-  import FriendRow from './FriendRow.svelte';
-  import { buildRows, groupCount, offsets, ROW_H, SECTION_TITLE, sections, sectionAt, seenShort, visibleRange, type Section } from './list';
+  import FriendCard from './FriendCard.svelte';
+  import { buildGridRows, CARD_GAP, FEW_FRIENDS, groupCount, gridOffsets, SECTION_TITLE, sections, sectionAt, visibleRange, type Section } from './list';
 
   let {
     friends,
+    cards,
     inParty,
-    hasParty,
     top,
-    oninvite,
+    bottom,
+    onopen,
+    onplay,
+    onparty,
     onask,
     onchat,
     ongift,
-    onmenu,
     onfind,
     ongroup,
   }: {
     friends: Friend[];
+    cards: ReadonlyMap<string, FriendCardInfo>;
     inParty: ReadonlySet<string>;
-    hasParty: boolean;
     top?: Snippet;
-    oninvite: (f: Friend) => void;
+    /** под карточками, когда друзей мало: «Найти компанию», как добавить друзей */
+    bottom?: Snippet<[number]>;
+    onopen: (f: Friend) => void;
+    onplay: (f: Friend) => void;
+    onparty: (f: Friend) => void;
     onask: (f: Friend) => void;
     onchat: (f: Friend) => void;
     ongift: (f: Friend) => void;
-    onmenu: (f: Friend, el: HTMLElement) => void;
     onfind: (q: string) => void;
     ongroup: (id: string | null) => void;
   } = $props();
@@ -38,7 +43,6 @@
   let q = $state('');
   let group = $state('all');
   let closed = $state<Partial<Record<Section, boolean>>>({});
-  let offAll = $state(false);
   let box = $state<HTMLDivElement | null>(null);
   let input = $state<HTMLInputElement | null>(null);
   let scrollTop = $state(0);
@@ -51,17 +55,18 @@
   });
   const opts = $derived({ q, group, favs: friendsHub.favs, groups: friendsHub.groups });
   const secs = $derived(sections(friends, opts));
-  const offCols = $derived(Math.max(4, Math.floor((width - 8) / 86)));
-  const rows = $derived(buildRows(secs, { closed, offCols, offAll, searching: !!q.trim() }));
-  const off = $derived(offsets(rows));
+  const few = $derived(friends.length <= FEW_FRIENDS);
+  // ширина сетки без полей прокрутки (.vl padding 22+18)
+  const rows = $derived(buildGridRows(secs, { closed, width: Math.max(200, width - 40), few, searching: !!q.trim() }));
+  const off = $derived(gridOffsets(rows));
   const range = $derived(visibleRange(off, scrollTop, vh));
   const vis = $derived(rows.slice(range[0], range[1]));
   // липкий заголовок группы над окном, когда её заголовок уже уехал вверх
   const atTop = $derived(visibleRange(off, scrollTop, 1, 0)[0]);
   // настоящий заголовок группы у самого верха (в зоне липкого) — липкий не нужен, иначе он закроет новую группу
-  const headNear = $derived(rows[atTop]?.kind === 'head' || (rows[atTop + 1]?.kind === 'head' && off[atTop + 1] < scrollTop + ROW_H.head));
+  const headNear = $derived(rows[atTop]?.kind === 'head' || (rows[atTop + 1]?.kind === 'head' && off[atTop + 1] < scrollTop + 44));
   const stick = $derived(scrollTop > 4 && !headNear ? sectionAt(rows, atTop) : null);
-  const HINT: Record<Section, string> = { play: 'в мир друга — только по его приглашению', on: '«Позвать» — в твою игру или пати', off: '' };
+  const HINT: Record<Section, string> = { play: 'в мир друга — только по его приглашению', on: '«Играть со мной» — позовёт в твою игру', off: '' };
   const chips = $derived([
     { id: 'all', name: 'Все', n: friends.length },
     { id: 'fav', name: 'Избранные', n: groupCount(friends, 'fav', friendsHub.favs, friendsHub.groups) },
@@ -103,7 +108,6 @@
   }
   function pickGroup(id: string) {
     group = id;
-    offAll = false;
     box?.scrollTo({ top: 0 });
   }
   const empty = $derived(!rows.length);
@@ -147,29 +151,20 @@
       <div class="win" style:transform="translateY({off[range[0]]}px)">
         {#each vis as r (r.key)}
           {#if r.kind === 'head'}
-            <div class="grp" class:closed={r.closed} style:height="{ROW_H.head}px">
+            <div class="grp" class:closed={r.closed} style:height="{r.h}px">
               <button class="tg fx tight" onclick={() => toggle(r.section)} aria-expanded={!r.closed} aria-label="{r.closed ? 'Развернуть' : 'Свернуть'}: {SECTION_TITLE[r.section]}"><Icon name="down" size={15} /></button>
               <h2 class:muted={r.section === 'off'}>{SECTION_TITLE[r.section]} <span class="c mono">{r.count}</span></h2>
               <span class="hint">{HINT[r.section]}</span>
             </div>
-          {:else if r.kind === 'friend'}
-            <FriendRow f={r.f} inParty={inParty.has(r.f.id)} {hasParty} {oninvite} {onask} {onchat} {ongift} {onmenu} />
-          {:else if r.kind === 'heads'}
-            <div class="heads" style:height="{ROW_H.heads}px" style:grid-template-columns="repeat({offCols}, minmax(0, 1fr))">
-              {#each r.list as f (f.id)}
-                <button class="og fx tight" onclick={(e) => onmenu(f, e.currentTarget)} title="{f.nick} · был {seenShort(f.lastSeen)} назад">
-                  <Avatar id={f.avatar} src={f.avatarUrl ?? null} user={f.id} size={40} />
-                  <span class="on">{f.nick}</span>
-                  <small>{seenShort(f.lastSeen)}</small>
-                </button>
-              {/each}
-            </div>
           {:else}
-            <button class="showmore fx tight" style:height="{ROW_H.more - 8}px" onclick={() => (offAll = true)}><Icon name="down" size={14} />Показать ещё {r.left}</button>
+            <div class="cards" role="list" style:height="{r.h}px" style:--gap="{CARD_GAP}px" style:grid-template-columns="repeat({r.cols}, minmax(0, 1fr))">
+              {#each r.list as f (f.id)}<div role="listitem" class="cell"><FriendCard {f} info={cards.get(f.id)} size={r.size} inParty={inParty.has(f.id)} {onopen} {onplay} {onparty} {onask} {onchat} {ongift} /></div>{/each}
+            </div>
           {/if}
         {/each}
       </div>
     </div>
+    {#if few}{@render bottom?.(friends.length)}{/if}
   {/if}
 </div>
   {#if stick}
@@ -358,69 +353,15 @@
     padding-top: 0;
     box-shadow: 0 8px 12px -10px rgba(0, 0, 0, 0.8);
   }
-  .heads {
+  .cards {
     display: grid;
-    gap: 6px;
-    padding: 4px 0;
+    gap: var(--gap);
+    padding-bottom: var(--gap);
+    box-sizing: border-box;
   }
-  .og {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
+  .cell {
     min-width: 0;
-    padding: 6px 2px;
-    border: 0;
-    border-radius: 12px;
-    background: none;
-    color: var(--ink-3);
-    font: inherit;
-    cursor: pointer;
-    transition: background-color var(--t-micro, 0.18s);
-  }
-  .og:hover,
-  .og:focus-visible {
-    background: var(--fill);
-    color: var(--ink);
-  }
-  .og :global(.av) {
-    filter: grayscale(0.5) brightness(0.8);
-    transition: filter var(--t-el, 0.24s);
-  }
-  .og:hover :global(.av) {
-    filter: none;
-  }
-  .og .on {
-    max-width: 100%;
-    font-size: 11.5px;
-    font-weight: 650;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .og small {
-    font: 600 10.5px var(--f-mono);
-    color: var(--ink-4);
-  }
-  .showmore {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    margin: 4px 0;
-    border: 0;
-    border-radius: 10px;
-    background: var(--fill);
-    color: var(--ink-3);
-    font: inherit;
-    font-size: 13.5px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .showmore:hover {
-    background: var(--fill-2);
-    color: var(--ink);
+    height: 100%;
   }
   .empty {
     display: grid;

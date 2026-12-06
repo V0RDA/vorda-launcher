@@ -20,7 +20,7 @@
   import { router, go } from '$lib/state/router.svelte';
   import { app } from '$lib/state/app.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
-  import { call, type Friend, type FriendHit, type FriendRef, type FriendRequest, type Lobby } from '$lib/bridge';
+  import { call, type Friend, type FriendCardInfo, type FriendHit, type FriendRef, type FriendRequest, type Lobby } from '$lib/bridge';
   import type { FriendsTab } from '$lib/logic/routes';
   import { plural } from '$lib/logic/text';
   import { sfx } from '$lib/sound/audio';
@@ -38,6 +38,8 @@
   import ChatPane from '$lib/components/ChatPane.svelte';
   import { chat } from '$lib/state/chat.svelte';
   import FriendsList from '$lib/friends/FriendsList.svelte';
+  import FriendProfile from '$lib/friends/FriendProfile.svelte';
+  import { FEW_FRIENDS } from '$lib/friends/list';
   import Inbox from '$lib/friends/Inbox.svelte';
   import PartyBar from '$lib/friends/PartyBar.svelte';
   import FeedColumn from '$lib/friends/FeedColumn.svelte';
@@ -53,6 +55,17 @@
   let reqs = $state<FriendRequest[] | null>(null);
   let lobbies = $state<Lobby[] | null>(null);
   friendsHub.load();
+  // 06.12: карточки — уровень Тропы, надетое, значки, любимая сборка (одним запросом, обновляются раз в 2 минуты)
+  let cards = $state.raw<ReadonlyMap<string, FriendCardInfo>>(new Map());
+  const loadCards = () => void call('friends_cards').then((l) => (cards = new Map(l.map((c) => [c.id, c])))).catch(() => {});
+  loadCards();
+  $effect(() => {
+    const t = setInterval(() => !document.hidden && loadCards(), 120_000);
+    return () => clearInterval(t);
+  });
+  // профиль друга (или свой) вместо сетки; null — сетка
+  let profileId = $state<string | null>(null);
+  const openProfile = (f: { id: string }) => ((profileId = f.id), sfx('open'));
   void call('friends_list').then((f) => (friends = f));
   void call('friend_requests').then((r) => (reqs = r));
   void party.load();
@@ -63,14 +76,18 @@
   let V = $state.raw<typeof VoiceMod | null>(null);
   void loadVoice?.().then((m) => (V = m));
   let morePeople = $state(false);
-  const inParty = $derived(new Set(party.current?.members.map((m) => m.id) ?? []));
+  // 06.12 (пати, «не могу зайти»): пропустивший приглашение («Не придёт») и не смогший зайти — не «уже в пати»: их можно
+  // позвать ещё раз, ядро шлёт приглашение сразу (party.rs invite)
+  const inParty = $derived(new Set(party.current?.members.filter((m) => m.state !== 'declined' && m.state !== 'stuck').map((m) => m.id) ?? []));
   // ссылка на вкладку снаружи (уведомление, тост «Позвать») — переключаем, пока страница открыта
   $effect(() => {
     const r = router.route;
     if (r.name === 'friends' && r.tab) untrack(() => (tab = viewOf(r.tab)));
   });
   $effect(() => {
-    if (tab === 'party' && lobbies === null) void call('party_lobbies').then((l) => (lobbies = l));
+    // «Найти компанию» под карточками, когда друзей мало, — те же пати, что во вкладке «Поиск пати»
+    const few = tab === 'friends' && friends !== null && friends.length <= FEW_FRIENDS;
+    if ((tab === 'party' || few) && lobbies === null) void call('party_lobbies').then((l) => (lobbies = l)).catch(() => (lobbies = []));
   });
   // 01.12 (владелец: «перехожу из чата в Поиск пати — справа вылезает чат с последним игроком»): переписка вкладки «Чаты»
   // живёт только там — на других вкладках её шторка не всплывает сама
@@ -183,7 +200,10 @@
     // есть пати — зовём в неё; нет — окно выбора сборки
     if (party.current) {
       if (inParty.has(f.id)) return;
-      void party.invite([f.id]).then(() => toasts.ok(`${f.nick} позван в пати`, party.current?.state === 'gathering' ? 'Приглашение уйдёт, когда нажмёшь «Запустить всем».' : 'Приглашение уже в пути.'));
+      void party
+        .invite([f.id])
+        .then(() => toasts.ok(`${f.nick} позван в пати`, party.current?.state === 'gathering' ? 'Приглашение уйдёт, когда нажмёшь «Запустить всем».' : 'Приглашение уже в пути — у друга 30 секунд, чтобы принять.'))
+        .catch((e: Error) => toasts.error(`Не получилось позвать ${f.nick}`, e?.message || 'Попробуй ещё раз.'));
       return;
     }
     inviteFor = f;
@@ -214,6 +234,15 @@
     }
   }
   const askInvite = (f: FriendRef) => void friendsHub.askInvite(f);
+  // «Играть со мной»: игра уже идёт — приглашение сразу в неё; нет — окно выбора сборки (мир откроется сам)
+  function playWith(f: FriendRef) {
+    const g = app.game;
+    inviteFor = f;
+    if (g.state === 'running') void invite(g.slug);
+    else sfx('open');
+  }
+  // «В пати»: есть пати — зовём в неё, нет — как «Играть со мной» (пати создастся с этим другом)
+  const partyWith = (f: FriendRef) => (party.current ? callFriend(f) : playWith(f));
 
   /* ---------- Жалоба, удаление, блокировка ---------- */
   let reportFor = $state<Friend | null>(null);
@@ -314,7 +343,8 @@
       ]}
     />
     <span class="grow"></span>
-    {#if tab === 'friends'}<button class="btn sm ghost fx" onclick={() => friendsHub.toggleFeed()} aria-pressed={!friendsHub.feedHidden} title={friendsHub.feedHidden ? 'Показать ленту друзей справа' : 'Скрыть ленту — список друзей на всю ширину'}><Icon name={friendsHub.feedHidden ? 'eye' : 'layers'} size={16} />{friendsHub.feedHidden ? 'Показать ленту' : 'Скрыть ленту'}</button>{/if}
+    {#if tab === 'friends' && app.account}<button class="btn sm ghost fx" onclick={() => openProfile({ id: app.account!.id })} title="Так тебя видят друзья"><Icon name="user" size={16} />Мой профиль</button>{/if}
+    {#if tab === 'friends' && !profileId}<button class="btn sm ghost fx" onclick={() => friendsHub.toggleFeed()} aria-pressed={!friendsHub.feedHidden} title={friendsHub.feedHidden ? 'Показать ленту друзей справа' : 'Скрыть ленту — список друзей на всю ширину'}><Icon name={friendsHub.feedHidden ? 'eye' : 'layers'} size={16} />{friendsHub.feedHidden ? 'Показать ленту' : 'Скрыть ленту'}</button>{/if}
     <!-- Приглашение по ссылке (docs/features/invite-link.md): для тех, кого ещё нет в друзьях и даже нет лаунчера -->
     <button class="btn sm ghost fx" onclick={() => ((linkOpen = true), sfx('open'))} title="Позвать по ссылке"><Icon name="link" size={16} />Ссылка-приглашение</button>
     <div class="addw" bind:this={addBox}>
@@ -339,11 +369,15 @@
     </div>
   </div>
 
-  {#if tab === 'friends'}
+  {#if tab === 'friends' && profileId}
+    {#key profileId}
+      <FriendProfile id={profileId} friend={sorted.find((f) => f.id === profileId) ?? null} onclose={() => ((profileId = null), sfx('close'))} onask={askInvite} onplay={playWith} onparty={partyWith} onchat={openChat} ongift={(f) => gift.open({ friendId: f.id })} onmenu={openMenu} />
+    {/key}
+  {:else if tab === 'friends'}
     <div class="fv2" class:nofeed={friendsHub.feedHidden}>
-      <section class="fmain" aria-label="Список друзей">
+      <section class="fmain" aria-label="Друзья">
         {#if friends === null}
-          <div class="load" aria-busy="true">{#each Array.from({ length: 8 }, (_, k) => k) as k (k)}<i style:--k={k}></i>{/each}</div>
+          <div class="load" aria-busy="true">{#each Array.from({ length: 6 }, (_, k) => k) as k (k)}<i style:--k={k}></i>{/each}</div>
         {:else if friends.length === 0}
           <div class="first">
             <Empty icon="friends" title="Друзей пока нет" text="Добавь по нику или позови ссылкой — даже тех, у кого ещё нет VORDA." action={{ label: 'Добавить друга', icon: 'userPlus', run: () => (addOpen = true) }} second={{ label: 'Поиск пати', run: () => setTab('party') }} />
@@ -352,17 +386,38 @@
         {:else}
           <FriendsList
             friends={sorted}
+            {cards}
             {inParty}
-            hasParty={!!party.current}
-            oninvite={callFriend}
+            onopen={openProfile}
+            onplay={playWith}
+            onparty={partyWith}
             onask={askInvite}
             onchat={openChat}
             ongift={(f) => gift.open({ friendId: f.id })}
-            onmenu={openMenu}
             onfind={findPlayer}
             ongroup={(id) => ((groupEdit = { id }), sfx('open'))}
           >
             {#snippet top()}<Inbox reqs={reqs ?? []} onanswer={answer} oncall={callFriend} />{/snippet}
+            {#snippet bottom()}
+              {#if lobbies?.length}
+                <div class="sec"><h2>Найти компанию</h2><span class="c mono">{lobbies.length}</span><span class="hint">пати из «Поиска пати» — вступил, и хост позовёт тебя сам</span></div>
+                <div class="lobs">
+                  {#each lobbies.slice(0, 3) as l (l.id)}
+                    {@const cover = packCovers.of(l.packId)}
+                    <div class="lob">
+                      <div class="lcv">{#if cover}<img src={cover} alt="" loading="lazy" />{:else}<GenCover name={l.packName} loader="" compact />{/if}<span class="mono">{l.members}/{l.slots}</span></div>
+                      <div class="lb2"><b>{l.title}</b><small>{l.packName}{l.voice ? ' · с голосом' : ''}</small><button class="btn xs glass fx tight" disabled={l.members >= l.slots || l.id === party.lobbyId} onclick={() => joinLobby(l).then(() => setTab('party'))}>{l.members >= l.slots ? 'Мест нет' : 'Вступить'}</button></div>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+              <div class="sec"><h2>Ещё друзья</h2></div>
+              <div class="ghosts">
+                <button class="gcard fx" onclick={() => (addOpen = true)}><span class="gi"><Icon name="userPlus" size={20} /></span><b>Добавить друга</b><span>По нику VORDA или Minecraft</span></button>
+                <button class="gcard fx" onclick={() => ((linkOpen = true), sfx('open'))}><span class="gi"><Icon name="link" size={20} /></span><b>Ссылка-приглашение</b><span>Даже тем, у кого нет VORDA — лаунчер поставится сам</span></button>
+                <button class="gcard fx" onclick={() => setTab('party')}><span class="gi"><Icon name="gamepad" size={20} /></span><b>Поиск пати</b><span>Найди компанию прямо сейчас</span></button>
+              </div>
+            {/snippet}
           </FriendsList>
         {/if}
         <PartyBar {V} onmore={() => ((morePeople = true), sfx('open'))} oncreate={() => ((wizard = true), sfx('open'))} onsearch={() => setTab('party')} />
@@ -641,6 +696,119 @@
     50% {
       opacity: calc(0.6 - var(--k) * 0.06);
     }
+  }
+  .sec {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 10px 6px 10px;
+  }
+  .sec h2 {
+    font-size: 15px;
+    font-weight: 750;
+  }
+  .sec .c {
+    color: var(--ink-4);
+    font-size: 12.5px;
+  }
+  .sec .hint {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--ink-4);
+  }
+  .lobs,
+  .ghosts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .lob {
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+  }
+  .lcv {
+    position: relative;
+    height: 64px;
+    overflow: hidden;
+  }
+  .lcv img,
+  .lcv > :global(:not(span)) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .lcv span {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: rgba(6, 7, 10, 0.72);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .lb2 {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px 12px;
+  }
+  .lb2 b {
+    font-size: 13.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .lb2 small {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .btn.xs {
+    height: 30px;
+    padding: 0 11px;
+    font-size: 12.5px;
+    font-weight: 700;
+    border-radius: 9px;
+  }
+  .gcard {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-height: 124px;
+    padding: 14px 16px;
+    border: 1.5px dashed var(--line-2);
+    border-radius: 16px;
+    background: none;
+    color: var(--ink-3);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color 0.2s,
+      background-color 0.2s,
+      color 0.2s;
+  }
+  .gcard:hover {
+    border-color: var(--ac-line);
+    background: var(--ac-soft);
+    color: var(--ink);
+  }
+  .gcard b {
+    color: var(--ink);
+    font-size: 14.5px;
+  }
+  .gi {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    margin-bottom: auto;
+    border-radius: 12px;
+    background: var(--fill-2);
   }
   .body {
     flex: 1;

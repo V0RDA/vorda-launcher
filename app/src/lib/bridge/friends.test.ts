@@ -58,4 +58,23 @@ describe('входящие приглашения с сайта', () => {
     ]);
     expect(invitesOf(null, now)).toEqual([]);
   });
+
+  it('06.12: часы ПК спешат или отстают — живое приглашение сайта (с ttl) не теряется и живёт ~22 с с момента прихода', async () => {
+    const { invitesOf } = await import('./friends');
+    const site = { ttl: 30_000, incoming: [{ id: 'skew1', status: 'pending', fromName: 'Миша', expiresAt: '2026-11-29T10:00:20Z' }] };
+    // часы ПК спешат на минуту: по ним приглашение «истекло» 40 с назад
+    const ahead = Date.parse('2026-11-29T10:01:00Z');
+    const [a] = invitesOf({ data: site }, ahead);
+    expect(a?.id).toBe('skew1');
+    expect(a.expiresAt).toBe(ahead + 22_000);
+    // следующий опрос через 8 с — срок тот же, от первого прихода
+    expect(invitesOf({ data: site }, ahead + 8_000)[0].expiresAt).toBe(ahead + 22_000);
+    // часы отстают на 5 минут: по ним осталось 5 мин 20 с — больше срока жизни, тоже считаем от прихода
+    const behind = Date.parse('2026-11-29T09:55:00Z');
+    const [b] = invitesOf({ data: { ...site, incoming: [{ ...site.incoming[0], id: 'skew2' }] } }, behind);
+    expect(b.expiresAt).toBe(behind + 22_000);
+    // часы верные — срок сайта как есть
+    const ok = Date.parse('2026-11-29T10:00:05Z');
+    expect(invitesOf({ data: { ...site, incoming: [{ ...site.incoming[0], id: 'ok1' }] } }, ok)[0].expiresAt).toBe(Date.parse('2026-11-29T10:00:20Z'));
+  });
 });

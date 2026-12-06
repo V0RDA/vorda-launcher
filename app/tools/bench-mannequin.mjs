@@ -76,12 +76,17 @@ try {
   }
   c.close();
 } finally {
+  // профиль Chrome удаляется только после выхода браузера (иначе файлы заняты и папки копятся в %TEMP%)
+  const gone = new Promise((ok) => proc.once('exit', ok));
   proc.kill();
-  await sleep(1500);
-  try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 400 });
-  } catch {
-    /* профиль ещё занят браузером — уберёт система */
+  await Promise.race([gone, sleep(8000)]);
+  for (let i = 0; i < 10; i++) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      break;
+    } catch {
+      await sleep(500);
+    }
   }
 }
 console.log(JSON.stringify(out));
