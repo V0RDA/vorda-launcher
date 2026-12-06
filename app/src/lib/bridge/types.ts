@@ -604,6 +604,13 @@ export interface FeedPage {
   next: string | null;
 }
 /* ---------- Карточки и профиль друга (site/lib/friend-card.mjs, 06.12) ---------- */
+/** Актуальный скин игрока (site/lib/skins.mjs): ключ кэша голов — хеш текстуры, адрес — по хешу, Skin+ — выбор */
+export interface SkinRef {
+  key: string;
+  url: string;
+  slim: boolean;
+  skinplus: Record<string, unknown> | null;
+}
 export interface WornItem {
   slot: string;
   id: string;
@@ -617,8 +624,8 @@ export interface FriendCardInfo {
   worn: WornItem[];
   badges: { id: string; tier?: number; rarity: string }[];
   fav: { name: string; hours: number } | null;
-  /** только мок: свой PNG скина для превью (в лаунчере скин берётся по нику Minecraft) */
-  skin?: string | null;
+  /** актуальный скин; null — скин по умолчанию */
+  skin?: SkinRef | null;
 }
 export interface FriendProfile {
   self: boolean;
@@ -634,8 +641,7 @@ export interface FriendProfile {
   challengesDone: number;
   together: { games: number; last: number | null; pack: string | null } | null;
   wall: { canWrite: boolean; why: string | null };
-  /** только мок: свой PNG скина */
-  skin?: string | null;
+  skin?: SkinRef | null;
 }
 export interface WallComment {
   id: string;
@@ -1214,6 +1220,8 @@ export interface Commands extends ShopCommands, MonetizeCommands, Quests2Command
   invite_ask: [{ friendId: string }, { ok: true } | { ok: false; message: string }];
   /** Хозяин убрал запрос («Не сейчас») */
   invite_ask_dismiss: [{ friendId: string }, void];
+  /** Свой надетый скин — на сайт, чтобы друзья видели его на карточках (png: скин VORDA/свой, url: Mojang/Ely.by; null — по умолчанию) */
+  skin_publish: [{ png?: string; url?: string; slim: boolean; skinplus: Record<string, unknown> | null } | null, { hash: string } | null];
   /** Карточки друзей: уровень, надетое, значки, любимая сборка — всем сразу */
   friends_cards: [void, FriendCardInfo[]];
   /** Профиль друга (или свой) для лаунчера */

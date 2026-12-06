@@ -44,8 +44,14 @@ describe('лента друзей: разбор ответа сайта', () => 
 describe('карточки и профиль друга (06.12): разбор ответа сайта', () => {
   it('карточки: до 4 вещей и 3 значков, битые записи отброшены', () => {
     const c = cardsOf({ data: { items: [{ id: 'u1', level: 14, worn: [{ slot: 'cape', id: 'x', name: 'Плащ', rarity: 'epic' }, { bad: 1 }], badges: [{ id: 'early', rarity: 'legendary' }, { id: 'BAD!' }], fav: { name: 'Immortal', hours: 10 } }, { nope: 1 }] } });
-    expect(c).toEqual([{ id: 'u1', level: 14, worn: [{ slot: 'cape', id: 'x', name: 'Плащ', rarity: 'epic' }], badges: [{ id: 'early', rarity: 'legendary' }], fav: { name: 'Immortal', hours: 10 } }]);
+    expect(c).toEqual([{ id: 'u1', level: 14, worn: [{ slot: 'cape', id: 'x', name: 'Плащ', rarity: 'epic' }], badges: [{ id: 'early', rarity: 'legendary' }], fav: { name: 'Immortal', hours: 10 }, skin: null }]);
     expect(cardsOf(null)).toEqual([]);
+    // скин: только хеш SHA-256 → адрес текстуры на сайте; Skin+ — как пришёл (сайт уже проверил)
+    const h = 'a'.repeat(64);
+    expect(cardsOf({ data: { items: [{ id: 'u2', skin: { hash: h, slim: true, skinplus: { v: 1, hair: 'hair-bob' } } }, { id: 'u3', skin: { hash: '../x' } }] } }).map((c) => c.skin)).toEqual([
+      { key: h, url: `https://playvorda.ru/api/skins/${h}.png`, slim: true, skinplus: { v: 1, hair: 'hair-bob' } },
+      null,
+    ]);
   });
   it('профиль: ник Minecraft только валидный, «вместе» и стена', () => {
     const p = friendProfileOf({ data: { self: false, user: { id: 'u1', nickname: 'Lisa', avatar: 'fox', mcName: 'bad name!', since: '2026-01-01T00:00:00Z' }, level: { level: 5, levels: 30, season: 'Зима' }, worn: [], badges: { showcase: ['early'], items: [] }, packs: [{ id: 'imm', name: 'Immortal', hours: 3 }], totalHours: 3, challenges: [{ id: 'one-block', title: 'Один блок', rank: 'time', timeMs: 1000, me: { timeMs: 2000 } }], challengesDone: 1, together: { games: 2, last: '2026-12-05T00:00:00Z', pack: 'Immortal' }, wall: { canWrite: true } } });

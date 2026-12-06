@@ -1,6 +1,6 @@
 // Мок «Друзей» v2 (04.12): 120+ друзей для проверки списка, лента друзей страницами и «Попросить приглашение».
 // Только браузерный мок (npm run dev): в Tauri не грузится. Правила — как у сайта (site/lib/friends-feed.mjs).
-import type { AvatarId, CmdArgs, CmdResult, FeedItem, FeedReaction, Friend, FriendCardInfo, FriendProfile, InviteAsk, WallComment, WornItem } from './types';
+import type { AvatarId, CmdArgs, CmdResult, FeedItem, FeedReaction, Friend, FriendCardInfo, FriendProfile, InviteAsk, SkinRef, WallComment, WornItem } from './types';
 import { FRIENDS } from './mock-data';
 
 const AV: AvatarId[] = ['traveler', 'knight', 'mage', 'fox', 'creeper', 'ender'];
@@ -63,10 +63,14 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- карточки, профиль, стена (06.12) ---------- */
 const LOOKS = ['courier', 'deep', 'dj', 'frost', 'gardener', 'graffiti', 'nomad', 'north', 'pixel', 'polar', 'ranger', 'runeguard', 'runner', 'samurai', 'skater', 'starmage', 'waves'];
-const skinOfMock = (id: string) => {
+// мок: у каждого друга свой скин из проекта (как будто сайт отдал его хеш); у некоторых — объёмная причёска Skin+
+const SP_HAIR = ['hair-starmane', 'hair-mohawk', 'hair-ponytail', 'hair-curls', 'hair-topknot', 'hair-frost'];
+const skinOfMock = (id: string): SkinRef | null => {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return h % 6 === 5 ? '/skins/explorer.png' : `/skinplus/looks/look-${LOOKS[h % LOOKS.length]}.png`;
+  if (h % 9 === 8) return null; // скин по умолчанию
+  const url = h % 6 === 5 ? '/skins/explorer.png' : `/skinplus/looks/look-${LOOKS[h % LOOKS.length]}.png`;
+  return { key: 'mock:' + url, url, slim: h % 2 === 0, skinplus: h % 3 === 1 ? { v: 1, hair: SP_HAIR[h % SP_HAIR.length], ...(h % 5 === 0 ? { acc: ['acc-headphones'] } : {}) } : null };
 };
 const WEAR: WornItem[] = [
   { slot: 'wings', id: 'shop-rainbow-wings', name: 'Радужные крылья', rarity: 'epic' },
@@ -95,6 +99,7 @@ const wallFor = (nick: string) => {
 };
 
 export const friendsMock = {
+  skin_publish: async (b: CmdArgs<'skin_publish'>): Promise<CmdResult<'skin_publish'>> => (b ? { hash: 'mock' } : null),
   friends_cards: async (): Promise<FriendCardInfo[]> => {
     await wait(180);
     return ALL_FRIENDS.map(cardOf);
@@ -122,7 +127,7 @@ export const friendsMock = {
       challengesDone: 9,
       together: self ? null : { games: 18, last: t0 - 26 * H, pack: 'Immortal' },
       wall: { canWrite: true, why: null },
-      skin: self ? '/skins/arcanist.png' : c.skin,
+      skin: self ? { key: 'mock:/skins/arcanist.png', url: '/skins/arcanist.png', slim: false, skinplus: null } : c.skin,
     };
   },
   wall_list: async ({ nick }: CmdArgs<'wall_list'>): Promise<CmdResult<'wall_list'>> => {

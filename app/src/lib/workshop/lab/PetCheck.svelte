@@ -11,6 +11,7 @@
   import { boxThumb } from '../thumbs';
   import { petBoxes, withRarity } from '../accessories';
   import { withProcWings } from '../procWings';
+  import { untrack } from 'svelte';
 
   const q = new URLSearchParams(location.search);
   const only = q.get('pets')?.split(',') ?? null;
@@ -27,12 +28,16 @@
   let oldReady = $state(0);
   $effect(() => {
     if (!models || !list.length) return;
-    for (const i of list) {
-      const m = models[i.key];
-      if (m) old.set(i.id, thumbOf(i.key, m, S));
-      else void boxThumb('old|' + i.key, withRarity(petBoxes(i.m, i.p, false), i.rarity, i.p, 'ginger'), S / 14, 0.72, S).then((u) => (old.set(i.id, u), oldReady++));
-    }
-    oldReady++;
+    const ms = models, ls = list;
+    // только models/list: счётчик oldReady пишется из промисов — без untrack эффект перезапускал бы сам себя
+    untrack(() => {
+      for (const i of ls) {
+        const m = ms[i.key];
+        if (m) old.set(i.id, thumbOf(i.key, m, S));
+        else void boxThumb('old|' + i.key, withRarity(petBoxes(i.m, i.p, false), i.rarity, i.p, 'ginger'), S / 14, 0.72, S).then((u) => (old.set(i.id, u), oldReady++));
+      }
+      oldReady++;
+    });
   });
 
   type Hist = number[];
@@ -134,7 +139,7 @@
   }
   main {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 4px 14px;
     padding: 8px;
   }
@@ -143,7 +148,7 @@
   }
   section {
     display: grid;
-    grid-template-columns: 92px 96px 96px 140px;
+    grid-template-columns: 92px 96px 96px 1fr;
     align-items: center;
     gap: 6px;
     background: #121821;

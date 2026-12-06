@@ -46,6 +46,7 @@
   import FriendMenu, { type MenuAct } from '$lib/friends/FriendMenu.svelte';
   import GroupSheet from '$lib/friends/GroupSheet.svelte';
   import { friendsHub } from '$lib/friends/hub.svelte';
+  import { publishMySkin } from '$lib/friends/mySkin';
 
   type View = 'friends' | 'chats' | 'party';
   // «Заявки» теперь во «Входящих» над списком — старая ссылка на вкладку открывает список
@@ -55,6 +56,8 @@
   let reqs = $state<FriendRequest[] | null>(null);
   let lobbies = $state<Lobby[] | null>(null);
   friendsHub.load();
+  // свой скин мог поменяться в Мастерской — друзья увидят новую голову (отправка только при изменении)
+  void publishMySkin(app.account?.id);
   // 06.12: карточки — уровень Тропы, надетое, значки, любимая сборка (одним запросом, обновляются раз в 2 минуты)
   let cards = $state.raw<ReadonlyMap<string, FriendCardInfo>>(new Map());
   const loadCards = () => void call('friends_cards').then((l) => (cards = new Map(l.map((c) => [c.id, c])))).catch(() => {});

@@ -6,7 +6,9 @@
 //!   ответ «не хватает: X, Y» (старый код молча пропускал такие моды);
 //! - моды под чужой загрузчик отклоняются; дубли отсекаются по `modId`, а не по имени файла;
 //! - после копирования — офлайн-проверка метаданных всех jar (`content::check`); при недостающих
-//!   зависимостях всё добавленное откатывается.
+//!   зависимостях всё добавленное откатывается;
+//! - не сошлось — до трёх повторов с поправкой (`install_key`): Fabric API за модули `fabric-*`, новейшая
+//!   версия устаревшей библиотеки, другая версия самого мода (владелец 06.12, «M2»).
 use crate::account::Accounts;
 use crate::content::{self, ContentKind};
 use crate::library;
@@ -41,6 +43,38 @@ pub struct ModInstallResult {
     pub message: String,
     /// Проблемы совместимости после пробной установки; при любом fatal всё добавленное откатывается.
     pub issues: Vec<content::Issue>,
+    /// Моды сборки, обновлённые до новой версии под новый мод (прежние имена файлов).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub upgraded: Vec<String>,
+    /// Что подсказать следующей попытке (`install_key`): не уходит в интерфейс.
+    #[serde(skip)]
+    retry: Retry,
+}
+
+#[derive(Debug, Default)]
+struct Retry {
+    /// Корневой мод упёрся в `breaks` или в версию зависимости — можно взять другую его версию.
+    root_clash: bool,
+    /// SHA-1 версии корня, которая не подошла (только Modrinth).
+    root_sha1: Option<String>,
+    /// Файлы модов, чья версия не устроила новые моды (`dependency-version`).
+    outdated: Vec<String>,
+    /// Файл → проект Modrinth для того, что ставилось в этой попытке.
+    batch: HashMap<String, String>,
+}
+
+/// Сколько наборов пробуем для одного мода: добавить Fabric API за его модули, обновить библиотеку
+/// под новую версию мода, взять другую версию самого мода (владелец 06.12, «M2»).
+const ATTEMPTS: usize = 4;
+
+#[derive(Debug, Default)]
+struct Plan {
+    /// Добавочные ключи: Fabric API за модули `fabric-*`, `mrn:<проект>` — новейшая версия библиотеки.
+    extra: Vec<String>,
+    /// Файлы сборки, которые меняются на новую версию (её даёт `extra`); при неудаче возвращаются.
+    replace: Vec<String>,
+    /// SHA-1 версий корневого мода, которые уже не подошли.
+    skip_root: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -68,7 +102,10 @@ fn norm(id: &str) -> String {
     id.to_ascii_lowercase().replace(['-', ' '], "_")
 }
 
-async fn modrinth_pick(project: &str, minecraft: &str, loaders: &[&str], cancel: &Cancel) -> Res<Option<(Pick, Vec<String>)>> {
+/// Версия проекта под сборку. `newest` — новейшая любого канала (обновление библиотеки под новый мод), иначе
+/// сначала новейший релиз. Версии, чей файл уже не подошёл сборке (`skip`, SHA-1), пропускаются — тогда
+/// следующая по свежести.
+async fn modrinth_pick(project: &str, minecraft: &str, loaders: &[&str], newest: bool, skip: &[String], cancel: &Cancel) -> Res<Option<(Pick, Vec<String>)>> {
     let valid = |s: &str| (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
     if !valid(project) {
         return Ok(None);
@@ -80,8 +117,39 @@ async fn modrinth_pick(project: &str, minecraft: &str, loaders: &[&str], cancel:
         Err(e) if e.contains("HTTP 404") => return Ok(None),
         Err(e) => return Err(e),
     };
-    let Some(version) = versions.iter().find(|v| v["version_type"] == "release").or(versions.first()) else { return Ok(None) };
-    Ok(from_version(version, &format!("mr:{project}")))
+    let key = format!("mr:{project}");
+    Ok(preferred(&versions, newest).into_iter().filter_map(|v| from_version(v, &key)).find(|(p, _)| !skip.contains(&p.sha1)))
+}
+
+/// Порядок версий (Modrinth отдаёт их от новых к старым): новейший релиз первым (если не `newest`), дальше все по свежести.
+fn preferred(versions: &[Value], newest: bool) -> Vec<&Value> {
+    let first = if newest { None } else { versions.iter().position(|v| v["version_type"] == "release") };
+    first.map(|i| &versions[i]).into_iter().chain(versions.iter().enumerate().filter(|(i, _)| Some(*i) != first).map(|(_, v)| v)).collect()
+}
+
+/// Modrinth-проект Fabric API.
+const FABRIC_API: &str = "P7dR8mSH";
+
+/// Проект, который даёт недостающий modId, если его нет в сборке. Модули Fabric API (`fabric-command-api-v2`,
+/// `fabric-api-base`, …), `fabric-api` и старое `fabric` — это Fabric API: Emotecraft и Player Animation Library
+/// требуют модули, а не сам Fabric API, и на Modrinth его не указывают (владелец 06.12, «M2»).
+/// Только Fabric и Quilt: на Forge/NeoForge эти id даёт Forgified Fabric API под Connector.
+pub fn provider_of(mod_id: &str, loader: &str) -> Option<String> {
+    if !matches!(loader, "fabric" | "quilt") {
+        return None;
+    }
+    let id = mod_id.trim().to_ascii_lowercase().replace('_', "-");
+    (crate::fixcheck::canon_id(&id) == "fabric_api" || fabric_api_module(&id)).then(|| format!("mr:{FABRIC_API}"))
+}
+
+/// Модуль Fabric API: `fabric-<имя>-v<N>`, `fabric-api-base`, `fabric-renderer-indigo`. Похожие id чужих модов — нет.
+fn fabric_api_module(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix("fabric-") else { return false };
+    if matches!(rest, "loader" | "permissions-api-v0" | "language-kotlin" | "language-scala" | "language-groovy") {
+        return false;
+    }
+    matches!(rest, "api-base" | "renderer-indigo")
+        || rest.rsplit_once("-v").is_some_and(|(name, n)| !name.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Закреплённая версия (`version_id` в зависимостях Modrinth): ставим ровно её, если она подходит сборке.
@@ -227,7 +295,76 @@ pub async fn install_pinned(dir: &Path, version_id: &str, accounts: &Accounts, c
     install_key(dir, format!("mrv:{version_id}"), accounts, cancel).await
 }
 
+/// Ставит мод; если не сошлось — ещё до трёх попыток с поправленным набором (каждая атомарна: при fatal
+/// сборка возвращается как была). Порядок: недостающие модули Fabric API → обновить устаревшую библиотеку →
+/// другая версия самого мода (Poly+ 2.2 запрещён OneConfig «polyplus <2.3.0», Poly+ 2.6 требует OneConfig ≥1.11).
 async fn install_key(dir: &Path, root: String, accounts: &Accounts, cancel: &Cancel) -> Res<ModInstallResult> {
+    let mut plan = Plan::default();
+    let mut result = attempt(dir, &root, &plan, accounts, cancel).await?;
+    let loader = {
+        let manifest = library::read_manifest(dir)?;
+        crate::runtime::parse_loader_spec(manifest.get("loader").and_then(Value::as_str)).ok().flatten().map(|(k, _)| k.id().to_string()).unwrap_or_default()
+    };
+    for _ in 1..ATTEMPTS {
+        if result.ok || result.issues.is_empty() {
+            break;
+        }
+        cancel.check()?;
+        if !next_plan(&mut plan, &mut result, dir, &loader, cancel).await {
+            break;
+        }
+        // Повтор не удался по сети — честнее вернуть причину первой попытки.
+        match attempt(dir, &root, &plan, accounts, cancel).await {
+            Ok(next) => result = next,
+            Err(_) => break,
+        }
+    }
+    Ok(result)
+}
+
+/// Поправка набора по итогу неудачной попытки; `false` — поправить нечего.
+async fn next_plan(plan: &mut Plan, result: &mut ModInstallResult, dir: &Path, loader: &str, cancel: &Cancel) -> bool {
+    let mut changed = false;
+    for key in result.missing.iter().filter_map(|id| provider_of(id, loader)) {
+        if !plan.extra.contains(&key) {
+            plan.extra.push(key);
+            changed = true;
+        }
+    }
+    if changed {
+        return true;
+    }
+    for file in std::mem::take(&mut result.retry.outdated) {
+        let in_batch = result.retry.batch.get(&file).cloned();
+        let project = match &in_batch {
+            Some(p) => Some(p.clone()),
+            None => modrinth_project_of(&dir.join("mods").join(&file), cancel).await,
+        };
+        let Some(project) = project else { continue };
+        let key = format!("mrn:{project}");
+        if plan.extra.contains(&key) {
+            continue;
+        }
+        if in_batch.is_none() {
+            plan.replace.push(file);
+        }
+        plan.extra.push(key);
+        changed = true;
+    }
+    if changed {
+        return true;
+    }
+    match result.retry.root_sha1.take() {
+        Some(sha1) if result.retry.root_clash && !plan.skip_root.contains(&sha1) => {
+            plan.skip_root.push(sha1);
+            true
+        }
+        _ => false,
+    }
+}
+
+async fn attempt(dir: &Path, root: &str, plan: &Plan, accounts: &Accounts, cancel: &Cancel) -> Res<ModInstallResult> {
+    let root = root.to_string();
     let manifest = library::read_manifest(dir)?;
     let minecraft = manifest.get("minecraft").and_then(Value::as_str).ok_or("В сборке не указана версия Minecraft.")?.to_string();
     let loader = crate::runtime::parse_loader_spec(manifest.get("loader").and_then(Value::as_str))?
@@ -242,7 +379,8 @@ async fn install_key(dir: &Path, root: String, accounts: &Accounts, cancel: &Can
     };
     let present: HashSet<String> = existing.iter().filter_map(|i| i.mod_id.as_deref().map(norm)).collect();
 
-    let mut queue = VecDeque::from([root.clone()]);
+    // Обновления и Fabric API — раньше зависимостей корня: при одном проекте в наборе остаётся первый выбранный файл.
+    let mut queue: VecDeque<String> = std::iter::once(root.clone()).chain(plan.extra.iter().cloned()).collect();
     let mut seen = HashSet::new();
     let mut picks: Vec<Pick> = Vec::new();
     let mut missing_keys = Vec::new();
@@ -256,8 +394,11 @@ async fn install_key(dir: &Path, root: String, accounts: &Accounts, cancel: &Can
         }
         let picked = if let Some(v) = key.strip_prefix("mrv:") {
             modrinth_pinned(v, &minecraft, &loaders, cancel).await?
+        } else if let Some(id) = key.strip_prefix("mrn:") {
+            modrinth_pick(id, &minecraft, &loaders, true, &[], cancel).await?
         } else if let Some(id) = key.strip_prefix("mr:") {
-            modrinth_pick(id, &minecraft, &loaders, cancel).await?
+            let skip: &[String] = if key == root { &plan.skip_root } else { &[] };
+            modrinth_pick(id, &minecraft, &loaders, false, skip, cancel).await?
         } else if let Some(id) = key.strip_prefix("cf:").and_then(|i| i.parse::<u64>().ok()) {
             curseforge_pick(accounts, id, &minecraft, loader).await?
         } else {
@@ -294,12 +435,13 @@ async fn install_key(dir: &Path, root: String, accounts: &Accounts, cancel: &Can
         return Ok(result);
     }
 
-    // Уже стоящие в сборке зависимости (по slug ≈ modId) пропускаем; корневой мод ставим всегда.
+    // Уже стоящие в сборке зависимости (по slug ≈ modId) пропускаем; корневой мод и обновления ставим всегда.
+    let upgrades: HashSet<String> = plan.extra.iter().filter_map(|k| k.strip_prefix("mrn:")).map(|p| format!("mr:{p}")).collect();
     let mut to_get = Vec::new();
     for pick in picks {
         let id = pick.key.split(':').nth(1).unwrap_or_default();
         let slug = titles.get(&format!("slug:{id}")).map(|s| norm(s));
-        if pick.key != root && slug.is_some_and(|s| present.contains(&s)) {
+        if pick.key != root && !upgrades.contains(&pick.key) && slug.is_some_and(|s| present.contains(&s)) {
             result.skipped.push(title(&pick.key));
             continue;
         }
@@ -324,11 +466,14 @@ async fn install_key(dir: &Path, root: String, accounts: &Accounts, cancel: &Can
     }
     let paths: Vec<_> = to_get.iter().map(|p| staging.join(&p.file_name)).collect();
     let root_file = to_get.iter().find(|p| p.key == root).map(|p| p.file_name.clone());
+    let root_sha1 = to_get.iter().find(|p| p.key == root && root.starts_with("mr:")).map(|p| p.sha1.clone());
+    let batch: HashMap<String, String> = to_get.iter().filter_map(|p| Some((p.file_name.clone(), p.key.strip_prefix("mr:")?.to_string()))).collect();
     let d = dir.to_path_buf();
     let loader_owned = loader.to_string();
     let mc = minecraft.clone();
+    let replace = plan.replace.clone();
     let outcome = tokio::task::spawn_blocking(move || -> Res<ModInstallResult> {
-        let result = place(&d, &paths, &loader_owned, &mc, &present, root_file.as_deref());
+        let result = place(&d, &paths, &loader_owned, &mc, &present, root_file.as_deref(), &replace);
         let _ = std::fs::remove_dir_all(staging);
         result
     })
@@ -341,12 +486,16 @@ async fn install_key(dir: &Path, root: String, accounts: &Accounts, cancel: &Can
     result.conflicts = outcome.conflicts;
     result.issues = outcome.issues;
     result.ok = outcome.ok;
+    result.upgraded = outcome.upgraded;
+    result.retry = Retry { root_sha1, batch, ..outcome.retry };
     result.message = if !outcome.message.is_empty() {
         outcome.message
     } else if !result.missing.is_empty() {
         format!("Не хватает: {} — добавленное откатено, сборка не изменена.", result.missing.join(", "))
     } else if result.added.is_empty() {
         "Ничего не добавлено: всё нужное уже есть в сборке.".into()
+    } else if !result.upgraded.is_empty() {
+        format!("Добавлено модов: {}. Обновлены под новый мод: {}.", result.added.len(), result.upgraded.join(", "))
     } else {
         format!("Добавлено модов: {}.", result.added.len())
     };
@@ -355,11 +504,52 @@ async fn install_key(dir: &Path, root: String, accounts: &Accounts, cancel: &Can
 
 /// Копирует моды в сборку, отсеивает чужой загрузчик и дубли, проверяет совместимость; при любом fatal — откат.
 /// Файлы, имя которых уже есть в сборке, не перезаписываются (иначе откат удалил бы прежний мод игрока).
-pub fn place(dir: &Path, paths: &[std::path::PathBuf], loader: &str, minecraft: &str, present: &HashSet<String>, root_file: Option<&str>) -> Res<ModInstallResult> {
-    let mut result = ModInstallResult::default();
+/// `replace` — файлы сборки, которые меняются на новые версии из `paths`: они отходят в сторону на время
+/// проверки и возвращаются на место, если с новыми модами сборка не сходится.
+pub fn place(dir: &Path, paths: &[std::path::PathBuf], loader: &str, minecraft: &str, present: &HashSet<String>, root_file: Option<&str>, replace: &[String]) -> Res<ModInstallResult> {
     if loader.is_empty() {
         return Err("В ванильную сборку моды не ставятся — создай сборку с Fabric, Forge, NeoForge или Quilt.".into());
     }
+    let mods = dir.join("mods");
+    let backup = dir.join(".vorda").join(format!("replaced-{}", util::time_ms()));
+    let mut present = present.clone();
+    let mut moved: Vec<(String, String)> = Vec::new();
+    if !replace.is_empty() {
+        let index = content::mods_index(dir)?;
+        for file in replace {
+            let Some(item) = index.iter().find(|i| &i.file == file && i.enabled) else { continue };
+            if !util::valid_file_name(file) || std::fs::create_dir_all(&backup).is_err() {
+                continue;
+            }
+            if std::fs::rename(mods.join(file), backup.join(file)).is_ok() {
+                if let Some(id) = item.mod_id.as_deref() {
+                    present.remove(&norm(id));
+                }
+                moved.push((file.clone(), item.name.clone()));
+            }
+        }
+    }
+    let outcome = place_checked(dir, paths, loader, minecraft, &present, root_file);
+    let keep_new = matches!(&outcome, Ok(r) if r.ok);
+    let mut restored = true;
+    if !keep_new {
+        for (file, _) in &moved {
+            restored &= std::fs::rename(backup.join(file), mods.join(file)).is_ok();
+        }
+    }
+    // Не вернулся прежний файл — папку не удаляем: мод игрока не должен пропасть.
+    if restored {
+        let _ = std::fs::remove_dir_all(&backup);
+    }
+    let mut result = outcome?;
+    if keep_new {
+        result.upgraded = moved.into_iter().map(|(_, name)| name).collect();
+    }
+    Ok(result)
+}
+
+fn place_checked(dir: &Path, paths: &[std::path::PathBuf], loader: &str, minecraft: &str, present: &HashSet<String>, root_file: Option<&str>) -> Res<ModInstallResult> {
+    let mut result = ModInstallResult::default();
     let mods = dir.join("mods");
     let taken = |name: &str| mods.join(name).exists() || mods.join(format!("{name}.disabled")).exists();
     let mut fresh = Vec::new();
@@ -411,6 +601,27 @@ pub fn place(dir: &Path, paths: &[std::path::PathBuf], loader: &str, minecraft: 
     let mine: Vec<content::Issue> = issues.into_iter().filter(|i| i.mods.iter().any(|m| ours.contains(m))).collect();
     if mine.iter().any(|i| i.severity == "fatal") {
         rollback(&kept);
+        // Подсказки следующей попытке: корень упёрся в чужой запрет или версию зависимости; чья версия не устроила.
+        let root_name = root_file.and_then(|f| kept.iter().find(|i| i.file == f)).map(|i| i.name.clone());
+        let fatal = || mine.iter().filter(|i| i.severity == "fatal");
+        result.retry.root_clash = root_name.as_ref().is_some_and(|r| fatal().any(|i| matches!(i.kind.as_str(), "breaks" | "dependency-version") && i.mods.contains(r)));
+        let mut pack: Option<Vec<content::ContentItem>> = None;
+        // Устаревший — тот, чья версия не устроила: поставщик зависимости или мод под чужим запретом `breaks`
+        // (Poly+ зависимостью EmoteCraft Oneclient Compat). Корень сюда не входит — для него другая версия корня.
+        let outdated = fatal().filter_map(|i| match (i.kind.as_str(), i.mods.as_slice()) {
+            ("dependency-version", [needs, provider]) if ours.contains(needs) => Some(provider),
+            ("breaks", [_, broken]) => Some(broken),
+            _ => None,
+        });
+        for provider in outdated.filter(|p| Some(*p) != root_name.as_ref()) {
+            let file = match kept.iter().find(|k| &k.name == provider) {
+                Some(k) => Some(k.file.clone()),
+                None => pack.get_or_insert_with(|| content::mods_index(dir).unwrap_or_default()).iter().find(|p| &p.name == provider && p.enabled).map(|p| p.file.clone()),
+            };
+            if let Some(file) = file.filter(|f| !result.retry.outdated.contains(f)) {
+                result.retry.outdated.push(file);
+            }
+        }
         result.missing = mine
             .iter()
             .filter(|i| i.kind == "missing-dependency")
@@ -500,19 +711,19 @@ mod tests {
         jar(&incoming.join("needy.jar"), r#"{"schemaVersion":1,"id":"needy","version":"1.0","name":"Needy","depends":{"absent_lib":"*"}}"#);
         forge_jar(&incoming.join("forgeonly.jar"), "forgeonly");
         let paths = vec![incoming.join("good.jar"), incoming.join("forgeonly.jar")];
-        let result = place(&dir, &paths, "fabric", "1.20.1", &HashSet::new(), None).unwrap();
+        let result = place(&dir, &paths, "fabric", "1.20.1", &HashSet::new(), None, &[]).unwrap();
         assert_eq!(result.added, vec!["good.jar".to_string()]);
         assert_eq!(result.wrong_loader.len(), 1);
         assert!(!dir.join("mods").join("forgeonly.jar").exists());
         // Мод без своей зависимости — откат, сборка не меняется.
-        let result = place(&dir, &[incoming.join("needy.jar")], "fabric", "1.20.1", &HashSet::new(), None).unwrap();
+        let result = place(&dir, &[incoming.join("needy.jar")], "fabric", "1.20.1", &HashSet::new(), None, &[]).unwrap();
         assert_eq!(result.missing, vec!["absent_lib".to_string()]);
         assert!(!result.ok && result.issues.iter().any(|i| i.severity == "fatal"));
         assert!(!dir.join("mods").join("needy.jar").exists());
         // Дубль по modId — не ставится второй раз.
         let present = HashSet::from(["good".to_string()]);
         std::fs::copy(incoming.join("good.jar"), incoming.join("good-copy.jar")).unwrap();
-        let result = place(&dir, &[incoming.join("good-copy.jar")], "fabric", "1.20.1", &present, None).unwrap();
+        let result = place(&dir, &[incoming.join("good-copy.jar")], "fabric", "1.20.1", &present, None, &[]).unwrap();
         assert!(result.added.is_empty() && result.skipped.len() == 1);
     }
 
@@ -524,27 +735,182 @@ mod tests {
         // Уже стоящий мод игрока с тем же именем файла не перезаписывается и не удаляется откатом.
         jar(&dir.join("mods").join("same.jar"), r#"{"schemaVersion":1,"id":"mine","version":"1.0","name":"Mine"}"#);
         jar(&incoming.join("same.jar"), r#"{"schemaVersion":1,"id":"theirs","version":"2.0","name":"Theirs"}"#);
-        let result = place(&dir, &[incoming.join("same.jar")], "fabric", "1.20.1", &HashSet::new(), None).unwrap();
+        let result = place(&dir, &[incoming.join("same.jar")], "fabric", "1.20.1", &HashSet::new(), None, &[]).unwrap();
         assert_eq!(result.skipped, vec!["same.jar".to_string()]);
         assert!(dir.join("mods").join("same.jar").exists());
         // Жёсткий breaks с модом сборки — откат, ok=false.
         jar(&incoming.join("breaker.jar"), r#"{"schemaVersion":1,"id":"breaker","version":"1.0","name":"Breaker","breaks":{"mine":"*"}}"#);
-        let result = place(&dir, &[incoming.join("breaker.jar")], "fabric", "1.20.1", &HashSet::new(), None).unwrap();
+        let result = place(&dir, &[incoming.join("breaker.jar")], "fabric", "1.20.1", &HashSet::new(), None, &[]).unwrap();
         assert!(!result.ok && result.issues.iter().any(|i| i.kind == "breaks" && i.severity == "fatal"), "{result:?}");
         assert!(!dir.join("mods").join("breaker.jar").exists());
         // Второй файл с тем же modId другого мода — дубль, откат.
         jar(&incoming.join("clone.jar"), r#"{"schemaVersion":1,"id":"mine","version":"3.0","name":"Clone"}"#);
-        let result = place(&dir, &[incoming.join("clone.jar")], "fabric", "1.20.1", &HashSet::new(), None).unwrap();
+        let result = place(&dir, &[incoming.join("clone.jar")], "fabric", "1.20.1", &HashSet::new(), None, &[]).unwrap();
         assert!(!result.ok && result.issues.iter().any(|i| i.kind == "duplicate"), "{result:?}");
         assert!(!dir.join("mods").join("clone.jar").exists());
         // Корневой мод не для этого загрузчика — его зависимость тоже не ставится.
         forge_jar(&incoming.join("root.jar"), "rootmod");
         jar(&incoming.join("dep.jar"), r#"{"schemaVersion":1,"id":"dep","version":"1.0","name":"Dep"}"#);
-        let result = place(&dir, &[incoming.join("root.jar"), incoming.join("dep.jar")], "fabric", "1.20.1", &HashSet::new(), Some("root.jar")).unwrap();
+        let result = place(&dir, &[incoming.join("root.jar"), incoming.join("dep.jar")], "fabric", "1.20.1", &HashSet::new(), Some("root.jar"), &[]).unwrap();
         assert!(!result.ok && result.added.is_empty(), "{result:?}");
         assert!(!dir.join("mods").join("dep.jar").exists());
         // Ванильная сборка модов не принимает.
-        assert!(place(&dir, &[incoming.join("dep.jar")], "", "1.20.1", &HashSet::new(), None).is_err());
+        assert!(place(&dir, &[incoming.join("dep.jar")], "", "1.20.1", &HashSet::new(), None, &[]).is_err());
+    }
+
+    fn pack_mc(minecraft: &str, loader: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("p");
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("in")).unwrap();
+        std::fs::write(dir.join(library::MANIFEST), format!(r#"{{"name":"P","minecraft":"{minecraft}","loader":"{loader}"}}"#)).unwrap();
+        (tmp, dir)
+    }
+
+    #[test]
+    fn fabric_api_modules_resolve_to_fabric_api() {
+        let fapi = Some(format!("mr:{FABRIC_API}"));
+        for id in ["fabric-command-api-v2", "fabric-api-base", "fabric_networking_api_v1", "fabric-renderer-indigo", "fabric", "fabric-api", "fabric_api"] {
+            assert_eq!(provider_of(id, "fabric"), fapi, "{id}");
+            assert_eq!(provider_of(id, "quilt"), fapi, "{id}");
+        }
+        // Чужие моды с похожим именем и Forge (там это Forgified Fabric API под Connector) — не Fabric API.
+        for id in ["fabric-language-kotlin", "fabric-permissions-api-v0", "fabricloader", "fabric-loader", "emotecraft", "fabric-", "fabric-v2"] {
+            assert_eq!(provider_of(id, "fabric"), None, "{id}");
+        }
+        assert_eq!(provider_of("fabric-command-api-v2", "forge"), None);
+        assert_eq!(provider_of("fabric-command-api-v2", "neoforge"), None);
+    }
+
+    #[test]
+    fn release_first_then_newest_versions() {
+        let vs: Vec<Value> = serde_json::from_str(r#"[{"id":"a","version_type":"beta"},{"id":"b","version_type":"release"},{"id":"c","version_type":"alpha"}]"#).unwrap();
+        let ids = |newest| preferred(&vs, newest).iter().map(|v| v["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(false), ["b", "a", "c"]);
+        assert_eq!(ids(true), ["a", "b", "c"]);
+    }
+
+    /// Владелец 06.12, «M2» (Minecraft 26.3 Fabric): Emotecraft и Player Animation Library требуют модули
+    /// Fabric API (fabric-command-api-v2 …), а сам Fabric API на Modrinth не указывают. Без него — откат с
+    /// недостающими модулями, которые `provider_of` сводит к Fabric API; с ним (вложенные jar) — встаёт.
+    /// EBTE раньше Emotecraft: ждёт (`waits_for_dependency`) и встаёт после.
+    #[test]
+    fn emotecraft_without_fabric_api_gets_it_and_cart_order_does_not_matter() {
+        let (tmp, dir) = pack_mc("1.20.1", "fabric-0.16.10");
+        let incoming = tmp.path().join("in");
+        let module = |id: &str, v: &str| fabric_mod(id, v, "{}");
+        let fapi = crate::content::tests::jar(&[
+            ("fabric.mod.json", br#"{"schemaVersion":1,"id":"fabric-api","version":"0.169.0+26.3","name":"Fabric API","jars":[{"file":"META-INF/jars/fabric-command-api-v2-3.1.5+12f409e25d.jar"},{"file":"META-INF/jars/fabric-resource-loader-v1-1.0.0+aa.jar"}]}"#),
+            ("META-INF/jars/fabric-command-api-v2-3.1.5+12f409e25d.jar", &module("fabric-command-api-v2", "3.1.5+12f409e25d")),
+            ("META-INF/jars/fabric-resource-loader-v1-1.0.0+aa.jar", &module("fabric-resource-loader-v1", "1.0.0+aa")),
+        ]);
+        std::fs::write(incoming.join("fabric-api-0.169.0+26.3.jar"), fapi).unwrap();
+        std::fs::write(incoming.join("pal.jar"), fabric_mod("player_animation_library", "1.2.10+mc.26.3", r#"{"fabric-resource-loader-v1":"*","fabric-command-api-v2":"*"}"#)).unwrap();
+        std::fs::write(incoming.join("emotecraft.jar"), fabric_mod("emotecraft", "3.5.0-b.build.179", r#"{"fabric-command-api-v2":"*","player_animation_library":">=1.2.7+mc.26.3"}"#)).unwrap();
+        std::fs::write(incoming.join("ebte.jar"), fabric_mod("ebte", "1.0.0", r#"{"emotecraft":"*"}"#)).unwrap();
+        let at = |n: &str| incoming.join(n);
+
+        // EBTE первым в корзине: Emotecraft ещё нет — откат, но такой мод ждёт и повторяется после остальных.
+        let r = place(&dir, &[at("ebte.jar")], "fabric", "1.20.1", &HashSet::new(), Some("ebte.jar"), &[]).unwrap();
+        assert!(!r.ok && r.missing == ["emotecraft"], "{r:?}");
+        assert!(crate::content_catalog::waits_for_dependency(&r));
+        assert!(!dir.join("mods/ebte.jar").exists());
+
+        // Emotecraft + PAL без Fabric API: откат, не хватает только модулей Fabric API.
+        let r = place(&dir, &[at("emotecraft.jar"), at("pal.jar")], "fabric", "1.20.1", &HashSet::new(), Some("emotecraft.jar"), &[]).unwrap();
+        assert!(!r.ok && !r.missing.is_empty(), "{r:?}");
+        assert!(r.missing.iter().all(|id| provider_of(id, "fabric") == Some(format!("mr:{FABRIC_API}"))), "{r:?}");
+        assert!(!dir.join("mods/emotecraft.jar").exists() && !dir.join("mods/pal.jar").exists());
+
+        // Следующая попытка с Fabric API — встаёт целиком.
+        let r = place(&dir, &[at("emotecraft.jar"), at("pal.jar"), at("fabric-api-0.169.0+26.3.jar")], "fabric", "1.20.1", &HashSet::new(), Some("emotecraft.jar"), &[]).unwrap();
+        assert!(r.ok && r.added.len() == 3, "{r:?}");
+
+        // Повтор EBTE после остальных — встаёт.
+        let r = place(&dir, &[at("ebte.jar")], "fabric", "1.20.1", &HashSet::new(), Some("ebte.jar"), &[]).unwrap();
+        assert!(r.ok, "{r:?}");
+
+        // Мод с по-настоящему недостающей зависимостью по-прежнему откатывается целиком.
+        std::fs::write(incoming.join("needy.jar"), fabric_mod("needy", "1.0", r#"{"absent_lib":"*"}"#)).unwrap();
+        let r = place(&dir, &[at("needy.jar")], "fabric", "1.20.1", &HashSet::new(), Some("needy.jar"), &[]).unwrap();
+        assert!(!r.ok && r.missing == ["absent_lib"] && provider_of("absent_lib", "fabric").is_none());
+        assert!(!dir.join("mods/needy.jar").exists());
+    }
+
+    fn fabric_mod(id: &str, version: &str, depends: &str) -> Vec<u8> {
+        fabric_mod_x(id, id, version, depends, "")
+    }
+
+    fn fabric_mod_x(id: &str, name: &str, version: &str, depends: &str, extra: &str) -> Vec<u8> {
+        let json = format!(r#"{{"schemaVersion":1,"id":"{id}","version":"{version}","name":"{name}","depends":{depends}{extra}}}"#);
+        crate::content::tests::jar(&[("fabric.mod.json", json.as_bytes())])
+    }
+
+    /// «OneConfig не работает вместе с PolyPlus» (владелец 06.12): OneConfig 1.11.0 запрещает `polyplus <2.3.0`,
+    /// Poly+ 2.6.1 требует `oneconfigv1 >=1.11.0`. Старая версия Poly+ — корень упёрся в запрет (берём другую);
+    /// новая при OneConfig 1.10.3 — тот устарел: обновляется, а при неудаче возвращается на место.
+    #[test]
+    fn polyplus_with_old_oneconfig_upgrades_it_or_restores_it() {
+        let (tmp, dir) = pack_mc("1.20.1", "fabric-0.16.10");
+        let incoming = tmp.path().join("in");
+        let oneconfig = |v: &str| fabric_mod_x("oneconfig", "OneConfig", v, "{}", r#","provides":["oneconfigv1","oneconfigbootstrap"],"breaks":{"polydium":"<1.2.0","polyplus":"<2.3.0"}"#);
+        std::fs::write(dir.join("mods/OneConfig-26.3-fabric-1.10.3.jar"), oneconfig("1.10.3")).unwrap();
+        std::fs::write(incoming.join("OneConfig-26.3-fabric-1.11.0.jar"), oneconfig("1.11.0")).unwrap();
+        std::fs::write(incoming.join("polyplus-2.2.0.jar"), fabric_mod_x("polyplus", "PolyPlus", "2.2.0", r#"{"oneconfigv1":">=1.9.0"}"#, "")).unwrap();
+        std::fs::write(incoming.join("polyplus-2.6.1+26.3.jar"), fabric_mod_x("polyplus", "PolyPlus", "2.6.1", r#"{"oneconfigv1":">=1.11.0"}"#, "")).unwrap();
+        std::fs::write(incoming.join("polyplus-9.jar"), fabric_mod_x("polyplus", "PolyPlus", "9.0.0", r#"{"oneconfigv1":">=9"}"#, "")).unwrap();
+        let at = |n: &str| incoming.join(n);
+        let present = HashSet::from(["oneconfig".to_string()]);
+
+        // Старый Poly+ запрещён OneConfig — корень упёрся в breaks: следующей попыткой берётся другая его версия.
+        let r = place(&dir, &[at("polyplus-2.2.0.jar")], "fabric", "1.20.1", &present, Some("polyplus-2.2.0.jar"), &[]).unwrap();
+        assert!(!r.ok && r.retry.root_clash && r.retry.outdated.is_empty() && r.issues.iter().any(|i| i.kind == "breaks"), "{r:?}");
+        // Тот же старый Poly+ зависимостью другого мода (EmoteCraft Oneclient Compat) — устарел он, а не корень.
+        std::fs::write(incoming.join("compat.jar"), fabric_mod_x("emotecraft_oneclient_compat", "EmoteCraft Oneclient Compat", "1.0", r#"{"polyplus":"*"}"#, "")).unwrap();
+        let r = place(&dir, &[at("compat.jar"), at("polyplus-2.2.0.jar")], "fabric", "1.20.1", &present, Some("compat.jar"), &[]).unwrap();
+        assert!(!r.ok && !r.retry.root_clash && r.retry.outdated == ["polyplus-2.2.0.jar"], "{r:?}");
+        assert!(!dir.join("mods/compat.jar").exists());
+        // Новый Poly+ запретом не задет; ему мал OneConfig 1.10.3 — тот помечен устаревшим.
+        let r = place(&dir, &[at("polyplus-2.6.1+26.3.jar")], "fabric", "1.20.1", &present, Some("polyplus-2.6.1+26.3.jar"), &[]).unwrap();
+        assert!(!r.ok && !r.issues.iter().any(|i| i.kind == "breaks"), "{r:?}");
+        assert_eq!(r.retry.outdated, ["OneConfig-26.3-fabric-1.10.3.jar"]);
+
+        // Обновление, которое не помогает: новый OneConfig убран, прежний вернулся.
+        let r = place(&dir, &[at("OneConfig-26.3-fabric-1.11.0.jar"), at("polyplus-9.jar")], "fabric", "1.20.1", &present, Some("polyplus-9.jar"), &["OneConfig-26.3-fabric-1.10.3.jar".into()]).unwrap();
+        assert!(!r.ok && r.upgraded.is_empty(), "{r:?}");
+        assert!(dir.join("mods/OneConfig-26.3-fabric-1.10.3.jar").exists());
+        assert!(!dir.join("mods/OneConfig-26.3-fabric-1.11.0.jar").exists() && !dir.join("mods/polyplus-9.jar").exists());
+
+        // Обновление OneConfig 1.10.3 → 1.11.0 вместе с Poly+ 2.6.1 — встаёт, прежний файл убран.
+        let r = place(&dir, &[at("OneConfig-26.3-fabric-1.11.0.jar"), at("polyplus-2.6.1+26.3.jar")], "fabric", "1.20.1", &present, Some("polyplus-2.6.1+26.3.jar"), &["OneConfig-26.3-fabric-1.10.3.jar".into()]).unwrap();
+        assert!(r.ok && r.upgraded == ["OneConfig"], "{r:?}");
+        assert!(!dir.join("mods/OneConfig-26.3-fabric-1.10.3.jar").exists());
+        assert!(dir.join("mods/OneConfig-26.3-fabric-1.11.0.jar").exists() && dir.join("mods/polyplus-2.6.1+26.3.jar").exists());
+        assert!(!dir.join(".vorda").read_dir().unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("replaced-")));
+    }
+
+    /// Настоящие jar сборки «M2» (Minecraft 26.3 Fabric): `VORDA_M2_MODS=<папка>` — иначе тест ничего не делает.
+    /// Emotecraft и PAL раньше Fabric API → не хватает только модулей Fabric API; с ним всё встаёт, запрет
+    /// OneConfig на Poly+ не срабатывает.
+    #[test]
+    fn real_m2_jars() {
+        let Ok(src) = std::env::var("VORDA_M2_MODS") else { return };
+        let (tmp, dir) = pack_mc("26.3", "fabric-0.19.5");
+        let jars: Vec<std::path::PathBuf> = std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jar")).collect();
+        let named = |prefix: &str| jars.iter().find(|p| p.file_name().unwrap().to_string_lossy().to_ascii_lowercase().starts_with(prefix)).unwrap().clone();
+        let _ = tmp;
+        let (emote, pal, fapi) = (named("emotecraft"), named("playeranimation"), named("fabric-api"));
+        let r = place(&dir, &[emote.clone(), pal.clone()], "fabric", "26.3", &HashSet::new(), None, &[]).unwrap();
+        assert!(!r.ok && !r.missing.is_empty() && r.missing.iter().all(|id| provider_of(id, "fabric").is_some()), "{r:?}");
+        let r = place(&dir, &[emote, pal, fapi], "fabric", "26.3", &HashSet::new(), None, &[]).unwrap();
+        assert!(r.ok, "{r:?}");
+        let rest: Vec<_> = ["fabric-language-kotlin", "polycompose", "oneconfig", "mossylib"].iter().map(|p| named(p)).collect();
+        let r = place(&dir, &rest, "fabric", "26.3", &HashSet::new(), None, &[]).unwrap();
+        assert!(r.ok, "{r:?}");
+        let r = place(&dir, &[named("polyplus")], "fabric", "26.3", &HashSet::new(), None, &[]).unwrap();
+        assert!(r.ok && !r.issues.iter().any(|i| i.kind == "breaks"), "{r:?}");
+        let fatal: Vec<_> = content::verify(&dir, &content::PackInfo { minecraft: "26.3".into(), loader: "fabric".into(), loader_version: "0.19.5".into(), java_major: 25 }).unwrap().into_iter().filter(|i| i.severity == "fatal").collect();
+        assert!(fatal.is_empty(), "{fatal:?}");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Карточка друга (концепт 06.12): объёмная голова скина, ник, уровень Тропы, где он сейчас, надетое и значки,
+  // Карточка друга (концепт 06.12): голова актуального скина (заранее отрисованная картинка из кэша, heads/), ник, уровень Тропы, где он сейчас, надетое и значки,
   // быстрые действия. Нажатие на карточку — профиль друга. Правило владельца: у друга в игре — только «Попросить
   // приглашение» (к другу в мир — по приглашению), у друга в сети — «Играть со мной» (позвать к себе) и «В пати».
   import Icon from '../icons/Icon.svelte';
@@ -12,8 +12,7 @@
   import { BADGES } from '../profile/badges';
   import { friendsHub } from './hub.svelte';
   import { activityText, packOf, type CardSize } from './list';
-  import { skinUrlFor } from './skin';
-  import Head3D from './Head3D.svelte';
+  import HeadImg from './heads/HeadImg.svelte';
 
   let {
     f,
@@ -44,25 +43,23 @@
   const RNAME: Record<string, string> = { mythic: 'Мифическая', legendary: 'Легендарная', epic: 'Эпическая', rare: 'Редкая', uncommon: 'Необычная', common: 'Обычная' };
   const ST = { playing: 'В игре', online: 'В сети', away: 'Отошёл', offline: 'Не в сети' } as const;
 
-  const skin = $derived(skinUrlFor({ playingAs: f.playingAs, mock: info?.skin }));
   const cover = $derived(f.presence === 'playing' ? packCovers.of(f.packId) : null);
   const fav = $derived(friendsHub.favs.has(f.id));
   const asked = $derived(friendsHub.askedRecently(f.id));
   const unread = $derived(chat.unread[f.id] ?? 0);
   const badges = $derived((info?.badges ?? []).map((b) => ({ ...b, def: BADGES.find((d) => d.id === b.id) })).filter((b) => b.def));
-  let hover = $state(false);
 </script>
 
-<article class="card {f.presence} {size}" onpointerenter={() => (hover = true)} onpointerleave={() => (hover = false)}>
+<article class="card {f.presence} {size}">
   <!-- вся карточка — кнопка «профиль»; действия лежат поверх неё -->
-  <button class="open" onclick={() => onopen(f)} onfocus={() => (hover = true)} onblur={() => (hover = false)} aria-label="{f.nick}: {ST[f.presence]}. Открыть профиль"></button>
+  <button class="open" onclick={() => onopen(f)} aria-label="{f.nick}: {ST[f.presence]}. Открыть профиль"></button>
   <div class="band" class:cv={!!cover}>
     {#if cover}<img src={cover} alt="" loading="lazy" decoding="async" />{/if}
     {#if size !== 'mini'}<span class="st"><span class="dot"></span>{ST[f.presence]}</span>{/if}
     {#if info?.level}<span class="lv mono" title="Уровень Тропы сезона"><Icon name="star" size={11} />{info.level}</span>{/if}
   </div>
   <div class="who">
-    <Head3D {skin} size={size === 'big' ? 84 : size === 'mini' ? 42 : 52} dim={f.presence === 'offline'} turn={hover} />
+    <span class="hw"><HeadImg skin={info?.skin ?? null} size={size === 'big' ? 84 : size === 'mini' ? 44 : 56} dim={f.presence === 'offline'} /></span>
     <div class="nm">
       <b>{f.nick}{#if fav}<Icon name="star" size={12} />{/if}</b>
       {#if f.presence === 'playing'}
@@ -187,8 +184,7 @@
     height: 22px;
     padding: 0 8px;
     border-radius: 99px;
-    background: rgba(6, 7, 10, 0.72);
-    backdrop-filter: blur(6px);
+    background: rgba(6, 7, 10, 0.78);
     font-size: 11.5px;
     font-weight: 700;
   }
@@ -231,6 +227,11 @@
   .nm {
     min-width: 0;
     padding-bottom: 2px;
+  }
+  /* рамка головы: картинка вписана в неё целиком (объёмные причёски Skin+ уже уменьшены при отрисовке) */
+  .hw {
+    flex: none;
+    margin-bottom: -2px;
   }
   .nm > b {
     display: flex;

@@ -2854,63 +2854,103 @@ pub fn short_reason(message: &str) -> String {
     if first.chars().count() > 140 { first.chars().take(139).collect::<String>() + "…" } else { first.to_string() }
 }
 
+/// Мод не встал только потому, что его зависимости ещё нет в сборке (все fatal — «не хватает мода»): её может
+/// дать позиция ниже по корзине, такой мод повторяем после остальных (владелец 06.12, «M2»: EBTE раньше Emotecraft).
+pub fn waits_for_dependency(r: &modinstall::ModInstallResult) -> bool {
+    let mut fatal = r.issues.iter().filter(|i| i.severity == "fatal").peekable();
+    !r.ok && fatal.peek().is_some() && fatal.all(|i| i.kind == "missing-dependency")
+}
+
+/// Мод из корзины: `Ok(сообщение)` или `Err((причина, стоит ли повторить после остальных позиций))`.
+async fn install_cart_mod(dir: &Path, item: &ItemRef, accounts: &Accounts, cancel: &Cancel) -> Result<String, (String, bool)> {
+    let source = if let Some(id) = item.key.strip_prefix("cf:").and_then(|i| i.parse::<u64>().ok()) {
+        Some(modinstall::ModSource::Curseforge { project_id: id })
+    } else {
+        item.key.strip_prefix("mr:").filter(|i| valid_mr_id(i)).map(|id| modinstall::ModSource::Modrinth { project_id: id.to_string() })
+    };
+    // 30.11: мод из рецепта друга — сначала ровно его файл (SHA-1), иначе как обычно (самая подходящая версия)
+    let pinned = match (&item.sha1, item.key.starts_with("mr:")) {
+        (Some(h), true) => install_pinned_mod(dir, h, cancel).await.ok(),
+        _ => None,
+    };
+    match source {
+        _ if pinned.is_some() => Ok("Добавлен (как у друга)".into()),
+        None => Err(("Неизвестный проект.".into(), false)),
+        Some(s) => match modinstall::install(dir, s, accounts, cancel).await {
+            Ok(r) if r.ok => Ok(if r.added.len() > 1 { format!("Добавлено файлов: {}", r.added.len()) } else { "Добавлен".into() }),
+            Ok(r) if r.added.is_empty() && r.missing.is_empty() && r.issues.is_empty() && r.wrong_loader.is_empty() => Ok("Уже был в сборке".into()),
+            Ok(r) => {
+                let again = waits_for_dependency(&r);
+                Err((r.message, again))
+            }
+            Err(e) => Err((e, false)),
+        },
+    }
+}
+
+/// Равноценный аналог не вставшего мода: `(название аналога, «Заменён на X: причина»)`.
+async fn cart_alternative(live: &Live<'_>, dir: &Path, item: &ItemRef, why: &str, accounts: &Accounts, cancel: &Cancel, trying: &mut impl FnMut(&str)) -> Option<(String, String)> {
+    let slug = live.names(std::slice::from_ref(&item.key)).await.get(&item.key).map(|(_, s)| s.clone()).unwrap_or_default();
+    for (alt, alt_title) in alternatives_of(&slug) {
+        let Some(alt) = alternative_id(alt) else { continue };
+        if cancel.check().is_err() {
+            break;
+        }
+        trying(alt_title);
+        if let Ok(r) = modinstall::install(dir, modinstall::ModSource::Modrinth { project_id: alt.into() }, accounts, cancel).await {
+            if r.ok {
+                return Some((alt_title.to_string(), format!("Заменён на {alt_title}: {why}")));
+            }
+        }
+    }
+    None
+}
+
 /// Ставит позиции по очереди: моды — `modinstall::install` (свои зависимости, проверка, откат при fatal),
-/// ресурспаки и шейдеры — `install_asset`. Один неудачный мод не отменяет остальные.
+/// ресурспаки и шейдеры — `install_asset`. Один неудачный мод не отменяет остальные. Порядок корзины не важен:
+/// мод, которому не хватило зависимости из той же корзины, повторяется, пока что-то встаёт (06.12, «M2»).
 pub async fn build(dir: &Path, items: &[ItemRef], target: &Target, accounts: &Accounts, cancel: &Cancel, mut progress: impl FnMut(&BuildProgress)) -> BuildProgress {
     let live = Live { accounts, mode: cf_mode(accounts) };
     let mut state = BuildProgress { total: items.len(), ..BuildProgress::default() };
-    for item in items {
+    let title_of = |item: &ItemRef| item.title.clone().unwrap_or_else(|| item.key.split(':').nth(1).unwrap_or_default().to_string());
+    // Индексы модов, которые ждут зависимость из корзины (результат на их месте в `results` обновим).
+    let mut waiting: Vec<usize> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
         if cancel.check().is_err() {
             state.error = Some("Установка отменена.".into());
             break;
         }
-        let title = item.title.clone().unwrap_or_else(|| item.key.split(':').nth(1).unwrap_or_default().to_string());
+        let title = title_of(item);
         state.current = Some(title.clone());
         progress(&state);
         let mut outcome: Result<String, String> = match item.kind {
             Kind::Plugin if target.is_server() => Err("Свой сервер появится в следующей версии — сейчас плагины ставятся только в сборку, если у них есть версия-мод.".into()),
-            Kind::Mod | Kind::Datapack | Kind::Plugin => {
-                let source = if let Some(id) = item.key.strip_prefix("cf:").and_then(|i| i.parse::<u64>().ok()) {
-                    Some(modinstall::ModSource::Curseforge { project_id: id })
-                } else {
-                    item.key.strip_prefix("mr:").filter(|i| valid_mr_id(i)).map(|id| modinstall::ModSource::Modrinth { project_id: id.to_string() })
-                };
-                // 30.11: мод из рецепта друга — сначала ровно его файл (SHA-1), иначе как обычно (самая подходящая версия)
-                let pinned = match (&item.sha1, item.key.starts_with("mr:")) {
-                    (Some(h), true) => install_pinned_mod(dir, h, cancel).await.ok(),
-                    _ => None,
-                };
-                match source {
-                    _ if pinned.is_some() => Ok("Добавлен (как у друга)".into()),
-                    None => Err("Неизвестный проект.".into()),
-                    Some(s) => match modinstall::install(dir, s, accounts, cancel).await {
-                        Ok(r) if r.ok => Ok(if r.added.len() > 1 { format!("Добавлено файлов: {}", r.added.len()) } else { "Добавлен".into() }),
-                        Ok(r) if r.added.is_empty() && r.missing.is_empty() && r.issues.is_empty() && r.wrong_loader.is_empty() => Ok("Уже был в сборке".into()),
-                        Ok(r) => Err(r.message),
-                        Err(e) => Err(e),
-                    },
+            Kind::Mod | Kind::Datapack | Kind::Plugin => match install_cart_mod(dir, item, accounts, cancel).await {
+                Ok(m) => Ok(m),
+                Err((m, again)) => {
+                    if again && item.kind == Kind::Mod {
+                        waiting.push(index);
+                    }
+                    Err(m)
                 }
-            }
+            },
             Kind::Shader | Kind::Resourcepack => install_asset(dir, item, target, &live, cancel).await.map(|_| "Добавлен".into()),
             Kind::World => install_world(dir, item, target, &live, cancel).await.map(|name| format!("Мир «{name}» — в одиночной игре")),
             Kind::Modpack => Err("Сборка ставится отдельно.".into()),
         };
-        // Мод не встал — равноценный аналог (владелец 27.11: «предложить замену, такую же, которая будет работать»)
+        // Мод не встал — равноценный аналог (владелец 27.11: «предложить замену, такую же, которая будет работать»).
+        // Ждущему зависимость из корзины аналог ищем только после повторов.
         let mut replaced_by = None;
-        if outcome.is_err() && item.kind == Kind::Mod && cancel.check().is_ok() {
-            let slug = live.names(std::slice::from_ref(&item.key)).await.get(&item.key).map(|(_, s)| s.clone()).unwrap_or_default();
+        if outcome.is_err() && item.kind == Kind::Mod && !waiting.contains(&index) && cancel.check().is_ok() {
             let why = outcome.as_ref().err().map(|e| short_reason(e)).unwrap_or_default();
-            for (alt, alt_title) in alternatives_of(&slug) {
-                let Some(alt) = alternative_id(alt) else { continue };
-                state.current = Some(format!("{title} → {alt_title}"));
+            let alt = cart_alternative(&live, dir, item, &why, accounts, cancel, &mut |label: &str| {
+                state.current = Some(format!("{title} → {label}"));
                 progress(&state);
-                if let Ok(r) = modinstall::install(dir, modinstall::ModSource::Modrinth { project_id: alt.into() }, accounts, cancel).await {
-                    if r.ok {
-                        replaced_by = Some(alt_title.to_string());
-                        outcome = Ok(format!("Заменён на {alt_title}: {why}"));
-                        break;
-                    }
-                }
+            })
+            .await;
+            if let Some((alt_title, message)) = alt {
+                replaced_by = Some(alt_title);
+                outcome = Ok(message);
             }
         }
         state.done += 1;
@@ -2919,6 +2959,58 @@ pub async fn build(dir: &Path, items: &[ItemRef], target: &Target, accounts: &Ac
             Err(message) => BuildResult { key: item.key.clone(), title, ok: false, message, replaced_by: None },
         });
         progress(&state);
+    }
+    // Повторы: пока за проход встаёт хоть один мод, пробуем остальные ждущие ещё раз.
+    while !waiting.is_empty() && cancel.check().is_ok() {
+        let mut still = Vec::new();
+        let mut moved = false;
+        for index in std::mem::take(&mut waiting) {
+            if cancel.check().is_err() {
+                still.push(index);
+                continue;
+            }
+            let item = &items[index];
+            state.current = Some(title_of(item));
+            progress(&state);
+            match install_cart_mod(dir, item, accounts, cancel).await {
+                Ok(message) => {
+                    moved = true;
+                    state.results[index].ok = true;
+                    state.results[index].message = message;
+                }
+                Err((message, again)) => {
+                    state.results[index].message = message;
+                    if again {
+                        still.push(index);
+                    }
+                }
+            }
+            progress(&state);
+        }
+        if !moved {
+            // Больше ничего не встаёт — оставшимся ищем аналог, как обычно.
+            for index in still {
+                if cancel.check().is_err() || state.results[index].ok {
+                    continue;
+                }
+                let item = &items[index];
+                let title = state.results[index].title.clone();
+                let why = short_reason(&state.results[index].message);
+                let alt = cart_alternative(&live, dir, item, &why, accounts, cancel, &mut |label: &str| {
+                    state.current = Some(format!("{title} → {label}"));
+                    progress(&state);
+                })
+                .await;
+                if let Some((alt_title, message)) = alt {
+                    state.results[index].ok = true;
+                    state.results[index].message = message;
+                    state.results[index].replaced_by = Some(alt_title);
+                    progress(&state);
+                }
+            }
+            break;
+        }
+        waiting = still;
     }
     // Шейдеры встали, а работать им не на чем, кроме OptiFine, — включаем его (optifine.rs). Конфликтующие моды
     // не выключаем молча: тогда в итоге строка с причиной, а переключатель — в настройках сборки.

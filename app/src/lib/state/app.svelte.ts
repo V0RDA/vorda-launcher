@@ -11,6 +11,7 @@ import { router, parseRoute } from './router.svelte';
 import { isOwnLaunch } from '../logic/launches';
 import { gameOutcome } from '../logic/gameOutcome';
 import { friendsHub } from '../friends/hub.svelte';
+import { publishMySkin } from '../friends/mySkin';
 
 const BOOST_ASKED = 'vorda.boost.asked';
 function boostAsked(slug: string): boolean {
@@ -90,6 +91,8 @@ class AppState {
     on('invite', (i) => void this.#onInvite(i));
     // 04.12 (friends-v2): друг просит позвать его в мой мир — во «Входящие» и тостом
     on('invite-ask', (a) => friendsHub.onAsk(a));
+    // 06.12: свой надетый скин — на сайт для карточек друзей (только если поменялся), не мешая запуску
+    if (acc) setTimeout(() => void publishMySkin(acc.id), 8000);
     on('notification', (n) => {
       this.notifications = [n, ...this.notifications];
       if (!prefs.v.dnd) toasts.show({ title: n.title, text: n.text, icon: 'bell', action: n.action ? { label: n.action.label, run: () => router.go(parseRoute(n.action!.route)) } : undefined });

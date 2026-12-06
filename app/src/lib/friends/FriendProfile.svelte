@@ -14,9 +14,9 @@
   import { BADGES } from '../profile/badges';
   import { friendsHub } from './hub.svelte';
   import { activityText, packOf } from './list';
-  import { skinUrlFor } from './skin';
   import type { FriendWear } from './friendWear';
-  import Head3D from './Head3D.svelte';
+  import HeadImg from './heads/HeadImg.svelte';
+  import { skinBlobUrl } from './heads/heads';
   import Wall from './Wall.svelte';
 
   let {
@@ -64,18 +64,18 @@
     return () => window.removeEventListener('keydown', k, true);
   });
 
-  const skin = $derived(skinUrlFor({ playingAs: friend?.playingAs ?? (p?.user.mcName && p.user.mcType ? { kind: p.user.mcType === 'microsoft' ? 'microsoft' : p.user.mcType === 'elyby' ? 'elyby' : 'vorda', name: p.user.mcName } : null), mock: p?.skin }));
   // манекен Мастерской: модуль и образ — только когда профиль открыт; на слабом ПК — без анимации и эффектов (как на главной)
   let Man = $state.raw<Component<Record<string, unknown>> | null>(null);
   let wear = $state.raw<FriendWear | null>(null);
   let move = $state<{ id: string; sub: string } | null>(null);
   $effect(() => {
     if (!p) return;
-    const worn = p.worn, s = skin;
+    const worn = p.worn, ref = p.skin ?? null;
     let live = true;
-    void Promise.all([import('../workshop/gl/GlMannequin.svelte'), import('./friendWear')])
-      .then(async ([m, fw]) => {
-        const w = await fw.friendWear(worn, s);
+    // одна сцена на профиль: манекен Мастерской с актуальным скином друга (своим blob:), его вещами и Skin+
+    void Promise.all([import('../workshop/gl/GlMannequin.svelte'), import('./friendWear'), skinBlobUrl(ref)])
+      .then(async ([m, fw, s]) => {
+        const w = await fw.friendWear(worn, s, ref);
         if (!live) return;
         Man = m.default as unknown as Component<Record<string, unknown>>;
         wear = w;
@@ -120,9 +120,9 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="stage" onclick={emote} title={wear?.emote ? 'Нажми — покажет танец' : undefined}>
       {#if Man && wear}
-        <Man skin={wear.skin} px={8} yaw={-24} items={wear.items} models={wear.models} cape={wear.cape} capeItem={wear.capeItem} {move} still={!perf.rich || !perf.motion} fx={perf.rich} label="Персонаж {p?.user.nick ?? ''} в образе из Мастерской" />
+        <Man skin={wear.skin} slim={wear.slim} skinplus={wear.skinplus} px={wear.skinplus ? 7 : 8} yaw={-24} items={wear.items} models={wear.models} cape={wear.cape} capeItem={wear.capeItem} {move} still={!perf.rich || !perf.motion} fx={perf.rich} label="Персонаж {p?.user.nick ?? ''} в образе из Мастерской" />
       {:else}
-        <span class="h3w"><Head3D {skin} size={120} /></span>
+        <span class="h3w"><HeadImg skin={p?.skin ?? null} size={128} /></span>
       {/if}
     </div>
     {#if p}

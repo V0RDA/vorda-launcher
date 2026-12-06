@@ -1,5 +1,5 @@
 // Друзья с сайта (lib/service.mjs, GET friends): разбор ответа и «в сети / играет». Чистые функции — friends.test.ts.
-import type { FeedItem, FeedKind, FeedPage, FeedReaction, FriendCardInfo, FriendProfile, Invite, InviteAsk, Lobby, LobbyRoom, Presence, WallComment, WallPage, WornItem } from './types';
+import type { FeedItem, FeedKind, FeedPage, FeedReaction, FriendCardInfo, FriendProfile, SkinRef, Invite, InviteAsk, Lobby, LobbyRoom, Presence, WallComment, WallPage, WornItem } from './types';
 import { rememberAvatar } from '../state/avatars.svelte';
 
 /** Загруженная аватарка из строки сайта (avatarUrl / avatar_url / fromAvatarUrl) → полная ссылка или null */
@@ -188,6 +188,14 @@ const badgesOf = (v: unknown) =>
     .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof x.id === 'string' && /^[a-z0-9]{2,20}$/.test(x.id as string))
     .slice(0, 12)
     .map((x) => ({ id: x.id as string, ...(typeof x.tier === 'number' ? { tier: x.tier } : {}), rarity: str(x.rarity, 20) || 'common' }));
+/** Скин с сайта {hash, slim, skinplus} → ссылка на текстуру по хешу (CORS разрешён) */
+export function skinRefOf(v: unknown): SkinRef | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.hash !== 'string' || !/^[0-9a-f]{64}$/.test(o.hash)) return null;
+  const sp = o.skinplus && typeof o.skinplus === 'object' && !Array.isArray(o.skinplus) ? (o.skinplus as Record<string, unknown>) : null;
+  return { key: o.hash, url: `https://playvorda.ru/api/skins/${o.hash}.png`, slim: !!o.slim, skinplus: sp };
+}
 /** GET friends/cards → карточки (по id друга) */
 export function cardsOf(r: { data: unknown } | null): FriendCardInfo[] {
   const d = r?.data as { items?: unknown } | null;
@@ -195,7 +203,7 @@ export function cardsOf(r: { data: unknown } | null): FriendCardInfo[] {
     .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object' && typeof x.id === 'string')
     .map((x) => {
       const fav = x.fav && typeof x.fav === 'object' ? (x.fav as Record<string, unknown>) : null;
-      return { id: str(x.id), level: num(x.level), worn: wornOf(x.worn).slice(0, 4), badges: badgesOf(x.badges).slice(0, 3), fav: fav && str(fav.name) ? { name: str(fav.name, 80), hours: num(fav.hours) ?? 0 } : null };
+      return { id: str(x.id), level: num(x.level), worn: wornOf(x.worn).slice(0, 4), badges: badgesOf(x.badges).slice(0, 3), fav: fav && str(fav.name) ? { name: str(fav.name, 80), hours: num(fav.hours) ?? 0 } : null, skin: skinRefOf(x.skin) };
     });
 }
 /** GET profile/card/<id> → профиль друга */
@@ -225,6 +233,7 @@ export function friendProfileOf(r: { data: unknown } | null): FriendProfile | nu
     challengesDone: num(d.challengesDone) ?? 0,
     together: tg ? { games: num(tg.games) ?? 0, last: Date.parse(str(tg.last, 40)) || null, pack: str(tg.pack, 80) || null } : null,
     wall: { canWrite: !!w.canWrite, why: str(w.why, 20) || null },
+    skin: skinRefOf(d.skin),
   };
 }
 /** Картинка автора комментария: загруженный аватар сайта или встроенный /avatars/<id>.svg */

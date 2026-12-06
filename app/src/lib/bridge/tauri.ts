@@ -1320,6 +1320,12 @@ const h: H = {
     return { ok: false as const, message: (typeof r.data?.error === 'string' && r.data.error) || (r.status === 0 ? 'Нет связи с сайтом VORDA — попробуй через минуту.' : 'Не получилось попросить приглашение.') };
   },
   // 06.12 (friends-v2): карточки и профиль друга, стена — site/lib/friend-card.mjs, profile-social.mjs
+  async skin_publish(body) {
+    const r = body ? await api<{ skin?: { hash?: string } }>('PUT', 'profile/skin', body).catch(() => null) : await api('DELETE', 'profile/skin', {}).catch(() => null);
+    if (!r || r.status >= 300) throw new Error('Скин не отправился.');
+    const hash = (r.data as { skin?: { hash?: string } } | null)?.skin?.hash;
+    return typeof hash === 'string' ? { hash } : null;
+  },
   async friends_cards() {
     const r = await api<unknown>('GET', 'friends/cards').catch(() => null);
     return r && r.status < 300 ? cardsOf(r) : [];
