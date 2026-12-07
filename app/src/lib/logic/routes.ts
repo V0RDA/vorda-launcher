@@ -21,7 +21,7 @@ export type Route =
   | { name: 'quests'; tab?: QuestsTab };
 
 export type RouteName = Route['name'];
-export type InstanceTab = 'overview' | 'content' | 'time' | 'settings' | 'service' | 'pulse' | 'guide';
+export type InstanceTab = 'overview' | 'content' | 'time' | 'settings' | 'service' | 'pulse' | 'guide' | 'studio';
 export type FriendsTab = 'chats' | 'friends' | 'requests' | 'party';
 export type CreateTab = 'make' | 'mine' | 'catalog';
 export type MuseumTab = 'week' | 'feed' | 'friends' | 'mine';

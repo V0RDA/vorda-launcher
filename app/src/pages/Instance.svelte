@@ -379,6 +379,8 @@
           { id: 'time', label: 'Машина времени', icon: 'history' },
           { id: 'settings', label: 'Настройки сборки', icon: 'sliders' },
           { id: 'service', label: 'Обслуживание', icon: 'wrench', badge: i.state === 'update' || i.state === 'error' ? 1 : 0 },
+          // 07.12: Студия автора сборки — перевод, мир и спавн, квесты, рецепты, выпуск (lib/studio, docs/handoff/studio.md)
+          { id: 'studio', label: 'Студия', icon: 'palette' },
           // Пульс — флаг сборки VITE_VORDA_PULSE и labs.json тестера; в публичной сборке вкладки и её кода нет
           ...(loadPulsePanel && labs.pulse ? [{ id: 'pulse' as const, label: 'Пульс', icon: 'gauge' as const }] : []),
           // Путеводитель — внутренний флаг сборки (VITE_VORDA_GUIDE), сюрприз к 01.12
@@ -450,6 +452,8 @@
                 {/each}
               </div>
             {/if}
+          {:else if tab === 'studio'}
+            {#await import('$lib/studio/StudioPanel.svelte') then M}<M.default slug={i.slug} pack={{ name: i.name, minecraft: i.version, loader: i.loader }} />{/await}
           {:else if tab === 'guide' && loadGuidePanel}
             {#await loadGuidePanel() then M}<M.default slug={i.slug} pack={{ name: i.name, minecraft: i.version, loader: i.loader }} />{/await}
           {:else if tab === 'pulse' && loadPulsePanel && labs.pulse}
