@@ -86,6 +86,10 @@ fn error_text(data: &Value, fallback: &str) -> String {
 }
 
 /// Маршруты сайта, доступные интерфейсу (BRIDGE §11). Метод → разрешён ли маршрут.
+fn uuid_ok(id: &str) -> bool {
+    id.len() == 36 && id.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
 pub fn route_allowed(method: &str, route: &str) -> bool {
     let (path, query) = route.split_once('?').unwrap_or((route, ""));
     if path.is_empty() || path.len() > 200 || route.len() > 1500 {
@@ -124,6 +128,12 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         ["cosmetics"] | ["cosmetics", "buy" | "equipped"] => any,
         // Battle Pass, наборы «образ целиком», подарки другу (site/lib/battle-pass.mjs, bundles.mjs, gifts.mjs) и
         // возврат через поддержку (site/lib/refunds.mjs) — сессия монетизации 27.11.
+        // 07.12 «Приведи друга» и программа контент-мейкеров (site/lib/creators.mjs): заявка, ролики, заявки на выплату.
+        // Реквизитов для выплат тут нет и не будет — способ выплаты команда обсуждает с автором лично.
+        ["creators"] => any,
+        ["creators", "terms"] => read,
+        ["creators", "videos" | "payouts"] => method == "POST",
+        ["creators", "videos" | "payouts", id] => method == "DELETE" && seg_ok(id, 64),
         ["pass"] | ["bundles"] | ["gifts"] => any,
         ["pass", "claim" | "claim-all"] | ["bundles", "buy"] | ["support", "refund"] | ["perks", "monthly"] => write,
         // «Что даёт VORDA+» и вещь месяца (site/lib/plus-monthly.mjs)
@@ -180,6 +190,15 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         ["museum", "media"] => crate::museum::ENABLED && method == "POST",
         ["museum", "media", id] => crate::museum::ENABLED && any && id.len() == 22 && seg_ok(id, 22),
         ["museum", "media", id, "like" | "report" | "moderate" | "view"] => crate::museum::ENABLED && write && id.len() == 22 && seg_ok(id, 22),
+        // Мир с Витрины: состав копии и ссылки на части (site/lib/museum-worlds.mjs) — только со сборкой VORDA_CLOUD.
+        ["museum", "media", id, "world"] => crate::museum::ENABLED && crate::cloud_world::ENABLED && read && id.len() == 22 && seg_ok(id, 22),
+        ["museum", "media", id, "world", "urls"] => crate::museum::ENABLED && crate::cloud_world::ENABLED && method == "POST" && id.len() == 22 && seg_ok(id, 22),
+        // Облачные миры VORDA+ (site/lib/cloud/worlds.mjs, cloud_world.rs); id копий и миров — UUID.
+        ["worlds"] => crate::cloud_world::ENABLED && read,
+        ["worlds", "sync"] => crate::cloud_world::ENABLED && method == "POST",
+        ["worlds", "versions", id] => crate::cloud_world::ENABLED && matches!(method, "GET" | "PUT" | "DELETE") && uuid_ok(id),
+        ["worlds", "versions", id, "urls" | "done" | "commit"] => crate::cloud_world::ENABLED && method == "POST" && uuid_ok(id),
+        ["worlds", id] => crate::cloud_world::ENABLED && matches!(method, "GET" | "DELETE") && uuid_ok(id),
         ["museum", id] => crate::museum::ENABLED && any && id.len() == 22 && seg_ok(id, 22),
         ["museum", id, "like" | "report" | "moderate" | "view"] => crate::museum::ENABLED && write && id.len() == 22 && seg_ok(id, 22),
         // «Ателье игроков» (site/lib/atelier.mjs, docs/handoff/atelier.md): лента и отправка, правила, свои, купленные;
@@ -299,6 +318,8 @@ fn body_limit(route: &str) -> usize {
         "guide" => 600 * 1024,
         r if r.starts_with("guide/") && r.ends_with("/next") => 200 * 1024,
         "museum" => 410 * 1024,
+        // Состав мира для облака: до 8000 файлов с хешами частей (site/lib/cloud/worlds.mjs, MAX_FILES).
+        "worlds/sync" => 2560 * 1024,
         // Genesis: правка присылает проект целиком (до 300 КБ данных; модели существ строит сайт)
         "genesis/chat" | "genesis/describe" => 400 * 1024,
         "genesis/projects" => 700 * 1024,
@@ -329,7 +350,7 @@ fn offline_text(error: &reqwest::Error) -> String {
 
 fn timeout_for(route: &str) -> Duration {
     match route.split('?').next().unwrap_or_default() {
-        "assistant" | "assistant/fix-plan" | "support/crash-report" | "museum/media" => Duration::from_secs(120),
+        "assistant" | "assistant/fix-plan" | "support/crash-report" | "museum/media" | "worlds/sync" => Duration::from_secs(120),
         _ => Duration::from_secs(20),
     }
 }
@@ -813,6 +834,8 @@ mod tests {
             ("GET", "pass"), ("POST", "pass/claim"), ("POST", "pass/claim-all"), ("GET", "bundles"), ("POST", "bundles/buy"),
             ("GET", "gifts"), ("POST", "gifts"), ("POST", "support/refund"), ("GET", "perks"), ("POST", "perks/monthly"),
             ("GET", "duo"), ("POST", "duo/invite"), ("POST", "duo/answer"), ("POST", "duo/claim"), ("GET", "trials"),
+            ("GET", "creators"), ("POST", "creators"), ("GET", "creators/terms"), ("POST", "creators/videos"), ("DELETE", "creators/videos/v_abc123"),
+            ("POST", "creators/payouts"), ("DELETE", "creators/payouts/p_abc123"),
         ] {
             assert!(route_allowed(m, r), "{m} {r}");
         }
@@ -824,6 +847,7 @@ mod tests {
             ("POST", "lobbies/%2e%2e/join"), ("GET", "profile/a%2Fb"), ("GET", "profile/%5c"), ("GET", "profile/%zz"),
             ("POST", "payments/abc"), ("GET", "assistant/fix-plan"), ("GET", "pass/claim"), ("GET", "support/refund"), ("POST", "gifts/x"), ("POST", "perks"),
             ("POST", "trials/attempt"), ("POST", "trials/finish"), ("POST", "duo/signal"), ("POST", "trials/settle"), ("GET", "duo/invite"),
+            ("PUT", "growth/creators/u1"), ("GET", "growth/creators"), ("POST", "creators/terms"), ("GET", "creators/videos"), ("PUT", "creators/payouts/p1"),
         ] {
             assert!(!route_allowed(m, r), "{m} {r}");
         }

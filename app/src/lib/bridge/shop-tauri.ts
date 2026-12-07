@@ -43,6 +43,64 @@ const siteUrl = (u: unknown): string | null => {
   return u.startsWith(SITE + '/') || u.startsWith('data:image/png') ? u : null;
 };
 
+// ---------- «Приведи друга» и программа авторов (site/lib/referrals.mjs, site/lib/creators.mjs) ----------
+const num = (x: unknown, d = 0) => (Number.isFinite(Number(x)) ? Number(x) : d);
+const str = (x: unknown) => (typeof x === 'string' && x ? x : null);
+const rub = (kop: unknown) => Math.floor(num(kop) / KOP);
+export const referralRules = (x: unknown): S.Referrals['rules'] => {
+  const r = (x ?? {}) as Record<string, unknown>;
+  return { hours: num(r.hours, 3), days: num(r.days, 7), minDays: num(r.minDays, 2), friendVords: num(r.friendVords, 50), inviterVords: num(r.inviterVords, 50) };
+};
+const progressOf = (x: unknown): S.ReferralProgress | null => {
+  if (!x || typeof x !== 'object') return null;
+  const p = x as Record<string, unknown>;
+  return { minutes: num(p.minutes), needMinutes: num(p.needMinutes, 180), days: num(p.days), needDays: num(p.needDays, 2), until: str(p.until) };
+};
+export const referralFriend = (f: Record<string, unknown>): S.ReferralFriend => ({
+  nick: String(f.nickname ?? f.nick ?? 'Игрок'),
+  status: String(f.status ?? ''),
+  minutes: num(f.minutes),
+  needMinutes: num(f.needMinutes, 180),
+  days: num(f.days),
+  needDays: num(f.needDays, 2),
+  until: str(f.until),
+  review: str(f.review),
+});
+const referralMine = (x: unknown): S.Referrals['mine'] => {
+  if (!x || typeof x !== 'object') return null;
+  const a = x as Record<string, unknown>;
+  return { status: String(a.status ?? ''), kind: String(a.kind ?? 'friend'), label: str(a.label), progress: progressOf(a.progress) };
+};
+const CREATOR_STATUSES = ['pending', 'approved', 'rejected', 'banned'];
+export const creatorOf = (x: unknown): S.Creator => {
+  const d = (x ?? {}) as Record<string, unknown>;
+  const t = (d.terms ?? {}) as Record<string, unknown>;
+  const b = (d.balance ?? {}) as Record<string, unknown>;
+  const list = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : []);
+  return {
+    status: CREATOR_STATUSES.includes(String(d.status)) ? (d.status as S.CreatorStatus) : null,
+    note: str(d.note),
+    channels: list(d.channels).map((c) => ({ platform: String(c.platform ?? ''), url: String(c.url ?? '') })).filter((c) => /^https:\/\//.test(c.url)),
+    code: str(d.code),
+    link: str(d.code) ? `${SITE}/r/${String(d.code)}` : null,
+    terms: { rate: num(t.rate, 100), minViews: num(t.minViews, 1000), holdDays: num(t.holdDays, 14), capVideo: num(t.capVideo, 5000), capMonth: num(t.capMonth, 30000), minPayout: num(t.minPayout, 500), vordsBonus: num(t.vordsBonus, 20), videosPerDay: num(t.videosPerDay, 5) },
+    balance: { available: rub(b.available), earned: rub(b.earned), month: rub(b.month), paid: rub(b.paid), requested: rub(b.requested), pending: rub(b.pending) },
+    videos: list(d.videos).map((v) => ({
+      id: String(v.id ?? ''), platform: String(v.platform ?? ''), url: /^https:\/\//.test(String(v.url)) ? String(v.url) : '', title: str(v.title),
+      status: (['pending', 'approved', 'rejected', 'banned'].includes(String(v.status)) ? v.status : 'pending') as S.CreatorVideo['status'],
+      views: num(v.views), viewsAt: str(v.viewsAt), viewsSource: str(v.viewsSource), linkOk: typeof v.linkOk === 'boolean' ? v.linkOk : null,
+      holdUntil: str(v.holdUntil), settled: !!v.settled, earned: rub(v.earned), note: str(v.note), createdAt: String(v.createdAt ?? ''),
+    })),
+    payouts: list(d.payouts).map((p) => ({
+      id: String(p.id ?? ''), amount: rub(p.amount), method: p.method === 'vords' ? 'vords' : 'money', vords: p.vords == null ? null : num(p.vords),
+      status: (['requested', 'paid', 'rejected', 'canceled'].includes(String(p.status)) ? p.status : 'requested') as S.CreatorPayout['status'],
+      note: str(p.note), requestedAt: String(p.requestedAt ?? ''), doneAt: str(p.doneAt),
+    })),
+    canReapplyAt: str(d.canReapplyAt),
+  };
+};
+const creatorReply = (r: { status: number; data: unknown }, fallback: string): S.CreatorResult => (r.status < 300 ? { ok: true, creator: creatorOf(r.data) } : { ok: false, message: err(r.data, fallback) });
+
 export const DEFAULT_PRICES: S.Prices = {
   topupMin: 50,
   topupMax: 10000,
@@ -358,17 +416,41 @@ export function shopTauri(call: Call, api: Api): Handlers {
       const d = r.data;
       return {
         code: String(d.code ?? ''),
-        link: siteUrl(d.link) ?? `${SITE}/ref/${String(d.code ?? '')}`,
+        link: siteUrl(d.link) ?? `${SITE}/r/${String(d.code ?? '')}`,
         counted: Number(d.counted ?? 0),
         canApply: !!d.canApply,
         applied: typeof d.applied === 'string' ? d.applied : d.applied ? 'да' : null,
         applyUntil: typeof d.applyUntil === 'string' ? d.applyUntil : null,
-        friends: ((Array.isArray(d.friends) ? d.friends : []) as Record<string, unknown>[]).map((f) => ({ nick: String(f.nickname ?? 'Игрок'), status: String(f.status ?? ''), minutes: Number(f.minutes ?? 0) })),
+        friends: ((Array.isArray(d.friends) ? d.friends : []) as Record<string, unknown>[]).map(referralFriend),
+        rules: referralRules(d.rules),
+        earned: { vords: Number((d.earned as Record<string, unknown> | undefined)?.vords ?? 0), share: Number((d.earned as Record<string, unknown> | undefined)?.share ?? 0) },
+        mine: referralMine(d.applied),
       };
     },
-    async referral_apply({ code }) {
-      const r = await api<{ error?: string }>('POST', 'referrals', { code: code.trim() });
-      return r.status < 300 ? { ok: true, message: 'Код принят — бонус придёт на баланс.' } : { ok: false, message: err(r.data, 'Код не подошёл.') };
+    async referral_apply({ code, via }) {
+      const r = await api<{ error?: string; kind?: string; view?: Record<string, unknown> }>('POST', 'referrals', { code: code.trim(), ...(via && via !== 'code' ? { via } : {}) });
+      if (r.status >= 300) return { ok: false, message: err(r.data, 'Код не подошёл.') };
+      const rules = referralRules(r.data.view?.rules);
+      return { ok: true, message: r.data.kind === 'blogger' ? 'Код автора принят — подарок от него уже в лаунчере.' : `Код принят. ${rules.friendVords} бонусных вордов придут, когда наиграешь ${rules.hours} ч за первые ${rules.days} дней.` };
+    },
+    async creators_get() {
+      const r = await api<Record<string, unknown>>('GET', 'creators').catch(() => null);
+      return r && r.status < 300 ? creatorOf(r.data) : null;
+    },
+    async creator_apply({ channels, about }) {
+      return creatorReply(await api('POST', 'creators', { channels, about }), 'Заявка не ушла.');
+    },
+    async creator_video_add({ url }) {
+      return creatorReply(await api('POST', 'creators/videos', { url: url.trim() }), 'Ролик не добавился.');
+    },
+    async creator_video_remove({ id }) {
+      return creatorReply(await api('DELETE', `creators/videos/${encodeURIComponent(id)}`, {}), 'Ролик не убрался.');
+    },
+    async creator_payout({ amount, method }) {
+      return creatorReply(await api('POST', 'creators/payouts', { amount, method }), 'Заявка на выплату не ушла.');
+    },
+    async creator_payout_cancel({ id }) {
+      return creatorReply(await api('DELETE', `creators/payouts/${encodeURIComponent(id)}`, {}), 'Заявку не отменить.');
     },
   };
 }

@@ -123,15 +123,97 @@ export interface ProfileFull {
   passport: Passport | null;
   banned: string | null;
 }
+/** Друг по ссылке (site/lib/referrals.mjs view): status pending — играет, qualified — засчитан, review — на проверке,
+ *  expired — не набрал часы за срок. Минуты и дни — в окне засчитывания (до until). */
+export interface ReferralFriend {
+  nick: string;
+  status: string;
+  minutes: number;
+  needMinutes: number;
+  days: number;
+  needDays: number;
+  until: string | null;
+  /** Почему на проверке (общее устройство, одна сеть, …) — только для status 'review' */
+  review: string | null;
+}
+export interface ReferralProgress {
+  minutes: number;
+  needMinutes: number;
+  days: number;
+  needDays: number;
+  until: string | null;
+}
 export interface Referrals {
   code: string;
   link: string;
   counted: number;
   canApply: boolean;
+  /** Чей код применён к этому аккаунту (код друга или автора) */
   applied: string | null;
   applyUntil: string | null;
-  friends: { nick: string; status: string; minutes: number }[];
+  friends: ReferralFriend[];
+  /** Условия (меняет владелец в админке): часы за дни в разные дни и награда обоим */
+  rules: { hours: number; days: number; minDays: number; friendVords: number; inviterVords: number };
+  /** Уже получено за друзей: бонусные ворды и доля с пополнений друзей */
+  earned: { vords: number; share: number };
+  /** Мой прогресс по чужому коду (пока друг меня не засчитал) */
+  mine: { status: string; kind: string; label: string | null; progress: ReferralProgress | null } | null;
 }
+/** Программа контент-мейкеров (site/lib/creators.mjs). Деньги — в рублях (сайт хранит копейки). */
+export type CreatorStatus = 'pending' | 'approved' | 'rejected' | 'banned';
+export interface CreatorTerms {
+  rate: number;
+  minViews: number;
+  holdDays: number;
+  capVideo: number;
+  capMonth: number;
+  minPayout: number;
+  vordsBonus: number;
+  videosPerDay: number;
+}
+export interface CreatorVideo {
+  id: string;
+  platform: string;
+  url: string;
+  title: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'banned';
+  views: number;
+  viewsAt: string | null;
+  /** api — с платформы, moderator — вписала команда */
+  viewsSource: string | null;
+  /** Ссылка или код в описании: true — есть, false — нет, null — не проверено */
+  linkOk: boolean | null;
+  holdUntil: string | null;
+  settled: boolean;
+  earned: number;
+  note: string | null;
+  createdAt: string;
+}
+export interface CreatorPayout {
+  id: string;
+  amount: number;
+  method: 'money' | 'vords';
+  vords: number | null;
+  status: 'requested' | 'paid' | 'rejected' | 'canceled';
+  note: string | null;
+  requestedAt: string;
+  doneAt: string | null;
+}
+export interface Creator {
+  /** null — заявки ещё не было */
+  status: CreatorStatus | null;
+  note: string | null;
+  channels: { platform: string; url: string }[];
+  code: string | null;
+  link: string | null;
+  terms: CreatorTerms;
+  /** available — можно вывести; pending — ждёт конца удержания (оценка); month — начислено в этом месяце */
+  balance: { available: number; earned: number; month: number; paid: number; requested: number; pending: number };
+  videos: CreatorVideo[];
+  payouts: CreatorPayout[];
+  canReapplyAt: string | null;
+}
+export type CreatorResult = { ok: true; creator: Creator } | { ok: false; message: string };
 /** «Костёр» (GET streak, сайт lib/streak.mjs): серия дней, рекорд, поленья (до 3, спасают пропущенный день), день по МСК. */
 export interface StreakInfo {
   days: number;
@@ -210,5 +292,12 @@ export interface ShopCommands {
   streak_wood: [{ userId: string }, Simple];
   /** Цвет ника VORDA+: hex из палитры сайта (NICK_COLORS в site/lib/badges.mjs, '#8ff5ae'…); null — обычный */
   profile_nick_color: [{ color: string | null }, Simple];
-  referral_apply: [{ code: string }, Simple];
+  /** via: code — ввёл руками; install — код от установщика или из ссылки vorda://ref/<код> */
+  referral_apply: [{ code: string; via?: 'code' | 'install' }, Simple];
+  creators_get: [void, Creator | null];
+  creator_apply: [{ channels: string[]; about: string }, CreatorResult];
+  creator_video_add: [{ url: string }, CreatorResult];
+  creator_video_remove: [{ id: string }, CreatorResult];
+  creator_payout: [{ amount: number; method: 'money' | 'vords' }, CreatorResult];
+  creator_payout_cancel: [{ id: string }, CreatorResult];
 }

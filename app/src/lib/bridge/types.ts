@@ -125,6 +125,35 @@ export interface BoostSide {
 export interface BoostReport {
   before: BoostSide | null;
   after: BoostSide | null;
+  /** bench — честный замер (одна сцена, два запуска подряд); play — первые 2 минуты обычной игры */
+  kind?: 'bench' | 'play';
+  /** потолок кадров (лимит FPS или VSync), в который упёрлись — разница не видна; null — не упёрлись */
+  capped?: number | null;
+  /** не шум: честный замер или ≥ 2 запусков с каждой стороны */
+  confident?: boolean;
+  /** «было» есть, но при других настройках игры — нужен новый замер */
+  mismatch?: boolean;
+  /** честный замер: когда и в каком мире */
+  at?: string;
+  world?: string;
+}
+/** Профиль ПК для бустера (ядро boost_profile.rs) */
+export interface BoostPc {
+  tier: 'weak' | 'medium' | 'strong';
+  gpuClass: 'unsupported' | 'integrated' | 'entry' | 'strong' | 'unknown';
+  gpu: string;
+  ramGb: number;
+  threads: number;
+  laptop: boolean;
+  gameOnIntegrated: boolean;
+  /** «Слабый ПК: встроенная Intel UHD Graphics 620, 8 ГБ памяти, 4 потока» */
+  summary: string;
+}
+/** Что бустер поменял — по-русски */
+export interface BoostChange {
+  kind: 'mod' | 'option' | 'jvm';
+  title: string;
+  text: string;
 }
 /** Пульс сборки (docs/features/pulse.md, ядро pulse.rs): какой мод тормозил игру и что с этим сделать */
 export interface PulseModShare {
@@ -226,6 +255,17 @@ export interface BoostStatus {
   mods: string[];
   skipped: string[];
   report: BoostReport;
+  pc?: BoostPc;
+  changes?: BoostChange[];
+  /** что бустер сделает на этом ПК (пока выключен) */
+  preview?: string[];
+  /** советы под этот ПК — только подсказки, систему лаунчер не меняет */
+  advice?: { id: string; text: string }[];
+  /** идёт честный замер: какой запуск следующий и в какой мир */
+  bench?: { phase: 'before' | 'after'; world: string; seconds: number } | null;
+  /** можно запустить честный замер (Nexus в сборке уже мерил FPS и умеет это) */
+  benchAvailable?: boolean;
+  latestWorld?: string | null;
 }
 
 /** Испытания VORDA на серверах VORDA (docs/quests/CHALLENGES.md, сайт: GET challenges) */
@@ -1045,7 +1085,7 @@ export type LinkDirectStatus = {
   guest: { path: 'direct' | 'relay'; ms: number | null; relay_ms: number | null; handshake_ms?: number; lost?: boolean } | null;
   host: { nick: string | null; path: 'direct'; ms: number }[];
 };
-export type DeepLink = { kind: 'pack'; id: string } | { kind: 'invite'; code: string } | { kind: 'join'; server: string } | { kind: 'link'; code: string } | { kind: 'share'; code: string } | { kind: 'selftest'; guest: boolean } | { kind: 'filming'; friend: boolean };
+export type DeepLink = { kind: 'pack'; id: string } | { kind: 'invite'; code: string } | { kind: 'join'; server: string } | { kind: 'link'; code: string } | { kind: 'share'; code: string } | { kind: 'selftest'; guest: boolean } | { kind: 'filming'; friend: boolean } | { kind: 'ref'; code: string } | { kind: 'gift'; tab: 'friends' | 'creators' } | { kind: 'museum'; id: string };
 export interface ShareResult {
   url: string;
   /** Моды, добавленные файлом: в ссылку не попали — друг поставит их сам */
@@ -1125,6 +1165,8 @@ export interface Commands extends ShopCommands, MonetizeCommands, Quests2Command
   instance_russify: [{ slug: string }, void];
   instance_share: [{ slug: string }, ShareResult];
   deep_link_pending: [void, DeepLink | null];
+  /** «Приведи друга»: код друга от установщика (pending-ref.json), один раз; null — нет */
+  referral_pending: [void, string | null];
   /** 05.12: VORDA Link «напрямую» — путь и пинг игры с другом (ядро link/direct.rs) */
   link_direct_status: [void, LinkDirectStatus];
   world_open_friends: [void, OpenWorldReply];
@@ -1144,6 +1186,9 @@ export interface Commands extends ShopCommands, MonetizeCommands, Quests2Command
   /** без slug — общий переключатель (ответ {global}); со slug — сборка: true / false / null «как в общих» */
   boost_set: [{ slug?: string | null; on?: boolean | null }, BoostStatus | { global: boolean }];
   boost_report: [{ slug: string }, BoostReport];
+  boost_undo: [{ slug: string }, { status: BoostStatus; restored: string[] }];
+  boost_bench: [{ slug: string; world?: string | null }, { id: string; world: string; phase: 'before' }];
+  boost_bench_cancel: [{ slug: string }, void];
   /** Внутренние флаги ядра: pulse — Пульс сборки (по умолчанию выключен, %APPDATA%/ru.playvorda.launcher/labs.json) */
   labs_get: [void, { pulse: boolean }];
   pulse_status: [{ slug: string }, PulseStatus];

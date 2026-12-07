@@ -35,7 +35,7 @@
     liked = work.liked;
   });
   let busy = false;
-  const TYPE = { build: 'Постройка', shot: 'Кадр', clip: 'Клип' } as const;
+  const TYPE = { build: 'Постройка', shot: 'Кадр', clip: 'Клип', world: 'Мир' } as const;
   const dur = (ms?: number | null) => (ms ? `${Math.floor(ms / 60000)}:${String(Math.round((ms % 60000) / 1000)).padStart(2, '0')}` : '');
   const note = $derived(work.mine ? reviewText(work) : null);
   const avatar = (a: string | null) => (['traveler', 'knight', 'mage', 'fox', 'creeper', 'ender'].includes(a ?? '') ? a : 'traveler') as AvatarId;
@@ -70,7 +70,7 @@
     {:else}
       <span class="nopic"><Icon name={work.type === 'clip' ? 'play' : 'image'} size={28} /></span>
     {/if}
-    <span class="kind"><Icon name={work.type === 'build' ? 'cube' : work.type === 'clip' ? 'play' : 'camera'} size={12} />{TYPE[work.type]}{#if work.type === 'clip' && work.durationMs} · {dur(work.durationMs)}{/if}</span>
+    <span class="kind"><Icon name={work.type === 'build' ? 'cube' : work.type === 'clip' ? 'play' : work.type === 'world' ? 'globe' : 'camera'} size={12} />{TYPE[work.type]}{#if work.type === 'clip' && work.durationMs} · {dur(work.durationMs)}{/if}</span>
     {#if badge}<span class="badge">{badge}</span>{/if}
     {#if work.type === 'clip'}<span class="play" aria-hidden="true"><Icon name="play" size={22} /></span>{/if}
   </button>

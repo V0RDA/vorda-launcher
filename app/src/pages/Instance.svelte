@@ -33,6 +33,7 @@
   import { sfx } from '$lib/sound/audio';
   import { onFileDrop, baseName } from '$lib/shell/fileDrop';
   import LinkSwitch from '$lib/components/LinkSwitch.svelte';
+  import { loadCloudStrip } from '$lib/cloud/flag';
 
   // Пока страница уходит (анимация смены раздела), маршрут уже другой — держим последнюю сборку, чтобы не мелькало «Сборки нет»
   let lastSlug = '';
@@ -414,6 +415,9 @@
               </div>
             {:else}
               <Empty icon="worlds" title="Миров пока нет" text="Игра откроется на экране «Одиночная игра» — там нажми «Создать мир»." action={{ label: 'Создать мир', icon: 'plus', run: () => app.launch(i.slug, null, false, true) }} />
+            {/if}
+            {#if loadCloudStrip && i.worlds.length}
+              {#await loadCloudStrip() then M}<M.default slug={i.slug} worlds={i.worlds} packName={i.name} mc={i.version} />{/await}
             {/if}
           {:else if tab === 'content'}
             <div class="ctop">

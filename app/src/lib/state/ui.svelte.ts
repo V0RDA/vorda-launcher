@@ -2,7 +2,7 @@
 import { sfx } from '../sound/audio';
 import { layers } from '../logic/layers';
 
-export type Overlay = 'search' | 'control' | 'ai' | 'notifications' | 'menu' | 'quests' | 'pass' | 'gifts' | 'add' | 'migrate' | null;
+export type Overlay = 'search' | 'control' | 'ai' | 'notifications' | 'menu' | 'quests' | 'pass' | 'gifts' | 'add' | 'migrate' | 'referral' | null;
 
 class UiState {
   overlay = $state<Overlay>(null);
@@ -17,6 +17,8 @@ class UiState {
   optimize = $state<string | null>(null);
   /** 29.11: лист «Поделиться сборкой» (shell/SharePack.svelte) — slug сборки */
   sharePack = $state<string | null>(null);
+  /** 07.12 «Подарок» (shell/ReferralGift.svelte): какую вкладку открыть — друзья или «Контент-мейкер» */
+  giftTab = $state<'friends' | 'creators'>('friends');
   /** Подсказки клавиш текущего раздела: [клавиша, действие] */
   hints = $state.raw<[string, string][]>([]);
 

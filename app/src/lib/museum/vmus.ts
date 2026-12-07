@@ -75,7 +75,7 @@ export function cleanTitle(t: string): string {
 }
 
 let CRC: Uint32Array | null = null;
-function crc32(b: Uint8Array, to: number): number {
+export function crc32(b: Uint8Array, to: number): number {
   if (!CRC) {
     CRC = new Uint32Array(256);
     for (let n = 0; n < 256; n++) {

@@ -10,6 +10,15 @@
 //!
 //! Замер: Nexus пишет `.vorda/perf.json` (средний FPS и 1 % low за первые 2 минуты в мире). Лаунчер сравнивает
 //! «было / стало» и сам выключает бустер для сборки, если стало медленнее или игра упала с ним.
+//!
+//! «Максимально» (07.12, docs/handoff/boost-max.md, исследование — docs/reports/boost/research.md):
+//! - профиль под ПК (`boost_profile`): слабый / средний / мощный — свои настройки игры и сборщик мусора;
+//! - каждый запуск помнит слепок настроек игрока и лимит кадров: сравниваем только сопоставимые запуски, упор в
+//!   лимит показываем, «стало хуже» — только если это не шум;
+//! - честный замер (`bench_start`): два запуска в один мир, та же сцена (Nexus крутит камеру с того же места) —
+//!   без бустера и с ним; лимит кадров на время замера снят и потом возвращён;
+//! - откат в один клик (`undo`) и объяснение по-русски (`status` → changes, advice, preview).
+use crate::boost_profile;
 use crate::content;
 use crate::packtools;
 use crate::util::{self, Cancel, Res};
@@ -21,8 +30,17 @@ use std::path::{Path, PathBuf};
 
 const PLACED_PREFIX: &str = "vorda-boost-";
 const RUNS_KEPT: usize = 20;
-/// «Стало хуже» — средний FPS с бустером ниже 95 % от замера без него.
+/// «Стало хуже» — средний FPS с бустером ниже 95 % от замера без него. По одному запуску обычной игры с каждой
+/// стороны это шум (разные 2 минуты разной игры): тогда «хуже» — только ниже 80 % (`SLOWER_NOISY`).
 const SLOWER: f64 = 0.95;
+const SLOWER_NOISY: f64 = 0.80;
+/// Упёрлись в потолок кадров — средний FPS от 90 % лимита.
+const CAPPED: f64 = 0.90;
+/// Честный замер: прогрев (чанки) и круг камерой, секунды.
+const BENCH_WARMUP: u32 = 10;
+const BENCH_SECONDS: u32 = 30;
+/// Сколько последних запусков с каждой стороны идут в медиану.
+const MEDIAN_OF: usize = 5;
 const NEVER: &[&str] = &["distanthorizons", "distant-horizons"];
 /// Sinytra Connector и его Forgified Fabric API: моды Fabric внутри Forge/NeoForge (см. prepare).
 const CONNECTOR_IDS: &[&str] = &["connectormod", "connector", "connectorextras", "fabric_api"];
@@ -54,6 +72,44 @@ pub struct Run {
     pub boost: bool,
     pub avg_fps: f64,
     pub low1: f64,
+    /// Слепок настроек игрока на этом запуске (`launch_facts`): сравниваем только запуски с одинаковым.
+    pub opts: String,
+    /// Потолок кадров на этом запуске (лимит FPS или VSync), 0 — без потолка.
+    pub cap: u32,
+}
+
+/// Что известно о запуске до игры: слепок настроек игрока (без правок бустера) и потолок кадров.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Launch {
+    pub opts: String,
+    pub cap: u32,
+    pub vsync: bool,
+    pub max_fps: u32,
+    pub shaders: bool,
+}
+
+/// Идущий честный замер: два запуска в один мир — `before` без бустера, `after` с ним.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Bench {
+    pub id: String,
+    pub world: String,
+    pub phase: String,
+    pub started: String,
+    pub before: Option<Run>,
+    /// Настройки, которые замер поменял на время (лимит кадров, VSync): ключ → (было, поставили).
+    pub unlocked: BTreeMap<String, (Option<String>, String)>,
+}
+
+/// Итог честного замера.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BenchResult {
+    pub at: String,
+    pub world: String,
+    pub before: Run,
+    pub after: Run,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -86,6 +142,18 @@ struct State {
     options: BTreeMap<String, (Option<String>, String)>,
     /// Настройки, которые игрок поменял сам после бустера (в игре, в Nexus): бустер их больше не трогает.
     player_options: Vec<String>,
+    /// Моды слоя последнего запуска: файл → slug (для объяснения «что изменилось»).
+    active_slugs: BTreeMap<String, String>,
+    /// Флаги Java, которые бустер добавил в последнем запуске (ZGC на мощном ПК).
+    jvm: Vec<String>,
+    /// Класс ПК на последнем запуске (weak / medium / strong).
+    tier: String,
+    /// Факты последнего запуска (слепок настроек, потолок кадров) — к ним относится замер после игры.
+    launch: Launch,
+    bench: Option<Bench>,
+    bench_result: Option<BenchResult>,
+    /// Nexus этой сборки (имя jar) честный замер не умеет — пока мод тот же, кнопку не показываем.
+    bench_unsupported: String,
 }
 
 fn load(dir: &Path) -> State {
@@ -414,15 +482,61 @@ fn prune(dir: &Path, info: &content::PackInfo) -> Res<(Vec<String>, Vec<String>)
     Ok((Vec::new(), removed))
 }
 
-/// Класс ПК для настроек игры: встройка или мало памяти/ядер — понижаем дальности; мощный ПК — не трогаем.
-pub fn weak_pc(info: &crate::system::SystemInfo) -> bool {
-    let gpu = info.gpu_name.to_ascii_lowercase();
-    let integrated = (gpu.contains("intel") && !gpu.contains("arc"))
-        || gpu.contains("radeon(tm) graphics")
-        || gpu.contains("radeon graphics")
-        || gpu.contains("vega")
-        || gpu.is_empty();
-    info.weak || integrated
+/// Ключи настроек, от которых зависит FPS: слепок игрока по ним разделяет несопоставимые замеры.
+const SCENE_KEYS: &[&str] = &[
+    "renderDistance",
+    "simulationDistance",
+    "graphicsMode",
+    "graphicsPreset",
+    "fancyGraphics",
+    "improvedTransparency",
+    "entityDistanceScaling",
+    "biomeBlendRadius",
+    "particles",
+    "entityShadows",
+    "ao",
+    "renderClouds",
+    "mipmapLevels",
+    "preferredGraphicsBackend",
+];
+
+/// Факты запуска: настройки игрока (то, что поставил бустер, считаем значением игрока до бустера), шейдеры и потолок
+/// кадров — лимит FPS (по умолчанию игры 120, 260 = без ограничения) и VSync (частота экрана `hz`).
+pub(crate) fn launch_facts(current: &BTreeMap<String, String>, booster: &BTreeMap<String, (Option<String>, String)>, shaders: bool, hz: u32) -> Launch {
+    let player = |k: &str| match booster.get(k) {
+        Some((before, set)) if current.get(k) == Some(set) => before.clone().unwrap_or_default(),
+        _ => current.get(k).cloned().unwrap_or_default(),
+    };
+    let mut opts: Vec<String> = SCENE_KEYS.iter().map(|k| format!("{k}={}", player(k).trim_matches('"'))).collect();
+    if shaders {
+        opts.push("shaders".into());
+    }
+    let max_fps = current.get("maxFps").and_then(|v| v.trim_matches('"').parse::<f64>().ok()).map(|v| v as u32).unwrap_or(120);
+    let vsync = current.get("enableVsync").map(|v| v.trim_matches('"') != "false").unwrap_or(true);
+    let limit = if max_fps >= 260 { 0 } else { max_fps };
+    let screen = if vsync { hz } else { 0 };
+    let cap = [limit, screen].into_iter().filter(|c| *c > 0).min().unwrap_or(0);
+    Launch { opts: opts.join(";"), cap, vsync, max_fps: limit, shaders }
+}
+
+/// Частота основного экрана, Гц (потолок кадров при VSync). Не узнали — 60.
+#[cfg(windows)]
+pub(crate) fn display_hz() -> u32 {
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+    // SAFETY: структура обнулена, dmSize задан; null — основной экран.
+    let mut mode: DEVMODEW = unsafe { std::mem::zeroed() };
+    mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    let ok = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) } != 0;
+    if ok && (24..=1000).contains(&mode.dmDisplayFrequency) {
+        mode.dmDisplayFrequency
+    } else {
+        60
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn display_hz() -> u32 {
+    60
 }
 
 /// Первая fatal-проблема сборки без слоя бустера (то, с чем игра не запустится в любом случае).
@@ -456,6 +570,15 @@ fn options_to_lower(wanted: &BTreeMap<String, String>, current: &BTreeMap<String
         return Vec::new();
     }
     let mut out = Vec::new();
+    // Ключ, который бустер раньше понизил, а теперь не хочет (ПК сменил класс, другая версия) — вернуть игроку.
+    let stale: Vec<String> = state.options.keys().filter(|k| !wanted.contains_key(*k)).cloned().collect();
+    for key in stale {
+        if let Some((before, set)) = state.options.remove(&key) {
+            if current.get(&key) == Some(&set) {
+                out.push((key, before.unwrap_or(set)));
+            }
+        }
+    }
     for (key, wanted) in wanted {
         if state.player_options.contains(key) {
             continue;
@@ -469,24 +592,127 @@ fn options_to_lower(wanted: &BTreeMap<String, String>, current: &BTreeMap<String
     out
 }
 
-fn restore_options(dir: &Path, state: &mut State) {
+/// Вернуть настройки, понижённые бустером. Возвращает, что вернули: «Дальность прорисовки: 8 чанков → 12 чанков».
+fn restore_options(dir: &Path, state: &mut State) -> Vec<String> {
     let current = packtools::read_options(dir);
+    let mut lines = Vec::new();
     for (key, (before, set)) in std::mem::take(&mut state.options) {
         // Игрок сам поменял после нас — его значение не трогаем.
         if current.get(&key) == Some(&set) {
             crate::game::set_option(dir, &key, before.as_deref().unwrap_or(&set));
+            if let Some(b) = before.as_deref().filter(|b| *b != set) {
+                lines.push(boost_profile::option_line(&key, Some(&set), b));
+            }
         }
+    }
+    lines
+}
+
+/// Вернуть лимит кадров и VSync, снятые на время честного замера (если игрок их с тех пор не менял).
+fn restore_unlocked(dir: &Path, bench: &Bench) {
+    let current = packtools::read_options(dir);
+    for (key, (before, set)) in &bench.unlocked {
+        if current.get(key) == Some(set) {
+            let fallback = if key == "maxFps" { "120" } else { "true" };
+            crate::game::set_option(dir, key, before.as_deref().unwrap_or(fallback));
+        }
+    }
+}
+
+fn bench_request(dir: &Path, bench: &Bench) {
+    let body = json!({"v": 1, "id": bench.id, "phase": bench.phase, "warmup": BENCH_WARMUP, "seconds": BENCH_SECONDS, "quit": true});
+    let vorda = dir.join(".vorda");
+    if std::fs::create_dir_all(&vorda).is_ok() {
+        let _ = util::write_json(&vorda.join("bench.json"), &body);
+    }
+}
+
+fn cancel_bench(dir: &Path, state: &mut State) {
+    if let Some(b) = state.bench.take() {
+        restore_unlocked(dir, &b);
+    }
+    let _ = std::fs::remove_file(dir.join(".vorda").join("bench.json"));
+}
+
+/// Имя jar VORDA Nexus в сборке (для «этот Nexus честный замер не умеет»).
+fn nexus_file(dir: &Path) -> String {
+    std::fs::read_dir(dir.join("mods"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .find(|n| n.to_ascii_lowercase().starts_with("vorda-nexus") && n.to_ascii_lowercase().ends_with(".jar"))
+        .unwrap_or_default()
+}
+
+/// Самый свежий мир одиночной игры (по level.dat).
+fn latest_world(dir: &Path) -> Option<String> {
+    std::fs::read_dir(dir.join("saves"))
+        .ok()?
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let modified = std::fs::metadata(e.path().join("level.dat")).and_then(|m| m.modified()).ok()?;
+            util::valid_file_name(&name).then_some((modified, name))
+        })
+        .max()
+        .map(|(_, name)| name)
+}
+
+/// Начать честный замер: мир (свой или последний), снять лимит кадров на время замера, положить запрос для Nexus.
+/// Дальше интерфейс запускает игру в этот мир; после выхода — второй запуск (`status` → bench.phase = "after").
+pub fn bench_start(dir: &Path, enabled: bool, world: Option<&str>) -> Res<Value> {
+    let mut state = load(dir);
+    if !enabled || state.disabled.is_some() {
+        return Err("Сначала включи FPS-бустер для этой сборки.".into());
+    }
+    let nexus = nexus_file(dir);
+    if !state.bench_unsupported.is_empty() && state.bench_unsupported == nexus {
+        return Err("Мод VORDA Nexus в этой сборке пока не умеет честный замер — он появится с обновлением мода.".into());
+    }
+    let world = match world {
+        Some(w) if util::valid_file_name(w) && dir.join("saves").join(w).join("level.dat").is_file() => w.to_string(),
+        Some(_) => return Err("Такого мира в сборке нет.".into()),
+        None => latest_world(dir).ok_or("Для замера нужен мир: зайди в одиночную игру хотя бы раз.")?,
+    };
+    cancel_bench(dir, &mut state);
+    let current = packtools::read_options(dir);
+    let mut unlocked = BTreeMap::new();
+    for (key, open) in [("enableVsync", "false"), ("maxFps", "260")] {
+        if current.get(key).map(String::as_str) != Some(open) {
+            crate::game::set_option(dir, key, open);
+            unlocked.insert(key.to_string(), (current.get(key).cloned(), open.to_string()));
+        }
+    }
+    let bench = Bench { id: format!("b{:x}", util::time_ms()), world: world.clone(), phase: "before".into(), started: util::iso_now(), before: None, unlocked };
+    bench_request(dir, &bench);
+    let out = json!({"id": bench.id, "world": world, "phase": "before"});
+    state.bench = Some(bench);
+    save(dir, &state);
+    Ok(out)
+}
+
+/// Отменить честный замер (игрок передумал): вернуть лимит кадров, убрать запрос.
+pub fn bench_cancel(dir: &Path) {
+    let mut state = load(dir);
+    if state.bench.is_some() {
+        cancel_bench(dir, &mut state);
+        save(dir, &state);
     }
 }
 
 /// Подготовка бустера к запуску. Ошибки не мешают игре: бустер просто не подключается, игрок видит почему.
 #[allow(clippy::too_many_arguments)]
-pub async fn prepare(dir: &Path, enabled: bool, info: &content::PackInfo, user_jvm: &str, nexus: bool, ram_mb: u64, cancel: &Cancel) -> Prepared {
+pub async fn prepare(dir: &Path, enabled: bool, info: &content::PackInfo, user_jvm: &str, nexus: bool, ram_mb: u64, heap_mb: u32, cancel: &Cancel) -> Prepared {
     cleanup_placed(dir);
     let mut state = load(dir);
     let mut out = Prepared::default();
     state.last_launch = false;
+    state.jvm.clear();
+    // Слепок настроек игрока и потолок кадров — к нему отнесём замер после игры.
+    state.launch = launch_facts(&packtools::read_options(dir), &state.options, boost_profile::shaders_on(dir), display_hz());
     if !enabled || info.loader.is_empty() {
+        cancel_bench(dir, &mut state);
         restore_options(dir, &mut state);
         save(dir, &state);
         return out;
@@ -497,10 +723,20 @@ pub async fn prepare(dir: &Path, enabled: bool, info: &content::PackInfo, user_j
             "stuck" => "FPS-бустер выключен для этой сборки: с ним игра зависла на загрузке. Включить снова можно в настройках сборки.".into(),
             _ => "FPS-бустер выключен для этой сборки: с ним FPS был ниже. Включить снова можно в настройках сборки.".into(),
         });
+        cancel_bench(dir, &mut state);
         restore_options(dir, &mut state);
         save(dir, &state);
         return out;
     }
+    // Честный замер, запуск 1 из 2: сборка как без бустера — без модов слоя и с настройками игрока.
+    if state.bench.as_ref().is_some_and(|b| b.phase == "before") {
+        restore_options(dir, &mut state);
+        state.launch = launch_facts(&packtools::read_options(dir), &state.options, state.launch.shaders, display_hz());
+        out.notice = Some("Честный замер FPS, запуск 1 из 2: без бустера.".into());
+        save(dir, &state);
+        return out;
+    }
+    let bench_after = state.bench.as_ref().is_some_and(|b| b.phase == "after");
     // Сборка не запустится и без бустера (Lazyyyyy без Kotlin, нет обязательной зависимости): слой не подключаем —
     // иначе краш припишут бустеру и выключат его, а игрок будет искать причину не там.
     if let Some(why) = pack_fatal(dir, info) {
@@ -510,7 +746,7 @@ pub async fn prepare(dir: &Path, enabled: bool, info: &content::PackInfo, user_j
         return out;
     }
     // Чтобы показать честное «было / стало», первый запуск с Nexus — без бустера (замер «было»).
-    if nexus && !state.baseline_tried && !state.runs.iter().any(|r| !r.boost) {
+    if nexus && !bench_after && !state.baseline_tried && !state.runs.iter().any(|r| !r.boost) {
         state.baseline_tried = true;
         out.notice = Some("FPS-бустер включится со следующего запуска: сначала замерим FPS без него.".into());
         save(dir, &state);
@@ -573,6 +809,7 @@ pub async fn prepare(dir: &Path, enabled: bool, info: &content::PackInfo, user_j
     skipped.extend(removed);
     state.skipped = skipped.clone();
     state.active = active.clone();
+    state.active_slugs = pins.iter().filter(|p| active.contains(&p.file)).map(|p| (p.file.clone(), p.slug.clone())).collect();
     if !active.is_empty() {
         let paths: Vec<PathBuf> = active.iter().map(|f| layer(dir).join(f)).collect();
         match info.loader.as_str() {
@@ -593,30 +830,45 @@ pub async fn prepare(dir: &Path, enabled: bool, info: &content::PackInfo, user_j
         state.last_launch = true;
         out.mods = active.clone();
     }
-    // Флаги Java и настройки игры — из рецепта balanced (если для версии он есть).
-    let recipe = recipe.unwrap_or_default();
-    // Флаги Java из рецепта — если игрок не задал свой сборщик мусора.
-    let java = info.java_major.to_string();
-    let big = ram_mb >= 15 * 1024;
-    let flags = big.then(|| recipe.jvm.get(&format!("{java}_ram16gb+"))).flatten().or_else(|| recipe.jvm.get(&java));
-    if let Some(flags) = flags.filter(|_| !user_jvm.contains("-XX:+Use")) {
-        if crate::runtime::validate_jvm_args(flags).is_ok() {
-            out.jvm.extend(flags.split_whitespace().map(str::to_string));
+    // Профиль ПК: сборщик мусора и настройки игры под класс железа (boost_profile, research.md §3–4).
+    let sys = crate::system::info();
+    let pc = boost_profile::profile(&sys);
+    state.tier = pc.tier.clone();
+    // G1 Mojang лаунчер ставит всем сам (runtime/launch.rs); бустер — только ZGC на мощном ПК с Java 21+.
+    if let Some(flags) = boost_profile::gc_flags(info.java_major, sys.cpu_threads, ram_mb, heap_mb, user_jvm) {
+        if crate::runtime::validate_jvm_args(&flags.join(" ")).is_ok() {
+            out.jvm.extend(flags.iter().cloned());
+            state.jvm = flags;
         }
     }
-    // Настройки игры: на слабом ПК только понижаем (дальности, частицы), прежние значения запоминаем.
-    if weak_pc(&crate::system::info()) {
+    // Настройки игры: только вниз, прежние значения запоминаем; выбор игрока, профиль Nexus и «Автонастройка» — главнее.
+    // И тогда, когда моды бустера в сборке уже есть (наши сборки): настройки под ПК всё равно дают кадры.
+    {
         let current = packtools::read_options(dir);
+        let wanted = boost_profile::options_for(&pc.tier, &info.minecraft, &current);
         let hands_off = nexus_preset(dir) || crate::tuning::current(dir).is_some();
-        for (key, value) in options_to_lower(&recipe.options, &current, &mut state, hands_off) {
+        for (key, value) in options_to_lower(&wanted, &current, &mut state, hands_off) {
             crate::game::set_option(dir, &key, &value);
         }
     }
-    if out.mods.is_empty() {
+    // Бустер что-то поменял в этом запуске (моды, настройки, Java) — замер и краш относятся к нему.
+    state.last_launch = !out.mods.is_empty() || !state.options.is_empty() || !state.jvm.is_empty();
+    if bench_after {
+        if !state.last_launch {
+            // Бустеру нечего подключить — сравнивать не с чем.
+            cancel_bench(dir, &mut state);
+        } else {
+            out.notice = Some("Честный замер FPS, запуск 2 из 2: с бустером.".into());
+        }
+    }
+    if out.notice.is_some() {
+    } else if out.mods.is_empty() && !state.last_launch {
         out.notice = Some(match skipped.first() {
             Some(why) => format!("FPS-бустер не подключён: {why}."),
             None => "FPS-бустер не нужен: всё, что он добавляет, в сборке уже есть.".into(),
         });
+    } else if out.mods.is_empty() {
+        out.notice = Some("FPS-бустер: моды оптимизации в сборке уже есть — настроили игру под этот ПК.".into());
     } else if !skipped.is_empty() {
         out.notice = Some(format!("FPS-бустер: {} модов подключено, без: {}.", out.mods.len(), skipped.join("; ")));
     }
@@ -632,14 +884,55 @@ fn median(values: &mut [f64]) -> Option<f64> {
     Some(values[values.len() / 2])
 }
 
-/// «Было / стало» по последним замерам.
-fn report_of(runs: &[Run]) -> Value {
-    let side = |boost: bool| {
-        let mut avg: Vec<f64> = runs.iter().filter(|r| r.boost == boost).map(|r| r.avg_fps).collect();
-        let mut low: Vec<f64> = runs.iter().filter(|r| r.boost == boost).map(|r| r.low1).collect();
-        median(&mut avg).map(|a| json!({"avgFps": a.round(), "low1": median(&mut low).unwrap_or(0.0).round(), "runs": avg.len()}))
-    };
-    json!({"before": side(false), "after": side(true)})
+/// Одна сторона сравнения: медиана последних запусков.
+fn side_of(runs: &[&Run]) -> Option<Value> {
+    let last: Vec<&&Run> = runs.iter().rev().take(MEDIAN_OF).collect();
+    let mut avg: Vec<f64> = last.iter().map(|r| r.avg_fps).collect();
+    let mut low: Vec<f64> = last.iter().map(|r| r.low1).collect();
+    median(&mut avg).map(|a| json!({"avgFps": a.round(), "low1": median(&mut low).unwrap_or(0.0).round(), "runs": avg.len()}))
+}
+
+/// «Было / стало»: честный замер (если настройки игрока с тех пор те же), иначе обычные запуски — только с одинаковым
+/// слепком настроек. `kind` — bench | play; `capped` — потолок кадров, в который упёрлись (тогда разницы не видно);
+/// `confident` — не шум (честный замер или ≥ 2 запусков с каждой стороны); `mismatch` — «было» есть, но при других
+/// настройках: нужен новый замер.
+fn compare(state: &State) -> Value {
+    if let Some(b) = state.bench_result.as_ref().filter(|b| state.launch.opts.is_empty() || b.after.opts == state.launch.opts) {
+        let capped = [&b.before, &b.after].iter().any(|r| r.cap > 0 && r.avg_fps >= r.cap as f64 * CAPPED);
+        return json!({
+            "kind": "bench",
+            "before": side_of(&[&b.before]),
+            "after": side_of(&[&b.after]),
+            "capped": capped.then(|| b.after.cap.max(b.before.cap)),
+            "confident": true,
+            "mismatch": false,
+            "at": b.at,
+            "world": b.world,
+        });
+    }
+    let key = state.runs.iter().rev().find(|r| r.boost).or_else(|| state.runs.last()).map(|r| r.opts.clone());
+    let pick = |boost: bool| -> Vec<&Run> { state.runs.iter().filter(|r| r.boost == boost && Some(&r.opts) == key.as_ref()).collect() };
+    let (before, after) = (pick(false), pick(true));
+    let mismatch = !after.is_empty() && before.is_empty() && state.runs.iter().any(|r| !r.boost);
+    let capped = before.iter().chain(after.iter()).rev().take(2 * MEDIAN_OF).find(|r| r.cap > 0 && r.avg_fps >= r.cap as f64 * CAPPED).map(|r| r.cap);
+    json!({
+        "kind": "play",
+        "before": side_of(&before),
+        "after": side_of(&after),
+        "capped": capped,
+        "confident": before.len() >= 2 && after.len() >= 2,
+        "mismatch": mismatch,
+    })
+}
+
+/// Стало медленнее — и это не шум и не упор в лимит кадров.
+fn slower(report: &Value) -> bool {
+    let (Some(before), Some(after)) = (report["before"]["avgFps"].as_f64(), report["after"]["avgFps"].as_f64()) else { return false };
+    if !report["capped"].is_null() {
+        return false;
+    }
+    let limit = if report["confident"] == true { SLOWER } else { SLOWER_NOISY };
+    after < before * limit
 }
 
 /// После выхода из игры: убрать копии, записать замер Nexus, при краше или падении FPS — выключить бустер.
@@ -647,58 +940,140 @@ pub fn after_exit(dir: &Path, since_ms: u64, crashed: bool) {
     after_exit_with(dir, since_ms, crashed, false);
 }
 
+/// Свежий замер Nexus этого запуска.
+fn fresh_perf(dir: &Path, since_ms: u64) -> Option<Value> {
+    let perf = dir.join(".vorda").join("perf.json");
+    let fresh = std::fs::metadata(&perf).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|d| d.as_millis() as u64 + 2000 >= since_ms);
+    let v: Value = fresh.then(|| util::read_json::<Value>(&perf, 64 * 1024).ok().flatten()).flatten()?;
+    let avg = v["avgFps"].as_f64().unwrap_or(0.0);
+    (avg > 0.0 && avg < 10_000.0).then_some(v)
+}
+
+/// Честный замер после запуска. true — замер ушёл в него (в обычные запуски не пишем).
+fn bench_after_exit(dir: &Path, state: &mut State, perf: Option<&Value>, run: &Run) -> bool {
+    let Some(mut bench) = state.bench.clone() else { return false };
+    let ours = perf.is_some_and(|v| v["bench"] == true && v["benchId"].as_str() == Some(bench.id.as_str()) && v["phase"].as_str() == Some(bench.phase.as_str()));
+    if !ours {
+        // Игру закрыли раньше, упала, или Nexus замер не умеет (прислал обычный) — замер отменяем.
+        if perf.is_some_and(|v| v["bench"].is_null()) {
+            state.bench_unsupported = nexus_file(dir);
+        }
+        cancel_bench(dir, state);
+        return false;
+    }
+    if bench.phase == "before" {
+        bench.before = Some(run.clone());
+        bench.phase = "after".into();
+        bench_request(dir, &bench);
+        state.bench = Some(bench);
+        state.baseline_tried = true;
+        return true;
+    }
+    if let Some(before) = bench.before.clone() {
+        state.bench_result = Some(BenchResult { at: util::iso_now(), world: bench.world.clone(), before, after: run.clone() });
+    }
+    cancel_bench(dir, state);
+    true
+}
+
 /// То же, и `stuck`: игра с бустером шла дольше STUCK_AFTER_MS, но так и не дошла до меню (зависла на загрузке, игрок
 /// закрыл окно). 30.11, Avaloria: зависание не было «крашем», и бустер подключался снова при каждом запуске.
 pub fn after_exit_with(dir: &Path, since_ms: u64, crashed: bool, stuck: bool) {
     cleanup_placed(dir);
     let mut state = load(dir);
-    let perf = dir.join(".vorda").join("perf.json");
-    let fresh = std::fs::metadata(&perf).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_some_and(|d| d.as_millis() as u64 + 2000 >= since_ms);
-    if fresh {
-        if let Ok(Some(v)) = util::read_json::<Value>(&perf, 64 * 1024) {
-            let (avg, low) = (v["avgFps"].as_f64().unwrap_or(0.0), v["low1"].as_f64().unwrap_or(0.0));
-            if avg > 0.0 && avg < 10_000.0 {
-                state.runs.push(Run { at: util::iso_now(), boost: state.last_launch, avg_fps: avg, low1: low });
-                let extra = state.runs.len().saturating_sub(RUNS_KEPT);
-                state.runs.drain(..extra);
-            }
-        }
+    let perf = fresh_perf(dir, since_ms);
+    let run = Run {
+        at: util::iso_now(),
+        boost: state.last_launch,
+        avg_fps: perf.as_ref().and_then(|v| v["avgFps"].as_f64()).unwrap_or(0.0),
+        low1: perf.as_ref().and_then(|v| v["low1"].as_f64()).unwrap_or(0.0),
+        opts: state.launch.opts.clone(),
+        cap: state.launch.cap,
+    };
+    let in_bench = bench_after_exit(dir, &mut state, perf.as_ref(), &run);
+    if perf.is_some() && !in_bench {
+        state.runs.push(run);
+        let extra = state.runs.len().saturating_sub(RUNS_KEPT);
+        state.runs.drain(..extra);
     }
     if state.last_launch && state.disabled.is_none() {
         if crashed {
             state.disabled = Some(Disabled { reason: "crash".into(), at: util::iso_now() });
         } else if stuck {
             state.disabled = Some(Disabled { reason: "stuck".into(), at: util::iso_now() });
-        } else {
-            let r = report_of(&state.runs);
-            if let (Some(before), Some(after)) = (r["before"]["avgFps"].as_f64(), r["after"]["avgFps"].as_f64()) {
-                if after < before * SLOWER {
-                    state.disabled = Some(Disabled { reason: "slower".into(), at: util::iso_now() });
-                }
-            }
+        } else if slower(&compare(&state)) {
+            state.disabled = Some(Disabled { reason: "slower".into(), at: util::iso_now() });
         }
         if state.disabled.is_some() {
+            cancel_bench(dir, &mut state);
             restore_options(dir, &mut state);
         }
     }
     save(dir, &state);
 }
 
+/// Бустер что-то меняет в сборке сейчас: моды слоя, настройки игры или Java.
+fn working(state: &State) -> bool {
+    !state.active.is_empty() || !state.options.is_empty() || !state.jvm.is_empty()
+}
+
+/// Что изменилось, по-русски: моды слоя, настройки игры, Java.
+fn changes(state: &State) -> Vec<Value> {
+    let mut out = Vec::new();
+    for file in &state.active {
+        let slug = state.active_slugs.get(file).cloned().unwrap_or_else(|| file.trim_end_matches(".jar").to_string());
+        let (title, text) = boost_profile::mod_line(&slug);
+        out.push(json!({"kind": "mod", "title": title, "text": text}));
+    }
+    for (key, (before, set)) in &state.options {
+        out.push(json!({"kind": "option", "title": boost_profile::option_line(key, before.as_deref(), set), "text": "понизили под этот ПК — вернём, если выключишь бустер"}));
+    }
+    if !state.jvm.is_empty() {
+        out.push(json!({"kind": "jvm", "title": "Java: сборщик мусора ZGC", "text": "короче паузы на уборку памяти — меньше фризов; так делает и Mojang с версии 26.1"}));
+    }
+    out
+}
+
+/// Что бустер сделает на этом ПК, пока он выключен (по классу ПК).
+fn preview(tier: &str) -> Vec<String> {
+    let mut out = vec!["Добавим моды оптимизации, которых нет в сборке: движок отрисовки, логика мира, память. Сама сборка не меняется — моды лежат отдельно.".to_string()];
+    out.push(match tier {
+        "weak" => "Понизим тяжёлые настройки: дальность до 8 чанков, без теней существ, меньше частиц. Лимит кадров и VSync не трогаем.".into(),
+        "medium" => "Уберём самое тяжёлое: дальность не больше 16 чанков, Fabulous → детальная графика.".into(),
+        _ => "Настройки игры не трогаем — ПК мощный. На Java 21+ включим сборщик мусора ZGC.".into(),
+    });
+    out.push("Станет хуже или игра вылетит — бустер выключится сам и всё вернёт.".into());
+    out
+}
+
 /// Для интерфейса: переключатель, состояние и «было / стало».
 pub fn status(dir: &Path, global: bool, pack: &str) -> Value {
+    status_with(dir, global, pack, None)
+}
+
+/// То же с памятью сборки (`memory`: выделено, нужно, МБ) — для совета «лишняя память».
+pub fn status_with(dir: &Path, global: bool, pack: &str, memory: Option<(u32, u32)>) -> Value {
     let state = load(dir);
     let enabled = wanted(global, pack);
     let phase = if !enabled {
         "off"
     } else if state.disabled.is_some() {
         "disabled"
-    } else if state.active.is_empty() && state.runs.is_empty() {
+    } else if !working(&state) && state.runs.is_empty() {
         "ready"
-    } else if !state.runs.iter().any(|r| r.boost) && state.active.is_empty() {
+    } else if !state.runs.iter().any(|r| r.boost) && !working(&state) {
         "measuring"
     } else {
         "active"
     };
+    let sys = crate::system::info();
+    let pc = boost_profile::profile(&sys);
+    let current = packtools::read_options(dir);
+    let facts = launch_facts(&current, &state.options, boost_profile::shaders_on(dir), display_hz());
+    let (heap_mb, need_mb) = memory.unwrap_or((0, 0));
+    let advice = boost_profile::advice(&pc, &sys.game_gpu.note, &boost_profile::Facts { vsync: facts.vsync, max_fps: facts.max_fps, shaders: facts.shaders, heap_mb, need_mb });
+    let measured = !state.runs.is_empty() || state.bench_result.is_some();
+    let bench_ok = enabled && state.disabled.is_none() && measured && (state.bench_unsupported.is_empty() || state.bench_unsupported != nexus_file(dir));
     json!({
         "global": global,
         "pack": pack,
@@ -707,8 +1082,40 @@ pub fn status(dir: &Path, global: bool, pack: &str) -> Value {
         "reason": state.disabled.as_ref().map(|d| d.reason.clone()),
         "mods": state.active,
         "skipped": state.skipped,
-        "report": report_of(&state.runs),
+        "report": compare(&State { launch: Launch { opts: facts.opts.clone(), ..Launch::default() }, ..state.clone() }),
+        "pc": pc,
+        "changes": if enabled && state.disabled.is_none() { changes(&state) } else { Vec::new() },
+        "preview": preview(&pc.tier),
+        "advice": advice,
+        "bench": state.bench.as_ref().map(|b| json!({"phase": b.phase, "world": b.world, "seconds": BENCH_WARMUP + BENCH_SECONDS})),
+        "benchAvailable": bench_ok,
+        "latestWorld": latest_world(dir),
     })
+}
+
+/// Откат в один клик: бустер для сборки выключается, понижённые настройки возвращаются, моды слоя убираются.
+/// Возвращает по-русски, что вернули.
+pub fn undo(dir: &Path) -> Vec<String> {
+    let mut state = load(dir);
+    let mut lines = Vec::new();
+    let mods: Vec<String> = state.active.iter().map(|f| boost_profile::mod_line(state.active_slugs.get(f).map(String::as_str).unwrap_or(f)).0).collect();
+    if !mods.is_empty() {
+        lines.push(format!("Моды бустера больше не подключаются: {}.", mods.join(", ")));
+    }
+    lines.extend(restore_options(dir, &mut state));
+    if !state.jvm.is_empty() {
+        lines.push("Java: снова обычный сборщик мусора G1.".into());
+    }
+    cancel_bench(dir, &mut state);
+    state.active.clear();
+    state.active_slugs.clear();
+    state.jvm.clear();
+    save(dir, &state);
+    cleanup_placed(dir);
+    if lines.is_empty() {
+        lines.push("Бустер ничего не менял — сборка и так как у автора.".into());
+    }
+    lines
 }
 
 /// Игрок включил бустер снова — снять автоматическое выключение.
@@ -721,11 +1128,7 @@ pub fn clear_disabled(dir: &Path) {
 
 /// Выключили для сборки — вернуть понижённые настройки игры.
 pub fn switch_off(dir: &Path) {
-    let mut state = load(dir);
-    restore_options(dir, &mut state);
-    state.active.clear();
-    save(dir, &state);
-    cleanup_placed(dir);
+    let _ = undo(dir);
 }
 
 #[cfg(test)]
@@ -759,9 +1162,9 @@ mod tests {
         std::fs::create_dir_all(d.join("mods")).unwrap();
         let info = content::PackInfo { minecraft: "0.0.0-none".into(), loader: "fabric".into(), loader_version: "0.16.10".into(), java_major: 17 };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let first = rt.block_on(prepare(d, true, &info, "", true, 8192, &Cancel::new()));
+        let first = rt.block_on(prepare(d, true, &info, "", true, 8192, 4096, &Cancel::new()));
         assert!(first.notice.unwrap().contains("со следующего запуска"));
-        let second = rt.block_on(prepare(d, true, &info, "", true, 8192, &Cancel::new()));
+        let second = rt.block_on(prepare(d, true, &info, "", true, 8192, 4096, &Cancel::new()));
         // Второй раз замер «было» уже не ждём (для этой версии просто нет набора — значит, дошли до выбора модов).
         assert!(!second.notice.unwrap_or_default().contains("со следующего запуска"));
     }
@@ -789,12 +1192,20 @@ mod tests {
         assert_eq!(s["report"]["before"]["avgFps"], 100.0);
         assert_eq!(s["report"]["after"]["avgFps"], 140.0);
         assert!(s["reason"].is_null());
-        // Стало хуже (медиана с бустером ниже 95 %) — выключен.
+        // Один запуск с каждой стороны — это шум: 90 против 100 бустер не выключает.
         let mut st = load(d);
         st.last_launch = true;
         st.runs = vec![Run { boost: false, avg_fps: 100.0, ..Run::default() }];
         save(d, &st);
-        perf(80.0);
+        perf(90.0);
+        after_exit(d, 0, false);
+        assert!(status(d, true, "inherit")["reason"].is_null(), "один запуск — шум");
+        // Стало заметно хуже (ниже 80 %) — выключен.
+        let mut st = load(d);
+        st.last_launch = true;
+        st.runs = vec![Run { boost: false, avg_fps: 100.0, ..Run::default() }];
+        save(d, &st);
+        perf(75.0);
         after_exit(d, 0, false);
         assert_eq!(status(d, true, "inherit")["reason"], "slower");
         // Включил снова — снято; краш с бустером — снова выключен.
@@ -835,16 +1246,6 @@ mod tests {
         assert!(!dir.path().join("mods").join("vorda-boost-sodium.jar").exists());
         assert!(dir.path().join("mods").join("vorda-boost-players-own.jar").exists(), "не наше — не трогаем");
         assert!(dir.path().join("mods").join("sodium.jar").exists());
-    }
-
-    #[test]
-    fn integrated_graphics_or_little_memory_count_as_weak() {
-        let pc = |gpu: &str, weak: bool| crate::system::SystemInfo { gpu_name: gpu.into(), weak, ..crate::system::SystemInfo::default() };
-        assert!(weak_pc(&pc("Intel(R) UHD Graphics 620", false)));
-        assert!(weak_pc(&pc("AMD Radeon(TM) Graphics", false)));
-        assert!(!weak_pc(&pc("NVIDIA GeForce RTX 4060", false)));
-        assert!(!weak_pc(&pc("Intel(R) Arc(TM) A750 Graphics", false)));
-        assert!(weak_pc(&pc("NVIDIA GeForce RTX 4060", true)));
     }
 
     /// Набор «Сборок» (boost.combos): optional и neverAuto не ставятся, своё уже есть — не дублируем,
@@ -1005,7 +1406,7 @@ mod tests {
         let d = dir.path();
         std::fs::create_dir_all(d.join("mods")).unwrap();
         std::fs::write(d.join("mods").join("lazyyyyy-lexforge-mod-0.14.19.jar"), &lazy).unwrap();
-        let out = rt.block_on(prepare(d, true, &info, "", false, 8192, &Cancel::new()));
+        let out = rt.block_on(prepare(d, true, &info, "", false, 8192, 4096, &Cancel::new()));
         assert!(out.mods.is_empty() && out.jvm.is_empty());
         assert!(out.notice.as_deref().unwrap_or_default().contains("не запустится и без него"), "{:?}", out.notice);
         after_exit(d, u64::MAX / 2, true);
@@ -1045,5 +1446,175 @@ mod tests {
         assert!(!nexus_preset(dir.path()));
         std::fs::write(dir.path().join("config").join("vorda-nexus.json"), r#"{"performanceBackup":{"distance":"12"}}"#).unwrap();
         assert!(nexus_preset(dir.path()));
+    }
+
+    fn opts(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    /// Слепок — настройки игрока (то, что понизил бустер, считается прежним значением), потолок — лимит или VSync.
+    #[test]
+    fn launch_facts_see_the_players_settings_and_the_frame_cap() {
+        let booster: BTreeMap<String, (Option<String>, String)> = [("renderDistance".to_string(), (Some("12".to_string()), "8".to_string()))].into();
+        let f = launch_facts(&opts(&[("renderDistance", "8"), ("maxFps", "120"), ("enableVsync", "false")]), &booster, false, 144);
+        assert!(f.opts.contains("renderDistance=12;"), "{}", f.opts);
+        assert_eq!((f.cap, f.vsync, f.max_fps), (120, false, 120));
+        // Игрок сам поставил 10 после бустера — это уже его значение.
+        assert!(launch_facts(&opts(&[("renderDistance", "10")]), &booster, false, 60).opts.contains("renderDistance=10;"));
+        // Пустой options.txt: по умолчанию игры лимит 120 и VSync — потолок = частота экрана, если она ниже.
+        assert_eq!(launch_facts(&BTreeMap::new(), &BTreeMap::new(), false, 60).cap, 60);
+        assert_eq!(launch_facts(&BTreeMap::new(), &BTreeMap::new(), false, 165).cap, 120);
+        assert_eq!(launch_facts(&opts(&[("maxFps", "260"), ("enableVsync", "false")]), &BTreeMap::new(), false, 60).cap, 0, "без ограничения");
+        assert!(launch_facts(&BTreeMap::new(), &BTreeMap::new(), true, 60).opts.ends_with(";shaders"));
+    }
+
+    /// Сравниваем только запуски с одинаковыми настройками; упор в лимит — не «без разницы» и не «стало хуже».
+    #[test]
+    fn only_comparable_runs_are_compared_and_frame_caps_are_honest() {
+        let run = |boost: bool, avg: f64, o: &str, cap: u32| Run { boost, avg_fps: avg, low1: avg / 2.0, opts: o.into(), cap, ..Run::default() };
+        let mut st = State { runs: vec![run(false, 50.0, "rd=12", 0), run(true, 80.0, "rd=16", 0)], ..State::default() };
+        let r = compare(&st);
+        assert!(r["before"].is_null() && r["mismatch"] == true, "дальность другая — сравнивать нечего: {r}");
+        st.runs.push(run(false, 60.0, "rd=16", 0));
+        let r = compare(&st);
+        assert_eq!((r["before"]["avgFps"].as_f64(), r["after"]["avgFps"].as_f64(), r["kind"].as_str()), (Some(60.0), Some(80.0), Some("play")));
+        assert!(r["confident"] == false && r["capped"].is_null());
+        // Две и больше с каждой стороны — уже не шум: 90 против 100 — «хуже».
+        let st = State { runs: vec![run(false, 100.0, "a", 0), run(false, 100.0, "a", 0), run(true, 90.0, "a", 0), run(true, 91.0, "a", 0)], ..State::default() };
+        assert!(compare(&st)["confident"] == true && slower(&compare(&st)));
+        // Упёрлись в VSync 60: 59 против 58 — разницы не видно, но и выключать бустер нельзя.
+        let st = State { runs: vec![run(false, 59.0, "a", 60), run(true, 40.0, "a", 60), run(true, 58.0, "a", 60)], ..State::default() };
+        let r = compare(&st);
+        assert_eq!(r["capped"], 60);
+        assert!(!slower(&r));
+    }
+
+    fn bench_pack() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::create_dir_all(d.join("saves").join("Мой мир")).unwrap();
+        std::fs::write(d.join("saves").join("Мой мир").join("level.dat"), b"x").unwrap();
+        std::fs::create_dir_all(d.join(".vorda")).unwrap();
+        std::fs::write(d.join("options.txt"), "version:3955\nmaxFps:120\nenableVsync:true\nrenderDistance:12\n").unwrap();
+        dir
+    }
+
+    fn bench_perf(d: &Path, id: &str, phase: &str, avg: f64) {
+        std::fs::write(d.join(".vorda").join("perf.json"), json!({"avgFps": avg, "low1": avg / 2.0, "bench": true, "benchId": id, "phase": phase}).to_string()).unwrap();
+    }
+
+    /// Честный замер: два запуска в один мир, лимит кадров снят на время замера и возвращён, итог — «было → стало».
+    #[test]
+    fn honest_bench_is_two_launches_in_one_world() {
+        let dir = bench_pack();
+        let d = dir.path();
+        assert!(bench_start(d, false, None).is_err(), "бустер выключен — мерить нечего");
+        assert!(bench_start(d, true, Some("../x")).is_err());
+        let started = bench_start(d, true, None).unwrap();
+        assert_eq!(started["world"], "Мой мир");
+        let id = started["id"].as_str().unwrap().to_string();
+        let options = std::fs::read_to_string(d.join("options.txt")).unwrap();
+        assert!(options.contains("maxFps:260") && options.contains("enableVsync:false"), "лимит снят на время замера");
+        let request: Value = serde_json::from_str(&std::fs::read_to_string(d.join(".vorda/bench.json")).unwrap()).unwrap();
+        assert_eq!((request["phase"].as_str(), request["id"].as_str()), (Some("before"), Some(id.as_str())));
+        // Запуск 1: без бустера (Nexus забрал запрос, прислал замер «before»).
+        let info = content::PackInfo { minecraft: "0.0.0-none".into(), loader: "fabric".into(), loader_version: "0.16.10".into(), java_major: 17 };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let first = rt.block_on(prepare(d, true, &info, "", true, 8192, 4096, &Cancel::new()));
+        assert!(first.mods.is_empty() && first.notice.unwrap().contains("запуск 1 из 2"));
+        std::fs::remove_file(d.join(".vorda/bench.json")).unwrap();
+        bench_perf(d, &id, "before", 100.0);
+        after_exit(d, 0, false);
+        let s = status(d, true, "inherit");
+        assert_eq!(s["bench"]["phase"], "after");
+        assert!(d.join(".vorda/bench.json").exists(), "запрос на второй запуск");
+        assert!(load(d).runs.is_empty(), "замер честного запуска не смешивается с обычными");
+        // Запуск 2: с бустером — 130 FPS.
+        let mut st = load(d);
+        st.last_launch = true;
+        save(d, &st);
+        bench_perf(d, &id, "after", 130.0);
+        after_exit(d, 0, false);
+        let s = status(d, true, "inherit");
+        assert!(s["bench"].is_null());
+        assert_eq!((s["report"]["kind"].as_str(), s["report"]["before"]["avgFps"].as_f64(), s["report"]["after"]["avgFps"].as_f64()), (Some("bench"), Some(100.0), Some(130.0)));
+        assert!(s["report"]["confident"] == true && s["reason"].is_null());
+        let options = std::fs::read_to_string(d.join("options.txt")).unwrap();
+        assert!(options.contains("maxFps:120") && options.contains("enableVsync:true"), "лимит вернули: {options}");
+    }
+
+    /// Честный замер сказал «хуже» — бустер выключается; старый Nexus замер не умеет — кнопку прячем.
+    #[test]
+    fn honest_bench_can_switch_the_booster_off_and_old_nexus_is_remembered() {
+        let dir = bench_pack();
+        let d = dir.path();
+        let id = bench_start(d, true, Some("Мой мир")).unwrap()["id"].as_str().unwrap().to_string();
+        bench_perf(d, &id, "before", 100.0);
+        after_exit(d, 0, false);
+        let mut st = load(d);
+        st.last_launch = true;
+        save(d, &st);
+        bench_perf(d, &id, "after", 90.0);
+        after_exit(d, 0, false);
+        assert_eq!(status(d, true, "inherit")["reason"], "slower", "честный замер — не шум: 90 против 100");
+
+        let dir = bench_pack();
+        let d = dir.path();
+        std::fs::create_dir_all(d.join("mods")).unwrap();
+        std::fs::write(d.join("mods").join("vorda-nexus-1.5.3+fabric-1.21.1.jar"), b"x").unwrap();
+        bench_start(d, true, None).unwrap();
+        // Старый Nexus запрос не понял: прислал обычный замер 2 минут — это обычный запуск без бустера.
+        std::fs::write(d.join(".vorda").join("perf.json"), json!({"avgFps": 70.0, "low1": 30.0}).to_string()).unwrap();
+        after_exit(d, 0, false);
+        let s = status(d, true, "inherit");
+        assert!(s["bench"].is_null() && s["benchAvailable"] == false);
+        assert_eq!(load(d).runs.len(), 1);
+        assert!(bench_start(d, true, None).unwrap_err().contains("обновлением мода"));
+        assert!(std::fs::read_to_string(d.join("options.txt")).unwrap().contains("maxFps:120"));
+        // Обновился Nexus — снова можно.
+        std::fs::remove_file(d.join("mods").join("vorda-nexus-1.5.3+fabric-1.21.1.jar")).unwrap();
+        std::fs::write(d.join("mods").join("vorda-nexus-1.7.0+fabric-1.21.1.jar"), b"x").unwrap();
+        assert!(bench_start(d, true, None).is_ok());
+        // Передумал — отмена возвращает лимит.
+        bench_cancel(d);
+        assert!(std::fs::read_to_string(d.join("options.txt")).unwrap().contains("enableVsync:true") && !d.join(".vorda/bench.json").exists());
+    }
+
+    /// Откат в один клик говорит, что вернул; «что изменилось» — по-русски.
+    #[test]
+    fn undo_in_one_click_says_what_came_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::write(d.join("options.txt"), "renderDistance:8\nparticles:1\n").unwrap();
+        let state = State {
+            active: vec!["sodium-0.8.13.jar".into()],
+            active_slugs: [("sodium-0.8.13.jar".to_string(), "sodium".to_string())].into(),
+            options: [("renderDistance".to_string(), (Some("12".to_string()), "8".to_string())), ("particles".to_string(), (Some("0".to_string()), "1".to_string()))].into(),
+            jvm: vec!["-XX:+UseZGC".into()],
+            ..State::default()
+        };
+        save(d, &state);
+        let s = status(d, true, "inherit");
+        assert_eq!(s["state"], "active");
+        let titles: Vec<&str> = s["changes"].as_array().unwrap().iter().filter_map(|c| c["title"].as_str()).collect();
+        assert_eq!(titles, vec!["Sodium", "Частицы: все → меньше", "Дальность прорисовки: 12 чанков → 8 чанков", "Java: сборщик мусора ZGC"]);
+        assert!(s["pc"]["summary"].as_str().is_some() && s["preview"].as_array().is_some_and(|p| p.len() == 3));
+        // Игрок сам поменял частицы — их не трогаем.
+        std::fs::write(d.join("options.txt"), "renderDistance:8\nparticles:2\n").unwrap();
+        let lines = undo(d);
+        assert_eq!(lines, vec!["Моды бустера больше не подключаются: Sodium.", "Дальность прорисовки: 8 чанков → 12 чанков", "Java: снова обычный сборщик мусора G1."]);
+        assert_eq!(std::fs::read_to_string(d.join("options.txt")).unwrap(), "renderDistance:12\nparticles:2\n");
+        assert!(status(d, true, "inherit")["changes"].as_array().unwrap().is_empty());
+        assert_eq!(undo(d), vec!["Бустер ничего не менял — сборка и так как у автора."]);
+    }
+
+    /// Класс ПК сменился (или ключ больше не нужен) — понижённое раньше возвращается игроку.
+    #[test]
+    fn keys_the_booster_no_longer_wants_go_back_to_the_player() {
+        let mut state = State { options: [("entityShadows".to_string(), (Some("true".to_string()), "false".to_string()))].into(), ..State::default() };
+        let wanted: BTreeMap<String, String> = [("renderDistance".to_string(), "16".to_string())].into();
+        let set = options_to_lower(&wanted, &opts(&[("entityShadows", "false"), ("renderDistance", "12")]), &mut state, false);
+        assert_eq!(set, vec![("entityShadows".to_string(), "true".to_string())], "12 ниже 16 — дальность не трогаем");
+        assert!(state.options.is_empty());
     }
 }

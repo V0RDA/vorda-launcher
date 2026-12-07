@@ -414,8 +414,22 @@ fn kubik(b: &dyn Backend, body: &Value) -> Result<Value, Failure> {
             Some(json!({"role": role, "text": util::clean_text(t["text"].as_str()?, 2000)}))
         })
         .collect();
-    let data = need(b.site("POST", "assistant", Some(json!({"mode": "ingame", "question": question, "context": context, "history": history}))))?;
-    Ok(json!({"text": data["text"].as_str().unwrap_or_default()}))
+    // Гид VORDA (мод 1.6.2+): свободный вопрос о сборке приходит с фактами, которые мод собрал из её данных (рецепты,
+    // генерация, квесты). Сайт отвечает только по ним и считает отдельный лимит гида (10 в день).
+    let facts = body["facts"].as_str().map(|f| util::clean_text(f, 8000)).filter(|f| !f.is_empty());
+    let request = match &facts {
+        Some(facts) => json!({"mode": "guide", "question": question, "facts": facts}),
+        None => json!({"mode": "ingame", "question": question, "context": context, "history": history}),
+    };
+    let data = need(b.site("POST", "assistant", Some(request)))?;
+    let mut reply = json!({"text": data["text"].as_str().unwrap_or_default()});
+    if facts.is_some() {
+        if let Some(left) = data["quota"]["remaining"].as_u64() {
+            reply["left"] = json!(left);
+            reply["daily"] = json!(data["quota"]["daily"].as_u64().unwrap_or(10));
+        }
+    }
+    Ok(reply)
 }
 
 // ---------- HTTP на 127.0.0.1 ----------
@@ -1061,6 +1075,19 @@ mod tests {
         assert_eq!(sent["mode"], "ingame");
         let roles: Vec<&str> = sent["history"].as_array().unwrap().iter().map(|t| t["text"].as_str().unwrap()).collect();
         assert_eq!(roles, vec!["t4", "t5", "t6", "t7", "t8"], "последние 6 ходов, без чужих ролей");
+    }
+
+    #[test]
+    fn kubik_guide_sends_only_facts() {
+        let mut fake = Fake::signed();
+        fake.replies = vec![("assistant", 200, json!({"text": "Плавь в печи.", "quota": {"remaining": 7, "daily": 10}}))];
+        let reply = dispatch(&fake, "kubik", &json!({"question": "как сделать сталь?", "facts": "Сборка: 1.20.1\u{7}\nРецепт: …", "context": "журнал", "history": [{"role": "user", "text": "x"}]})).unwrap();
+        assert_eq!(reply, json!({"text": "Плавь в печи.", "left": 7, "daily": 10}));
+        let sent = fake.calls()[0].2.clone().unwrap();
+        assert_eq!(sent, json!({"mode": "guide", "question": "как сделать сталь?", "facts": "Сборка: 1.20.1\nРецепт: …"}), "без журнала и истории, управляющие символы вычищены");
+        // пустые факты — обычный вопрос VORDA AI
+        dispatch(&fake, "kubik", &json!({"question": "почему лагает?", "facts": "  "})).unwrap();
+        assert_eq!(fake.calls()[1].2.as_ref().unwrap()["mode"], "ingame");
     }
 
     #[test]

@@ -10,7 +10,7 @@ import { FEATURED, FRIENDS, GENRE_EFFECT, LOBBIES, WORLDS } from './mock-data';
 import { queryCatalog } from '../logic/filters';
 import { plural, shortPhrase } from '../logic/text';
 import { toggleCheck } from '../logic/content';
-import { shopMock, mockChallengeFinish } from './shop-mock';
+import { shopMock, mockChallengeFinish, mockCreatorShowcase } from './shop-mock';
 import { watchMock } from './watch-mock';
 import { friendsMock, mockAsks, ALL_FRIENDS } from './friends-mock';
 import { monetizeMock } from './monetize-mock';
@@ -420,6 +420,8 @@ const MB_ = 1024 * 1024;
 /** Волна 3: id последнего запуска — ядро присылает его в событиях игры, ошибки показываем только своему запуску */
 let launchId: string | null = null;
 function setGame(g: T.GameState) {
+  // честный замер бустера: игра закрылась — следующий запуск или итог
+  if (g.state === 'idle' && game.state === 'running') mockBenchStep(game.slug);
   game = g;
   // вылет или выход из игры — сборка больше не «в игре»
   if (g.state === 'crashed' || g.state === 'idle') for (const i of library) if (i.state === 'running') i.state = 'ready';
@@ -937,6 +939,7 @@ const h: Handlers = {
     return { url: 'https://playvorda.ru/p/Ab3dEf6hIj9kLm2nOp5qRs', manual };
   },
   deep_link_pending: () => null,
+  referral_pending: () => null,
   link_direct_status: () => ({ guest: null, host: [] }),
   // Первый раз — как будто один клик не сработал (запасной шаг «Esc → Открыть для сети»), дальше — открыто
   // Nexus в сборке нет → друзья без лицензии не зайдут, пока не нажмёшь «Добавить VORDA Nexus»
@@ -953,6 +956,18 @@ const h: Handlers = {
     return boostStatus(slug);
   },
   boost_report: ({ slug }) => boostStatus(slug).report,
+  boost_undo: ({ slug }) => {
+    const restored = boostStatus(slug).changes?.length ? ['Моды бустера больше не подключаются: Embeddium, FerriteCore, ModernFix.', 'Дальность прорисовки: 16 чанков → 24 чанка'] : ['Бустер ничего не менял — сборка и так как у автора.'];
+    boostPack.set(slug, 'off');
+    boostBench.delete(slug);
+    return { status: boostStatus(slug), restored };
+  },
+  boost_bench: ({ slug, world }) => {
+    const w = world ?? 'Новый мир';
+    boostBench.set(slug, { phase: 'before', world: w, seconds: 40 });
+    return { id: 'b1', world: w, phase: 'before' as const };
+  },
+  boost_bench_cancel: ({ slug }) => void boostBench.delete(slug),
   // Пульс в моке: сборка с VITE_VORDA_PULSE=1 и localStorage['vorda.mock.labs'] = '{"pulse":true}'
   labs_get: () => ({ pulse: !!load<{ pulse?: boolean }>('labs', {}).pulse }),
   // Пульс — только во внутренней сборке (VITE_VORDA_PULSE=1): условие здесь, чтобы Rollup выкинул pulse-mock целиком (аудит R2-2)
@@ -1589,7 +1604,7 @@ const h: Handlers = {
 const boostPack = new Map<string, 'on' | 'off' | 'inherit'>();
 const boostOff = new Map<string, 'slower' | 'crash'>([['tlou', 'slower']]);
 const BOOST_REPORTS: Record<string, T.BoostReport> = {
-  immortal: { before: { avgFps: 58, low1: 31, runs: 2 }, after: { avgFps: 96, low1: 54, runs: 3 } },
+  immortal: { before: { avgFps: 58, low1: 31, runs: 1 }, after: { avgFps: 96, low1: 54, runs: 1 }, kind: 'bench', capped: null, confident: true, mismatch: false, at: '2026-12-07T10:00:00.000Z', world: 'Новый мир' },
   tlou: { before: { avgFps: 74, low1: 40, runs: 2 }, after: { avgFps: 61, low1: 33, runs: 2 } },
 };
 function boostStatus(slug: string): T.BoostStatus {
@@ -1599,7 +1614,34 @@ function boostStatus(slug: string): T.BoostStatus {
   const report = BOOST_REPORTS[slug] ?? { before: null, after: null };
   const off = boostOff.get(slug) ?? null;
   const state: T.BoostStatus['state'] = !enabled ? 'off' : off ? 'disabled' : report.after ? 'active' : report.before ? 'measuring' : 'ready';
-  return { global, pack, enabled, state, reason: state === 'disabled' ? off : null, mods: state === 'active' ? ['Embeddium', 'FerriteCore', 'ModernFix', 'ImmediatelyFast', 'Dynamic FPS'] : [], skipped: [], report };
+  const active = state === 'active';
+  return {
+    global, pack, enabled, state, reason: state === 'disabled' ? off : null,
+    mods: active ? ['embeddium-0.3.31.jar', 'ferritecore-6.0.1.jar', 'modernfix-5.28.9.jar'] : [], skipped: [], report,
+    pc: { tier: 'medium', gpuClass: 'entry', gpu: 'NVIDIA GeForce GTX 1650', ramGb: 16, threads: 8, laptop: false, gameOnIntegrated: false, summary: 'Средний ПК: GTX 1650, 16 ГБ памяти, 8 потоков' },
+    changes: active ? [
+      { kind: 'mod', title: 'Embeddium', text: 'движок отрисовки мира (Sodium для Forge) — главный прирост FPS' },
+      { kind: 'mod', title: 'FerriteCore', text: 'игра занимает меньше памяти' },
+      { kind: 'mod', title: 'ModernFix', text: 'быстрее запуск и меньше памяти' },
+      { kind: 'option', title: 'Дальность прорисовки: 24 чанка → 16 чанков', text: 'понизили под этот ПК — вернём, если выключишь бустер' },
+    ] : [],
+    preview: ['Добавим моды оптимизации, которых нет в сборке: движок отрисовки, логика мира, память. Сама сборка не меняется — моды лежат отдельно.', 'Уберём самое тяжёлое: дальность не больше 16 чанков, Fabulous → детальная графика.', 'Станет хуже или игра вылетит — бустер выключится сам и всё вернёт.'],
+    advice: [
+      { id: 'cap', text: 'В игре включена вертикальная синхронизация (VSync): кадров не будет больше. Это бережёт ПК, но «было → стало» упрётся в лимит — для замера поставь «Без ограничения».' },
+      { id: 'overlay', text: 'Оверлеи Discord, Xbox Game Bar и запись NVIDIA отнимают кадры — выключи то, чем не пользуешься.' },
+    ],
+    bench: boostBench.get(slug) ?? null,
+    benchAvailable: enabled && !off && !!report.before,
+    latestWorld: 'Новый мир',
+  };
+}
+const boostBench = new Map<string, NonNullable<T.BoostStatus['bench']>>();
+function mockBenchStep(slug: string) {
+  const b = boostBench.get(slug);
+  if (!b) return;
+  if (b.phase === 'before') return void boostBench.set(slug, { ...b, phase: 'after' });
+  boostBench.delete(slug);
+  BOOST_REPORTS[slug] = { before: { avgFps: 61, low1: 33, runs: 1 }, after: { avgFps: 104, low1: 58, runs: 1 }, kind: 'bench', capped: null, confident: true, mismatch: false, at: new Date().toISOString(), world: b.world };
 }
 
 let mockLobby: string | null = null;
@@ -1629,6 +1671,8 @@ export const mockBridge: BridgeImpl = {
 
 // Для ручной проверки из консоли браузера: __vorda.invite(), __vorda.crash()
 const dev = {
+  /** Автор VORDA с роликами и балансом (панель «Подарок» → «Контент-мейкер») */
+  creator: mockCreatorShowcase,
   /** Открыть ссылку, как будто по ней кликнули: __vorda.link('share', 'AbC…') */
   link(kind: 'share' | 'pack' | 'join' | 'invite' = 'share', value = 'Ab3dEf6hIj9kLm2nOp5qRs') {
     emit('deep-link', kind === 'share' ? { kind, code: value } : kind === 'pack' ? { kind, id: value } : kind === 'join' ? { kind, server: value } : { kind, code: value });

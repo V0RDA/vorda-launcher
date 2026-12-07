@@ -183,6 +183,10 @@
         {#if inbox}<ChatInbox onclose={() => (inbox = false)} opener={inboxBtn} />{/if}
       </span>
     {/if}
+    <!-- 07.12 «Подарок»: своя ссылка «Приведи друга» и программа контент-мейкеров (shell/ReferralGift.svelte) -->
+    <button class="cb fx tight" class:on={ui.overlay === 'referral'} onclick={() => ((ui.giftTab = 'friends'), ui.open('referral'))} title="Подарок: позови друга — ворды вам обоим" aria-label="Подарок: позови друга">
+      <Icon name="gift" size={18} />
+    </button>
     <!-- «Задания» 2.0 (quests-v2): флажок открывает страницу «Задания» (Тропа сезона, Вдвоём, Испытания) -->
     <button class="cb fx tight" class:on={router.route.name === 'quests' || ui.overlay === 'quests'} onclick={() => (ui.close(), go({ name: 'quests' }))} title={questTitle} aria-label={questTitle}>
       <Icon name="quest" size={18} />

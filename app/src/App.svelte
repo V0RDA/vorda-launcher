@@ -252,6 +252,8 @@
       {#await import('./lib/shell/Gifts.svelte') then M}<M.default />{/await}
     {:else if ui.overlay === 'add'}
       {#await import('./lib/shell/AddSheet.svelte') then M}<M.default />{/await}
+    {:else if ui.overlay === 'referral'}
+      {#await import('./lib/shell/ReferralGift.svelte') then M}<M.default />{/await}
     {:else if ui.overlay === 'migrate'}
       {#await import('./lib/migrate/MigrateSheet.svelte') then M}<M.default />{/await}
     {/if}

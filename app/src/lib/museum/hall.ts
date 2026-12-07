@@ -2,8 +2,9 @@
 // Сайт — site/lib/museum-hall.mjs; файлы кадров и клипов — по подписанным ссылкам playvorda.ru (живут ~1–2 ч).
 // Скриншоты сборок читает ядро (src-tauri/src/shots.rs), клип на сайт отправляет ядро (clips_publish).
 import { museumBackend as B, type Card, type ReportReason, type Visibility } from './api';
+import { fromBase64 } from './vmus';
 
-export type Kind = 'build' | 'shot' | 'clip';
+export type Kind = 'build' | 'shot' | 'clip' | 'world';
 export type Review = 'pending' | 'approved' | 'rejected' | null;
 export interface Author {
   id: string;
@@ -38,6 +39,23 @@ export interface Work {
   weekLikes?: number;
   votes?: number;
   votedByMe?: boolean;
+  /** мир Витрины (docs/features/cloud-worlds.md §4): копия, сборка и область 3D-превью */
+  world?: WorldInfo | null;
+}
+/** Сборка мира: catalog — сборка каталога VORDA (по ней ставится та же сборка), иначе — версия и загрузчик. */
+export interface WorldPack {
+  id: string;
+  name: string | null;
+  mc: string | null;
+  loader: string | null;
+  catalog?: string | null;
+}
+export interface WorldInfo {
+  bytes: number;
+  pack: WorldPack | null;
+  tiles: number;
+  area: { size: number[]; spawn: number[] };
+  downloads: number;
 }
 export interface Prize {
   place: number;
@@ -155,6 +173,14 @@ export const hall = {
     return new Blob([bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes)], { type: 'image/png' });
   },
   shotReveal: async (id: string) => (await B()).call<void>('shots_reveal', { id }),
+
+  /** 3D-превью мира (VMUW): ядро скачивает его по подписанной ссылке сайта (сеть интерфейсу закрыта CSP). */
+  worldPreview: async (id: string) => fromBase64(await (await B()).call<string>('museum_world_view', { mediaId: id })),
+  /** Мир с Витрины → новый мир в сборке slug (сборку ставит worldInstall.ts). Возвращает папку мира. */
+  worldInstall: async (slug: string, id: string, name: string) => (await B()).call<string>('museum_world_install', { slug, mediaId: id, name }),
+  /** Выложить мир: VMUW + постер 1200×630 + замороженная копия (kind showcase) из облака. */
+  uploadWorld: async (p: { data: string; poster: string; title: string; visibility: Visibility; version: string; pack: string | null; mc: string }) =>
+    (await B()).api<{ id: string; review: Review; area: number[]; tiles: number }>('POST', 'museum/media', { kind: 'world', ...p, title: p.title.normalize('NFC'), pack: p.pack ?? undefined }),
 };
 
 /** Сколько осталось: «2 дня 5 ч», «3 ч 10 мин», «12 мин». */

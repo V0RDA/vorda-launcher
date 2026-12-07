@@ -891,7 +891,7 @@ impl Game {
             };
             let on = crate::boost::wanted(deps.prefs.boost, &settings.boost) && !options.dry_run;
             let user_jvm = format!("{} {}", deps.prefs.jvm_args, settings.jvm_args);
-            crate::boost::prepare(&dir, on, &info, &user_jvm, nexus.is_some(), crate::system::memory_mb().0, cancel).await
+            crate::boost::prepare(&dir, on, &info, &user_jvm, nexus.is_some(), crate::system::memory_mb().0, plan.heap_mb, cancel).await
         };
         options_launch.extra_jvm.extend(boost.jvm.iter().cloned());
         if let Some(note) = &boost.notice {
@@ -1166,13 +1166,15 @@ impl Game {
             library::mark_played(&dir2, minutes);
             let _ = layout2;
             // Бустер: убрать копии, записать замер Nexus, при краше или падении FPS — выключить для сборки.
-            let crashed = crate::crash::find_crash(&dir2, since, code, stopped).is_some();
+            // Код 0 до главного меню (сама закрылась) — тоже вылет: crash::crash_exit_code.
+            let crash_code = crate::crash::crash_exit_code(code, stopped, reached_menu);
+            let crashed = crate::crash::find_crash(&dir2, since, crash_code, stopped).is_some();
             // Зависла на загрузке (до меню не дошла, шла дольше 2 мин) — тоже повод выключить бустер.
             let stuck = !reached_menu && ran >= crate::boost::STUCK_AFTER_MS;
             crate::boost::after_exit_with(&dir2, since, crashed, stuck);
             // Пульс: отчёт Nexus → история сессий; лаги → карточка после игры (docs/features/pulse.md).
             let pulse = crate::pulse::after_exit(&dir2, since);
-            let crash = crate::crash::find_crash(&dir2, since, code, stopped).map(|found| {
+            let crash = crate::crash::find_crash(&dir2, since, crash_code, stopped).map(|found| {
                 let mut report = build_crash_report(&dir2, &slug2, &found, code, since, heap, max_heap, java_major, &mc2, loader2.as_deref());
                 report["launchId"] = json!(launch_id);
                 if let Ok(mut last) = game.last_crash.lock() {

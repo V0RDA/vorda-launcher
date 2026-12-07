@@ -160,6 +160,10 @@ fn hand_over_invite(env: &Env, code: Option<&str>) {
     if let Some(path) = crate::source::hand_over(env, code.is_some()) {
         log(&format!("источник → {}", path.display()));
     }
+    // «Приведи друга»: код из ссылки скачивания (`&ref=`) — лаунчер применит его после входа.
+    if let Some(path) = crate::source::hand_over_ref(env) {
+        log(&format!("код друга → {}", path.display()));
+    }
     let Some(code) = code else { return };
     match invite::write_pending(env, code) {
         Ok(path) => log(&format!("приглашение {code} → {}", path.display())),

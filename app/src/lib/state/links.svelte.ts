@@ -10,6 +10,8 @@ import { toasts } from './toasts.svelte';
 import { catalogRef } from '../logic/sharedPack';
 import { selftestUi } from '../selftest/state.svelte';
 import { filmingUi } from '../filming/state.svelte';
+import { ui } from './ui.svelte';
+import { referral } from './referral.svelte';
 
 class LinksState {
   /** Код ссылки «Друг поделился сборкой» — открыто окно */
@@ -48,6 +50,19 @@ class LinksState {
         // «VORDA Съёмка» (файл VORDA-Съёмка.cmd): окно сразу ставит сборку и мир-сцену для ролика
         filmingUi.show(l.friend);
         break;
+      case 'ref':
+        // playvorda.ru/r/<код> → «Уже есть VORDA — открыть»: применяем код друга сам и показываем панель «Подарок»
+        void referral.applyRemembered(l.code, true);
+        break;
+      case 'gift':
+        ui.giftTab = l.tab;
+        if (ui.overlay !== 'referral') ui.open('referral');
+        break;
+      case 'museum':
+        // playvorda.ru/m/<id> → «Открыть в лаунчере»: работа Музея (мир Витрины — 3D и «Скачать мир»). Без Музея в сборке — главная.
+        if (import.meta.env.VITE_VORDA_MUSEUM === '1') router.go({ name: 'museum', tab: 'feed', work: l.id });
+        else toasts.show({ title: 'Музей скоро', text: 'Эта работа откроется в лаунчере, когда Музей заработает у всех.', icon: 'image' });
+        break;
       case 'join':
         toasts.show({ title: `Сервер ${l.server}`, text: 'Добавь его: «Добавить сборку» → «Сервер по IP» — лаунчер подберёт версию и моды.', icon: 'server' });
         break;
@@ -67,6 +82,8 @@ class LinksState {
     // «Играть со мной» (docs/handoff/play-link.md): нажатое до входа «Установить и зайти» продолжается само; приглашения
     // нет — подхват того, что страница ссылки запомнила для этого IP (один раз на установку); «Напомнить» — снова следим
     void inviteLink.afterLogin();
+    // «Приведи друга»: код из ссылки скачивания, который оставил установщик (pending-ref.json) — один раз
+    void call('referral_pending').then((code) => (code ? referral.applyRemembered(code) : undefined)).catch(() => {});
   }
 }
 

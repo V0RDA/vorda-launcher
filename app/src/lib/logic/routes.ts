@@ -15,7 +15,7 @@ export type Route =
   /** Genesis (docs/genesis/SPEC.md): идея → вопросы → превью → создание; «Мои проекты», «Сделано игроками» */
   | { name: 'create'; tab?: CreateTab }
   /** Музей (docs/features/museum.md): неделя и конкурс, лента, друзья, моё — только в сборке с VITE_VORDA_MUSEUM=1 */
-  | { name: 'museum'; tab?: MuseumTab }
+  | { name: 'museum'; tab?: MuseumTab; work?: string }
   | { name: 'settings'; group?: SettingsGroup }
   /** «Задания» 2.0 (концепт launcher-v2.html): Тропа сезона, Вдвоём, Испытания — флажок в шапке */
   | { name: 'quests'; tab?: QuestsTab };

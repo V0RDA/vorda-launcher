@@ -937,6 +937,9 @@ const h: H = {
   boost_status: ({ slug }) => call('boost_status', { slug }),
   boost_set: ({ slug, on }) => call('boost_set', { slug: slug ?? null, on: on ?? null }),
   boost_report: ({ slug }) => call('boost_report', { slug }),
+  boost_undo: ({ slug }) => call('boost_undo', { slug }),
+  boost_bench: ({ slug, world }) => call('boost_bench', { slug, world: world ?? null }),
+  boost_bench_cancel: ({ slug }) => call('boost_bench_cancel', { slug }),
   labs_get: () => call('labs_get'),
   async presence_set({ activity, linkGuests, world }) {
     // ядро при выключенном «Друзья видят, во что я играю» оставит только статус и linkGuests.
@@ -957,6 +960,7 @@ const h: H = {
     return { ok: false as const, error: r.error ?? 'Не получилось открыть мир.', retry: !!r.retry, askLink: r.ask === 'link' };
   },
   deep_link_pending: () => call<T.DeepLink | null>('deep_link_pending').catch(() => null),
+  referral_pending: () => call<string | null>('referral_pending').catch(() => null),
   link_direct_status: () => call<T.LinkDirectStatus>('link_direct_status').catch(() => ({ guest: null, host: [] })),
   // 29.11: все три вида ссылок сайта (custom, catalog, recipe старого лаунчера 1.x) — logic/sharedPack.ts.
   // code «cf-<id>» / «mr-<id>» — ссылка vorda://pack/cf-… от лаунчера 2.0.0: сборка CurseForge/Modrinth целиком.

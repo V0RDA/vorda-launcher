@@ -93,6 +93,18 @@ pub struct Signature {
 ///   закрытие (некоторые сборки Forge/старые версии выходят с кодом 1 или −1 после закрытия окна крестиком,
 ///   когда мод падает уже в процессе выключения). Также нормальными считаем 0xC000013A (закрыли консоль,
 ///   выход из Windows) и 130/143 (SIGINT/SIGTERM). Иначе — свежий журнал или просто «code».
+/// Код выхода для `find_crash`. Игра, которая сама закрылась с кодом 0, не дойдя до главного меню (игрок её не
+/// закрывал), — не «нормальный выход»: так 26.x выходит после «No supported graphics backend», а Forge — после
+/// экрана ошибки загрузки. Считаем как код 1: найдётся журнал без штатного «Stopping!» — будет карточка вылета
+/// (pack-test 07.12: окно игры не открылось, а лаунчер молчал).
+pub fn crash_exit_code(code: i32, stopped_by_user: bool, reached_menu: bool) -> i32 {
+    if code == 0 && !stopped_by_user && !reached_menu {
+        1
+    } else {
+        code
+    }
+}
+
 pub fn find_crash(dir: &Path, since_ms: u64, exit_code: i32, stopped_by_user: bool) -> Option<CrashFile> {
     if stopped_by_user {
         return None;
@@ -2125,6 +2137,24 @@ Caused by: java.lang.IllegalStateException: Expected BEGIN_OBJECT but was STRING
         assert_eq!(find_crash(d, since, -1, true), None);
         // Старые файлы (до запуска) не считаются.
         assert_eq!(find_crash(d, since + 60_000, 0, false), None);
+    }
+
+    #[test]
+    fn exit_zero_before_menu_is_a_crash() {
+        // pack-test 07.12: 26.3 без OpenGL пишет «Failed to create window» и выходит с кодом 0 — карточки не было.
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let since = util::time_ms();
+        fs::create_dir_all(d.join("logs")).unwrap();
+        fs::write(d.join("logs/latest.log"), "[Render thread/WARN]: Failed to create window: \ncom.mojang.blaze3d.platform.Window$WindowInitFailed: No supported graphics backend was found.\n").unwrap();
+        assert_eq!(find_crash(d, since, crash_exit_code(0, false, false), false).unwrap().kind, "log");
+        // Дошла до меню, или закрыл игрок — код 0 остаётся нормальным выходом.
+        assert_eq!(crash_exit_code(0, false, true), 0);
+        assert_eq!(crash_exit_code(0, true, false), 0);
+        assert_eq!(crash_exit_code(-1, false, true), -1);
+        // Закрыли крестиком на экране загрузки — штатное «Stopping!», не вылет.
+        fs::write(d.join("logs/latest.log"), CLEAN_LOG).unwrap();
+        assert_eq!(find_crash(d, since, crash_exit_code(0, false, false), false), None);
     }
 
     /// L11 (скрин 15): разбор пуст — карточка всё равно говорит, что известно, и даёт действие.

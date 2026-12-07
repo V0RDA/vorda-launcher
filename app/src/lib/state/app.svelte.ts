@@ -7,6 +7,7 @@ import { sleep } from './sleep.svelte';
 import { toasts } from './toasts.svelte';
 import { prefs } from './prefs.svelte';
 import { sfx } from '../sound/audio';
+import { CLOUD_ON } from '../cloud/flag';
 import { router, parseRoute } from './router.svelte';
 import { isOwnLaunch } from '../logic/launches';
 import { gameOutcome } from '../logic/gameOutcome';
@@ -88,6 +89,8 @@ class AppState {
     this.lastNick = last;
     on('install-progress', (p) => this.#onInstall(p));
     on('game-state', (g) => this.#onGame(g));
+    // Облачные миры VORDA+ (lib/cloud): автосохранение после игры — только в сборке с VITE_VORDA_CLOUD=1
+    if (CLOUD_ON) void import('../cloud/cloud.svelte').then((m) => m.cloud.start());
     on('invite', (i) => void this.#onInvite(i));
     // 04.12 (friends-v2): друг просит позвать его в мой мир — во «Входящие» и тостом
     on('invite-ask', (a) => friendsHub.onAsk(a));
@@ -609,6 +612,24 @@ class AppState {
     saveCrashed({ ...this.crashed });
   }
 
+  /** Честный замер FPS (бустер, docs/handoff/boost-max.md): два запуска в один мир — без бустера и с ним */
+  async boostBench(slug: string, world: string | null = null) {
+    if (this.game.state !== 'idle' && this.game.state !== 'crashed') return toasts.error('Сначала закрой игру', 'Замер запускает игру сам.');
+    try {
+      const b = await call('boost_bench', { slug, world });
+      toasts.show({ title: 'Честный замер: запуск 1 из 2', text: `Без бустера, мир «${b.world}». Около 40 секунд в мире камера делает круг — ничего не нажимай, игра закроется сама.`, icon: 'bolt' });
+      await this.#benchLaunch(slug, b.world);
+    } catch (e) {
+      toasts.error('Замер не начался', (e as Error).message);
+    }
+  }
+
+  /** Запуск для замера — без вопросов про VORDA Link, Nexus и бустер: они уже решены, а окно перед игрой сбило бы замер */
+  async #benchLaunch(slug: string, world: string) {
+    this.#boostPrev.set(slug, await call('boost_status', { slug }).catch(() => null));
+    await this.#start(slug, world, false, false);
+  }
+
   /** После игры: бустер замерил FPS («было → стало») или выключился сам (стало медленнее, вылет) */
   async #boostAfter(slug: string) {
     this.#ranSlug = null;
@@ -618,6 +639,12 @@ class AppState {
     this.#boostPrev.set(slug, next);
     if (!news) return;
     const open = { label: 'Настройки сборки', run: () => router.go({ name: 'instance', slug, tab: 'settings' }) };
+    // Честный замер: первый запуск готов — второй (с бустером) в тот же мир сразу, без вопросов
+    if (news.kind === 'bench' && next.bench) {
+      toasts.show({ title: news.title, text: news.text, icon: 'bolt' });
+      await this.#benchLaunch(slug, next.bench.world);
+      return;
+    }
     if (news.kind === 'gain') toasts.ok(news.title, news.text, open);
     else toasts.show({ title: news.title, text: news.text, icon: 'info', action: open });
   }

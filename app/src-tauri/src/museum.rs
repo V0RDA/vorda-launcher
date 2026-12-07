@@ -138,7 +138,7 @@ pub fn clean_title(t: &str) -> Res<String> {
     Ok(s)
 }
 
-fn crc32(b: &[u8]) -> u32 {
+pub(crate) fn crc32(b: &[u8]) -> u32 {
     static TABLE: OnceLock<[u32; 256]> = OnceLock::new();
     let t = TABLE.get_or_init(|| {
         let mut t = [0u32; 256];

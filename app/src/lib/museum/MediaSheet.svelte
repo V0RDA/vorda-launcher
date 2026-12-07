@@ -1,10 +1,13 @@
-<!-- Кадр или клип из Музея: большая картинка или видео, лайк, автор, жалоба; своё — название, кто видит, удалить. -->
+<!-- Кадр, клип или мир Витрины из Музея: картинка, видео или мир в 3D, лайк, автор, жалоба; своё — название, кто видит, удалить.
+     Мир ещё и скачивается в один клик вместе со сборкой (worldInstall.ts). -->
 <script lang="ts">
   import Sheet from '../components/Sheet.svelte';
   import Icon from '../icons/Icon.svelte';
   import { REPORT_REASONS, type ReportReason, type Visibility } from './api';
   import { hall, reviewText, type Work } from './hall';
   import { toasts } from '../state/toasts.svelte';
+  import WorldView from './WorldView.svelte';
+  import { installWorld, type InstallStage } from './worldInstall';
 
   let { id, onclose, onauthor, onchange }: { id: string; onclose: () => void; onauthor?: (id: string) => void; onchange?: () => void } = $props();
 
@@ -78,7 +81,16 @@
       onchange?.();
       onclose();
     });
-  const TYPE = { build: 'Постройка', shot: 'Кадр', clip: 'Клип' } as const;
+  const TYPE = { build: 'Постройка', shot: 'Кадр', clip: 'Клип', world: 'Мир' } as const;
+  let stage = $state<InstallStage | null>(null);
+  const download = () =>
+    act(async () => {
+      if (!w) return;
+      const done = await installWorld(w, (s) => (stage = s));
+      toasts.ok('Мир скачан', `«${done.folder}» — в сборке. Открой её и жми «Играть».`);
+      w = { ...w, world: w.world ? { ...w.world, downloads: w.world.downloads + 1 } : w.world };
+    }).finally(() => (stage = null));
+  const mb = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1).replace('.', ',') + ' ГБ' : Math.max(1, Math.round(n / 1e6)) + ' МБ');
 </script>
 
 <Sheet title={w?.title || 'Музей'} width={900} {onclose}>
@@ -95,7 +107,9 @@
     <p class="err"><Icon name="alert" size={18} />{error}</p>
   {:else if w}
     <div class="stage">
-      {#if w.type === 'clip' && w.url}
+      {#if w.type === 'world'}
+        <WorldView id={w.id} poster={w.poster} />
+      {:else if w.type === 'clip' && w.url}
         <!-- svelte-ignore a11y_media_has_caption -->
         <video src={w.url} poster={w.poster ?? undefined} controls playsinline preload="metadata"></video>
       {:else if w.url}
@@ -105,7 +119,14 @@
       {/if}
     </div>
     <div class="facts mono">
-      <span><Icon name="image" size={14} />{w.size.join('×')}</span>
+      {#if w.type === 'world' && w.world}
+        <span><Icon name="globe" size={14} />{w.world.area.size[0]}×{w.world.area.size[2]} вокруг спавна</span>
+        <span>мир {mb(w.world.bytes)}</span>
+        {#if w.world.pack?.name}<span>сборка «{w.world.pack.name}»</span>{/if}
+        <span><Icon name="download" size={14} />{w.world.downloads}</span>
+      {:else}
+        <span><Icon name="image" size={14} />{w.size.join('×')}</span>
+      {/if}
       {#if w.mc}<span>Minecraft {w.mc}</span>{/if}
       <span><Icon name="heart" size={14} />{w.likes}</span><span><Icon name="eye" size={14} />{w.views}</span>
       <span>{new Date(w.createdAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}</span>
@@ -113,7 +134,10 @@
 
     {#if !w.mine}
       <div class="acts">
-        <button class="btn fx" class:primary={!w.liked} class:liked={w.liked} onclick={like} disabled={busy} aria-pressed={w.liked}><Icon name="heart" />{w.liked ? 'Нравится' : 'Лайк'} · {w.likes}</button>
+        {#if w.type === 'world'}
+          <button class="btn primary fx" onclick={download} disabled={busy}><Icon name="download" />{stage?.stage === 'pack' ? `Ставим сборку «${stage.name}»…` : stage?.stage === 'world' ? 'Качаем мир…' : 'Скачать мир'}</button>
+        {/if}
+        <button class="btn fx" class:primary={!w.liked && w.type !== 'world'} class:liked={w.liked} onclick={like} disabled={busy} aria-pressed={w.liked}><Icon name="heart" />{w.liked ? 'Нравится' : 'Лайк'} · {w.likes}</button>
         {#if onauthor}<button class="btn glass fx" onclick={() => w && onauthor?.(w.author.id)}><Icon name="user" />Все работы {w.author.nickname}</button>{/if}
         <span class="grow"></span>
         <button class="btn ghost sm fx" onclick={() => (reporting = !reporting)}><Icon name="flag" size={16} />Пожаловаться</button>

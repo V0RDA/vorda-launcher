@@ -238,7 +238,7 @@ fn diff(before: &Options, after: &Options) -> BTreeMap<String, (Option<String>, 
 /// Версия Minecraft → «минорный» номер для сравнений, как `mcAtLeast` в старом коде:
 /// 1.20.1 → 20; 26.x и новее → 100+; снапшоты «24w10a» — по году; альфы/беты — 0;
 /// непонятное (в т. ч. пустое) считаем новейшим: современные ключи безопаснее.
-fn mc_minor(version: &str) -> u32 {
+pub(crate) fn mc_minor(version: &str) -> u32 {
     let v = version.trim().to_ascii_lowercase();
     let b = v.as_bytes();
     if (b.first().is_some_and(|c| *c == b'a' || *c == b'b') && b.get(1).is_some_and(u8::is_ascii_digit))

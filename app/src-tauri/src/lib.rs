@@ -1,8 +1,11 @@
 //! VORDA Launcher — ядро на Rust (Tauri 2). Контракт с интерфейсом — `docs/BRIDGE.md`.
 pub mod account;
 pub mod boost;
+pub mod boost_profile;
 pub mod catalog;
 pub mod clips;
+pub mod cloud_world;
+pub mod world_preview;
 pub mod compat;
 pub mod content;
 pub mod content_catalog;
@@ -599,6 +602,119 @@ async fn hosting_world_chunk(token: String, n: u64) -> Res<String> {
 #[tauri::command]
 fn hosting_world_drop(token: String) {
     hosting_world::drop_packed(&token);
+}
+
+// ---------- Облачные миры VORDA+ и миры Витрины (cloud_world.rs, world_preview.rs) ----------
+// Только в сборке с VORDA_CLOUD=1; без неё — «нет такой функции». Ход загрузки — событие `vorda:cloud`
+// {slug, world, stage, doneBytes, totalBytes}. Автосохранение после игры запускает интерфейс по событию vorda:game.
+
+fn cloud_on() -> Res<()> {
+    if cloud_world::ENABLED {
+        Ok(())
+    } else {
+        Err("unknown command".into())
+    }
+}
+
+/// Миры сборки и их облачное состояние (без сети): включено ли облако для мира, от какой копии начинали, занят ли.
+#[tauri::command]
+async fn cloud_world_local(core: Core_<'_>, slug: String) -> Res<Vec<Value>> {
+    cloud_on()?;
+    let core = core.inner().clone();
+    blocking(move || {
+        let dir = library::instance_dir(&core.layout()?, &slug)?;
+        let mut out = Vec::new();
+        for e in std::fs::read_dir(dir.join("saves")).into_iter().flatten().filter_map(Result::ok) {
+            let folder = e.file_name().to_string_lossy().into_owned();
+            if folder.starts_with('.') || !e.path().join("level.dat").is_file() {
+                continue;
+            }
+            let st = cloud_world::state_of(&dir, &folder);
+            out.push(json!({"folder": folder, "enabled": st.base.is_some(), "base": st.base, "syncedAt": st.synced_at, "busy": cloud_world::world_busy(&e.path())}));
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Сохранить мир в облако (повтор — докачка). resolve: "mine" — «Оставить эту» в конфликте; kind: "showcase" — копия для Витрины.
+#[tauri::command]
+async fn cloud_world_sync(core: Core_<'_>, slug: String, world: String, resolve: Option<String>, kind: Option<String>) -> Res<cloud_world::Outcome> {
+    cloud_on()?;
+    let core = core.inner().clone();
+    let layout = core.layout()?;
+    let dir = library::instance_dir(&layout, &slug)?;
+    let manifest = library::read_manifest(&dir)?;
+    let text = |k: &str| manifest.get(k).and_then(Value::as_str).map(str::to_owned);
+    // catalog — сборка каталога VORDA: по ней «Скачать мир» с Витрины ставит ту же сборку у другого игрока.
+    let pack = json!({"id": slug, "name": text("name"), "mc": text("minecraft"), "loader": text("loader"), "catalog": text("catalogId")});
+    let device = cloud_world::device(&layout.root);
+    let resolve = resolve.filter(|r| r == "mine");
+    let kind = if kind.as_deref() == Some("showcase") { "showcase" } else { "cloud" };
+    let (s2, w2, c2) = (slug.clone(), world.clone(), core.clone());
+    let on = move |p: cloud_world::Progress| c2.emit("vorda:cloud", json!({"slug": s2, "world": w2, "stage": p.stage, "doneBytes": p.done_bytes, "totalBytes": p.total_bytes}));
+    let req = cloud_world::SyncRequest { instance: &dir, folder: &world, key: format!("{slug}/{world}"), name: world.clone(), pack: Some(pack), device: &device, resolve: resolve.as_deref(), kind };
+    cloud_world::sync(&cloud_world::Site(core.accounts.clone()), req, &on).await
+}
+
+/// Вернуть копию из облака: поверх мира (прежний — в Машину времени) или новым миром as_new.
+#[tauri::command]
+async fn cloud_world_restore(core: Core_<'_>, slug: String, world: String, version: String, as_new: Option<String>) -> Res<String> {
+    cloud_on()?;
+    let core = core.inner().clone();
+    let dir = library::instance_dir(&core.layout()?, &slug)?;
+    let (s2, w2, c2) = (slug.clone(), world.clone(), core.clone());
+    let on = move |p: cloud_world::Progress| c2.emit("vorda:cloud", json!({"slug": s2, "world": w2, "stage": p.stage, "doneBytes": p.done_bytes, "totalBytes": p.total_bytes}));
+    let name = cloud_world::restore(&cloud_world::Site(core.accounts.clone()), &dir, &world, &version, as_new.as_deref(), &on).await?;
+    core.emit("vorda:library-changed", json!({"slug": slug}));
+    Ok(name)
+}
+
+/// Мир с Витрины Музея → новый мир в сборке (сборку интерфейс ставит заранее по pack из карточки работы).
+#[tauri::command]
+async fn museum_world_install(core: Core_<'_>, slug: String, media_id: String, name: String) -> Res<String> {
+    cloud_on()?;
+    let core = core.inner().clone();
+    let dir = library::instance_dir(&core.layout()?, &slug)?;
+    let (s2, c2) = (slug.clone(), core.clone());
+    let on = move |p: cloud_world::Progress| c2.emit("vorda:cloud", json!({"slug": s2, "world": "", "stage": p.stage, "doneBytes": p.done_bytes, "totalBytes": p.total_bytes}));
+    let folder = cloud_world::fetch_showcase(&cloud_world::Site(core.accounts.clone()), &dir, &media_id, &name, &on).await?;
+    core.emit("vorda:library-changed", json!({"slug": slug}));
+    Ok(folder)
+}
+
+/// Превью мира для Витрины: VMUW (область вокруг спавна, LOD) в base64 — интерфейс рисует его и снимает OG-обложку.
+#[tauri::command]
+async fn museum_world_preview(core: Core_<'_>, slug: String, world: String, radius: Option<u32>) -> Res<String> {
+    cloud_on()?;
+    let core = core.inner().clone();
+    blocking(move || {
+        let dir = library::instance_dir(&core.layout()?, &slug)?;
+        if !util::valid_file_name(&world) {
+            return Err("Мир не найден.".into());
+        }
+        let bytes = world_preview::build(&dir.join("saves").join(&world), radius.unwrap_or(128))?;
+        Ok(crate::library::base64(&bytes))
+    })
+    .await
+}
+
+/// 3D-превью мира с Витрины (VMUW, до 6 МБ) в base64: сайт отдаёт подписанную ссылку, а сеть у интерфейса закрыта CSP.
+#[tauri::command]
+async fn museum_world_view(core: Core_<'_>, media_id: String) -> Res<String> {
+    cloud_on()?;
+    if media_id.len() != 22 || !media_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+        return Err("Работа не найдена.".into());
+    }
+    let core = core.inner().clone();
+    let r = core.accounts.api("GET", &format!("museum/media/{media_id}"), None).await?;
+    let url = r.data["url"].as_str().unwrap_or_default();
+    let prefix = format!("/api/museum/media/{media_id}/file?");
+    if r.status != 200 || r.data["type"] != "world" || !url.starts_with(&prefix) || url.len() > 200 {
+        return Err(r.data["error"].as_str().unwrap_or("Превью мира сейчас недоступно.").to_owned());
+    }
+    let bytes = crate::net::get_bytes(&format!("{}{url}", core.accounts.origin()), 6_000_000, None).await?;
+    Ok(crate::library::base64(&bytes))
 }
 
 // ---------- 6. Установка ----------
@@ -1786,7 +1902,52 @@ async fn boost_status(core: Core_<'_>, slug: String) -> Res<Value> {
     let core = core.inner().clone();
     blocking(move || {
         let dir = library::instance_dir(&core.layout()?, &slug)?;
-        Ok(boost::status(&dir, core.prefs.get().boost, &library::read_settings(&dir).boost))
+        let plan = pack_memory_plan(&core, &dir);
+        Ok(boost::status_with(&dir, core.prefs.get().boost, &library::read_settings(&dir).boost, Some((plan.heap_mb, plan.need_mb))))
+    })
+    .await
+}
+
+/// Откат в один клик: бустер для сборки выключен, понижённые настройки возвращены. Ответ: `{status, restored: ["…"]}`.
+#[tauri::command]
+async fn boost_undo(core: Core_<'_>, slug: String) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || {
+        if core.game.running_slug().as_deref() == Some(slug.as_str()) {
+            return Err("Сначала закрой игру — пока она идёт, моды бустера заняты.".into());
+        }
+        let dir = library::instance_dir(&core.layout()?, &slug)?;
+        library::save_settings(&dir, &json!({"boost": "off"}))?;
+        let restored = boost::undo(&dir);
+        let plan = pack_memory_plan(&core, &dir);
+        Ok(json!({"status": boost::status_with(&dir, core.prefs.get().boost, "off", Some((plan.heap_mb, plan.need_mb))), "restored": restored}))
+    })
+    .await
+}
+
+/// Честный замер: подготовить два запуска в мир `world` (нет — последний мир сборки). Ответ: `{id, world, phase}`;
+/// дальше интерфейс запускает игру в этот мир, после выхода — второй раз (`boost_status` → bench.phase = "after").
+#[tauri::command]
+async fn boost_bench(core: Core_<'_>, slug: String, world: Option<String>) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || {
+        if core.game.running_slug().is_some() {
+            return Err("Сначала закрой игру.".into());
+        }
+        let dir = library::instance_dir(&core.layout()?, &slug)?;
+        let enabled = boost::wanted(core.prefs.get().boost, &library::read_settings(&dir).boost);
+        boost::bench_start(&dir, enabled, world.as_deref())
+    })
+    .await
+}
+
+/// Отменить честный замер: вернуть лимит кадров и VSync.
+#[tauri::command]
+async fn boost_bench_cancel(core: Core_<'_>, slug: String) -> Res<()> {
+    let core = core.inner().clone();
+    blocking(move || {
+        boost::bench_cancel(&library::instance_dir(&core.layout()?, &slug)?);
+        Ok(())
     })
     .await
 }
@@ -3145,6 +3306,13 @@ fn deep_link_pending(core: Core_<'_>) -> Option<Value> {
     core.deep_link.lock().ok().and_then(|mut d| d.take())
 }
 
+/// «Приведи друга» (07.12): код друга из ссылки скачивания, который оставил установщик (installer/src/source.rs).
+/// Интерфейс спрашивает после входа и применяет его сам (POST referrals, via: install).
+#[tauri::command]
+fn referral_pending(app: tauri::AppHandle) -> Option<String> {
+    take_pending_ref(&app.path().app_config_dir().ok()?, util::time_ms())
+}
+
 #[tauri::command]
 fn download_status() -> Value {
     json!({"viaMirror": net::mirror_used(), "lastFailure": net::last_failure()})
@@ -3168,11 +3336,17 @@ pub fn parse_deep_link(raw: &str) -> Option<Value> {
         "link" if token(64) => Some(json!({"kind": "link", "code": value})),
         // 1.6: ссылка на сборку друга (playvorda.ru/p/<код> открывает лаунчер так) — ровно 22 знака [A-Za-z0-9_-].
         "share" if value.len() == 22 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) => Some(json!({"kind": "share", "code": value})),
+        // 07.12 Витрина: playvorda.ru/m/<id> → «Открыть в лаунчере» — работа Музея (id 22 знака, как у share).
+        "museum" if value.len() == 22 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) => Some(json!({"kind": "museum", "id": value})),
         "join" => library::parse_server(&value).map(|(h, p)| json!({"kind": "join", "server": format!("{h}:{p}")})),
         // 04.12: «Проверка VORDA» (selftest.rs) — файл VORDA-Проверка.cmd открывает её этой ссылкой; /guest — второй ПК.
         "selftest" if value.is_empty() || value == "guest" => Some(json!({"kind": "selftest", "guest": value == "guest"})),
         // 04.12: «VORDA Съёмка» (filming.rs) — файл VORDA-Съёмка.cmd; /friend — второй ПК (VORDA-Съёмка-друг.cmd).
         "filming" if value.is_empty() || value == "friend" => Some(json!({"kind": "filming", "friend": value == "friend"})),
+        // 07.12 «Приведи друга»: playvorda.ru/r/<код> → «Уже есть VORDA — открыть»; код как у сайта — 3–16 знаков A–Z/0–9.
+        "ref" if (3..=16).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric()) => Some(json!({"kind": "ref", "code": value.to_ascii_uppercase()})),
+        // Панель «Подарок» (друзья) и вкладка «Контент-мейкер» — со страницы playvorda.ru/creators.
+        "gift" if value.is_empty() || value == "creators" => Some(json!({"kind": "gift", "tab": if value.is_empty() { "friends" } else { "creators" }})),
         _ => None,
     }
 }
@@ -3208,6 +3382,21 @@ fn take_pending_invite(config: &Path, from_args: Option<&str>, now_ms: u64) -> O
     let created = value["createdAt"].as_u64()?;
     let fresh = created <= now_ms + 5 * 60_000 && now_ms.saturating_sub(created) <= 48 * 3600 * 1000;
     (fresh && from_args != Some(code)).then(|| json!({"kind": "invite", "code": code}))
+}
+
+/// Код друга от установщика: `pending-ref.json` (`{schema:1, code, createdAt}`). Одноразовый — файл удаляется всегда;
+/// принимается, если он не больше 4 КБ, код верный и файл не старше 14 дней (столько сайт ждёт код после регистрации).
+fn take_pending_ref(config: &Path, now_ms: u64) -> Option<String> {
+    let path = config.join("pending-ref.json");
+    let value = util::read_json::<Value>(&path, 4096).ok().flatten();
+    let _ = std::fs::remove_file(&path);
+    let value = value?;
+    if value["schema"] != 1 {
+        return None;
+    }
+    let code = value["code"].as_str().filter(|c| (3..=16).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))?;
+    let created = value["createdAt"].as_u64()?;
+    (created <= now_ms + 5 * 60_000 && now_ms.saturating_sub(created) <= 14 * 86_400_000).then(|| code.to_string())
 }
 
 /// Установщик пишет выбранный диск в `%APPDATA%\ru.playvorda.launcher\game-storage.json` (`{"root": …}`).
@@ -3434,7 +3623,7 @@ pub fn run() {
             storage_info, storage_choose, storage_move,
             catalog_status, catalog_refresh, catalog_query, catalog_get, catalog_recommend,
             invite_notify, library_list, library_get, library_settings, library_save_settings, library_rename, library_delete, library_create,
-            minecraft_versions, loader_versions, open_folder, worlds_list, hosting_world_pack, hosting_world_chunk, hosting_world_drop,
+            minecraft_versions, loader_versions, open_folder, worlds_list, hosting_world_pack, hosting_world_chunk, hosting_world_drop, cloud_world_local, cloud_world_sync, cloud_world_restore, museum_world_install, museum_world_preview, museum_world_view,
             install_pack, install_cancel, installs_list,
             migrate_scan, migrate_inspect, migrate_pick_folder, migrate_start, migrate_status, migrate_cancel, migrate_discard,
             game_launch, game_cancel, game_stop, game_join_running, game_state, company_list, company_state, company_create, company_leave, company_continue, memory_plan, memory_preview, opengl_check, app_check_update, app_update_restart, loader_version_list, library_set_loader,
@@ -3445,7 +3634,7 @@ pub fn run() {
             account_get, account_login, account_register, account_register_confirm, account_register_resend, account_pending,
             account_device_start, account_device_cancel, account_logout, vorda_api, genesis_install, app_update_result,
             game_accounts, game_account_add_offline, game_account_microsoft_start, game_account_microsoft_cancel, game_account_elyby_login, game_account_select, game_account_remove,
-            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, link_direct_status, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, trial_start, trial_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending,
+            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, link_direct_status, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, trial_start, trial_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, boost_undo, boost_bench, boost_bench_cancel, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending, referral_pending,
             selftest::selftest_status, selftest::selftest_start, selftest::selftest_cancel, selftest::selftest_skip, selftest::selftest_voice, selftest::selftest_guest, selftest::selftest_report, selftest::selftest_open_report, selftest::selftest_send, selftest::selftest_clear,
             filming::filming_start, filming::filming_status, filming::filming_cancel, filming::filming_dress, filming::filming_dressed,
             clips_status, clips_list, clips_settings, clips_render, clips_cancel, clips_media, clips_export, clips_reveal, clips_copy, clips_delete, clips_pin,
@@ -3478,6 +3667,28 @@ mod tests {
         assert_eq!(wallet_event(Some((500, &data))), json!({"balance": null}), "ошибка сайта — интерфейс перечитает сам");
         assert_eq!(wallet_event(None), json!({"balance": null}));
         assert_eq!(wallet_event(Some((200, &json!({"balance": {"total": -5}})))), json!({"balance": null}));
+    }
+
+    #[test]
+    fn pending_ref_is_taken_once_and_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = 1_800_000_000_000u64;
+        let put = |v: Value| std::fs::write(dir.path().join("pending-ref.json"), v.to_string()).unwrap();
+        put(json!({"schema": 1, "code": "P2RFL9", "createdAt": now - 86_400_000}));
+        assert_eq!(take_pending_ref(dir.path(), now).as_deref(), Some("P2RFL9"));
+        assert!(!dir.path().join("pending-ref.json").exists(), "одноразовый — файл удалён");
+        assert_eq!(take_pending_ref(dir.path(), now), None);
+        for bad in [
+            json!({"schema": 1, "code": "P2RFL9", "createdAt": now - 15 * 86_400_000}),
+            json!({"schema": 1, "code": "p2rfl9", "createdAt": now}),
+            json!({"schema": 1, "code": "../x", "createdAt": now}),
+            json!({"schema": 2, "code": "P2RFL9", "createdAt": now}),
+            json!({"schema": 1, "code": "P2RFL9", "createdAt": now + 3_600_000}),
+        ] {
+            put(bad.clone());
+            assert_eq!(take_pending_ref(dir.path(), now), None, "{bad}");
+            assert!(!dir.path().join("pending-ref.json").exists());
+        }
     }
 
     #[test]
@@ -3543,6 +3754,14 @@ mod tests {
         assert!(share_catalog(&m(json!({"source":"curseforge","projectId":"x"}))).is_none());
         assert!(share_catalog(&m(json!({"source":"modrinth","projectId":"../evil"}))).is_none());
         assert_eq!((share_kind(content::ContentKind::Shaderpacks), share_kind(content::ContentKind::Resourcepacks), share_kind(content::ContentKind::Mods)), ("shader", "resourcepack", "mod"));
+        assert_eq!(parse_deep_link("vorda://ref/p2rfl9").unwrap(), json!({"kind": "ref", "code": "P2RFL9"}));
+        assert_eq!(parse_deep_link("vorda://gift/creators").unwrap(), json!({"kind": "gift", "tab": "creators"}));
+        assert_eq!(parse_deep_link("vorda://gift").unwrap()["tab"], "friends");
+        assert_eq!(parse_deep_link("vorda://museum/AbCdEfGhIjKlMnOpQr_-12").unwrap(), json!({"kind": "museum", "id": "AbCdEfGhIjKlMnOpQr_-12"}));
+        assert!(parse_deep_link("vorda://museum/short").is_none() && parse_deep_link("vorda://museum/AbCdEfGhIjKlMnOpQr.-12").is_none());
+        for bad in ["vorda://ref/AB", "vorda://ref/ABCDEFGHIJKLMNOPQ", "vorda://ref/AB-12", "vorda://gift/evil"] {
+            assert!(parse_deep_link(bad).is_none(), "{bad}");
+        }
         for bad in ["https://pack/x", "vorda://pack/../x", "vorda://evil/x", "vorda://join/bad host", "vorda://pack/", "vorda://share/short", "vorda://share/AbCdEfGhIjKlMnOpQr.-12"] {
             assert!(parse_deep_link(bad).is_none(), "{bad}");
         }

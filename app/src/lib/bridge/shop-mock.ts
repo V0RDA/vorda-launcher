@@ -51,6 +51,8 @@ interface State {
   /** испытания недели (мок) */
   ch?: Record<string, { bestMs: number | null; rewarded: boolean }>;
   referral: string | null;
+  /** Программа авторов (мок): заявка → через 3 с одобрена; ролик → через 3 с проверен с просмотрами */
+  creator?: S.Creator | null;
   logs?: number;
   nickColor?: string | null;
 }
@@ -73,6 +75,31 @@ let st: State = load('state', {
   referral: null,
 });
 const commit = () => save('state', st);
+const CREATOR_TERMS: S.CreatorTerms = { rate: 100, minViews: 1000, holdDays: 14, capVideo: 5000, capMonth: 30000, minPayout: 500, vordsBonus: 20, videosPerDay: 5 };
+const creatorBlank = (): S.Creator => ({ status: null, note: null, channels: [], code: null, link: null, terms: CREATOR_TERMS, balance: { available: 0, earned: 0, month: 0, paid: 0, requested: 0, pending: 0 }, videos: [], payouts: [], canReapplyAt: null });
+const platformOf = (url: string) => (/tiktok/i.test(url) ? 'tiktok' : /twitch/i.test(url) ? 'twitch' : /vk(video)?\.(com|ru)/i.test(url) ? 'vk' : 'youtube');
+/** Для ручной проверки и скриншотов: автор с роликами и балансом — __vorda.creator() */
+export function mockCreatorShowcase() {
+  const ago = (d: number) => new Date(Date.now() - d * D).toISOString();
+  const v = (id: string, platform: string, url: string, title: string, status: S.CreatorVideo['status'], views: number, days: number, extra: Partial<S.CreatorVideo> = {}): S.CreatorVideo =>
+    ({ id, platform, url, title, status, views, viewsAt: ago(0.2), viewsSource: platform === 'tiktok' ? 'moderator' : 'api', linkOk: platform === 'tiktok' ? null : true, holdUntil: new Date(Date.now() + (14 - days) * D).toISOString(), settled: days >= 14, earned: Math.min(5000, Math.floor(views / 10)), note: null, createdAt: ago(days), ...extra });
+  st.creator = {
+    ...creatorBlank(),
+    status: 'approved',
+    channels: [{ platform: 'youtube', url: 'https://www.youtube.com/@guest29' }, { platform: 'tiktok', url: 'https://www.tiktok.com/@guest29' }],
+    code: 'GUEST29',
+    link: 'https://playvorda.ru/r/GUEST29',
+    balance: { available: 3120, earned: 3120, month: 3120, paid: 0, requested: 0, pending: 4821 },
+    videos: [
+      v('v4', 'tiktok', 'https://www.tiktok.com/@guest29/video/7449012345678901234', 'Как я позвал друга в Create за 1 клик', 'pending', 0, 0.3, { holdUntil: null, linkOk: null }),
+      v('v3', 'youtube', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'Лаунчер, который сам ставит сборку — VORDA', 'approved', 48210, 6),
+      v('v2', 'youtube', 'https://www.youtube.com/shorts/aBcDeFgHiJk', 'Играю с другом в один клик: VORDA + Create', 'approved', 31200, 20),
+      v('v1', 'vk', 'https://vkvideo.ru/video-1_456239017', 'Топ-5 сборок на русском', 'rejected', 800, 22, { note: 'В описании нет ссылки или кода', earned: 0, settled: false, holdUntil: null }),
+    ],
+    payouts: [],
+  };
+  commit();
+}
 // Значки как с сайта (site/lib/profile-badges.mjs): выданные, у друга — свои, прогресс — только свой
 const MY_BADGES = [
   { id: 'plus', rarity: 'epic', at: '2026-11-01T10:00:00Z' },
@@ -430,14 +457,95 @@ export const shopMock: Handlers = {
     commit();
     return { ok: true };
   },
-  referrals_get: () => ({ code: 'GUEST29', link: 'https://playvorda.ru/ref/GUEST29', counted: 1, canApply: !st.referral, applied: st.referral, applyUntil: new Date(Date.now() + 9 * D).toISOString(), friends: [{ nick: 'Pixel_Masha', status: 'counted', minutes: 74 }, { nick: 'DimaBuilds', status: 'playing', minutes: 22 }, { nick: 'Brat_Sanya', status: 'review', minutes: 61 }] }),
+  referrals_get: () => ({
+    code: 'GUEST29',
+    link: 'https://playvorda.ru/r/GUEST29',
+    counted: 2,
+    canApply: !st.referral,
+    applied: st.referral,
+    applyUntil: new Date(Date.now() + 9 * D).toISOString(),
+    friends: [
+      { nick: 'Pixel_Masha', status: 'qualified', minutes: 180, needMinutes: 180, days: 2, needDays: 2, until: null, review: null },
+      { nick: 'DimaBuilds', status: 'pending', minutes: 112, needMinutes: 180, days: 1, needDays: 2, until: new Date(Date.now() + 4 * D).toISOString(), review: null },
+      { nick: 'Kotletka', status: 'qualified', minutes: 180, needMinutes: 180, days: 3, needDays: 2, until: null, review: null },
+      { nick: 'Brat_Sanya', status: 'review', minutes: 180, needMinutes: 180, days: 2, needDays: 2, until: null, review: 'Тот же компьютер, что у тебя' },
+      { nick: 'Volna', status: 'expired', minutes: 35, needMinutes: 180, days: 1, needDays: 2, until: null, review: null },
+    ],
+    rules: { hours: 3, days: 7, minDays: 2, friendVords: 50, inviterVords: 50 },
+    earned: { vords: 100, share: 12 },
+    mine: st.referral ? { status: 'pending', kind: 'friend', label: null, progress: { minutes: 40, needMinutes: 180, days: 1, needDays: 2, until: new Date(Date.now() + 6 * D).toISOString() } } : null,
+  }),
   referral_apply: async ({ code }) => {
     await wait(400);
     if (st.referral) return { ok: false, message: 'Код уже применён.' };
     if (code.trim().toUpperCase() !== 'VORDA') return { ok: false, message: 'Такого кода нет. Проверь буквы.' };
     st.referral = 'VORDA';
-    credit(0, 29, 'referral', 'Промокод VORDA');
     commit();
-    return { ok: true, message: '+29 бонусных вордов' };
+    return { ok: true, message: 'Код принят. 50 бонусных вордов придут, когда наиграешь 3 ч за первые 7 дней.' };
+  },
+  creators_get: async () => {
+    await wait(250);
+    return st.creator ?? { ...creatorBlank(), status: null };
+  },
+  creator_apply: async ({ channels, about }) => {
+    await wait(500);
+    const ok = channels.map((c) => c.trim()).filter(Boolean);
+    if (!ok.length) return { ok: false, message: 'Добавь от 1 до 6 ссылок на каналы.' };
+    const bad = ok.find((c) => !/^https?:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|tiktok\.com|vk\.com|vkvideo\.ru|twitch\.tv)\//i.test(c));
+    if (bad) return { ok: false, message: `Не похоже на ссылку на канал YouTube, TikTok, VK Видео или Twitch: ${bad.slice(0, 80)}` };
+    st.creator = { ...creatorBlank(), status: 'pending', channels: ok.map((url) => ({ platform: platformOf(url), url })) };
+    void about;
+    commit();
+    // мок: команда «одобряет» через 3 с
+    setTimeout(() => {
+      if (st.creator?.status !== 'pending') return;
+      st.creator = { ...st.creator, status: 'approved', code: 'GUEST29', link: 'https://playvorda.ru/r/GUEST29' };
+      commit();
+    }, 3000);
+    return { ok: true, creator: st.creator };
+  },
+  creator_video_add: async ({ url }) => {
+    await wait(400);
+    const c = st.creator;
+    if (c?.status !== 'approved') return { ok: false, message: 'Ролики можно добавлять после одобрения заявки.' };
+    if (!/^https?:\/\/(www\.|m\.)?(youtube\.com\/(watch|shorts)|youtu\.be|tiktok\.com\/@[^/]+\/video|vk\.com\/(video|clip)|vkvideo\.ru\/(video|clip)|twitch\.tv\/videos)/i.test(url.trim()))
+      return { ok: false, message: 'Нужна ссылка на ролик YouTube, TikTok, VK Видео или Twitch.' };
+    if (c.videos.some((v) => v.url === url.trim())) return { ok: false, message: 'Этот ролик уже добавлен в программу.' };
+    const v: S.CreatorVideo = { id: 'v' + Date.now(), platform: platformOf(url), url: url.trim(), title: null, status: 'pending', views: 0, viewsAt: null, viewsSource: null, linkOk: null, holdUntil: null, settled: false, earned: 0, note: null, createdAt: new Date().toISOString() };
+    st.creator = { ...c, videos: [v, ...c.videos] };
+    commit();
+    return { ok: true, creator: st.creator };
+  },
+  creator_video_remove: async ({ id }) => {
+    await wait(250);
+    const c = st.creator;
+    if (!c) return { ok: false, message: 'Нет заявки.' };
+    const v = c.videos.find((x) => x.id === id);
+    if (!v || (v.status !== 'pending' && v.status !== 'rejected')) return { ok: false, message: 'Убрать можно только ролик, который ещё не одобрен.' };
+    st.creator = { ...c, videos: c.videos.filter((x) => x.id !== id) };
+    commit();
+    return { ok: true, creator: st.creator };
+  },
+  creator_payout: async ({ amount, method }) => {
+    await wait(400);
+    const c = st.creator;
+    if (c?.status !== 'approved') return { ok: false, message: 'Выплаты — только для одобренных авторов.' };
+    if (!Number.isInteger(amount) || amount < 1) return { ok: false, message: 'Сумма — целое число рублей.' };
+    if (method === 'money' && amount < c.terms.minPayout) return { ok: false, message: `Деньгами — от ${c.terms.minPayout} ₽.` };
+    if (c.payouts.some((p) => p.status === 'requested')) return { ok: false, message: 'Уже есть заявка на выплату — дождись её.' };
+    if (amount > c.balance.available) return { ok: false, message: 'На балансе меньше, чем ты просишь.' };
+    const p: S.CreatorPayout = { id: 'p' + Date.now(), amount, method, vords: method === 'vords' ? Math.floor((amount * (100 + c.terms.vordsBonus)) / 100) : null, status: 'requested', note: null, requestedAt: new Date().toISOString(), doneAt: null };
+    st.creator = { ...c, payouts: [p, ...c.payouts], balance: { ...c.balance, available: c.balance.available - amount, requested: c.balance.requested + amount } };
+    commit();
+    return { ok: true, creator: st.creator };
+  },
+  creator_payout_cancel: async ({ id }) => {
+    await wait(250);
+    const c = st.creator;
+    const p = c?.payouts.find((x) => x.id === id && x.status === 'requested');
+    if (!c || !p) return { ok: false, message: 'Эту заявку уже не отменить.' };
+    st.creator = { ...c, payouts: c.payouts.map((x) => (x.id === id ? { ...x, status: 'canceled' as const, doneAt: new Date().toISOString() } : x)), balance: { ...c.balance, available: c.balance.available + p.amount, requested: c.balance.requested - p.amount } };
+    commit();
+    return { ok: true, creator: st.creator };
   },
 };

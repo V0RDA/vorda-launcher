@@ -20,6 +20,7 @@
   import { sfx } from '$lib/sound/audio';
   import type { MuseumTab } from '$lib/logic/routes';
   import { CLIPS_ON } from '$lib/clips/flag';
+  import { CLOUD_ON } from '$lib/cloud/flag';
 
   const loadClips = CLIPS_ON ? () => import('$lib/museum/ClipsToMuseum.svelte') : null;
 
@@ -36,6 +37,12 @@
   let contest = $state<string | null>(null);
   let shots = $state(false);
   let mineKey = $state(0);
+  /** Работа по ссылке vorda://museum/<id> (страница playvorda.ru/m/<id> → «Открыть в лаунчере»). */
+  let linked = $state<string | null>(null);
+  $effect(() => {
+    const r = router.route;
+    if (r.name === 'museum' && r.work) untrack(() => ((linked = r.work!), router.replace({ name: 'museum', tab: r.tab ?? 'feed' })));
+  });
 
   async function load(t: MuseumTab) {
     error = '';
@@ -58,7 +65,7 @@
     openWork = w;
   }
   const refresh = () => void load(tab);
-  const KINDS: [typeof kind, string][] = [['all', 'Всё'], ['build', 'Постройки'], ['shot', 'Кадры'], ['clip', 'Клипы']];
+  const KINDS: [typeof kind, string][] = [['all', 'Всё'], ['build', 'Постройки'], ['shot', 'Кадры'], ['clip', 'Клипы'], ...(CLOUD_ON ? ([['world', 'Миры']] as [typeof kind, string][]) : [])];
   const c = $derived(week?.contest ?? null);
 </script>
 
@@ -197,6 +204,7 @@
     <MediaSheet id={openWork.id} onclose={() => (openWork = null)} onauthor={(id) => ((openWork = null), (author = id))} onchange={refresh} />
   {/if}
 {/if}
+{#if linked}<MediaSheet id={linked} onclose={() => (linked = null)} onauthor={(id) => ((linked = null), (author = id))} onchange={refresh} />{/if}
 {#if author}<AuthorSheet id={author} onclose={() => (author = null)} onopen={(w) => ((author = null), open(w))} />{/if}
 {#if contest}<ContestSheet id={contest} onclose={() => ((contest = null), refresh())} onopen={open} onauthor={(id) => ((contest = null), (author = id))} />{/if}
 {#if shots}<ShotEditor contest={c} onclose={() => (shots = false)} ondone={() => ((shots = false), (tab = 'mine'), refresh())} />{/if}

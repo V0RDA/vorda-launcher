@@ -3,6 +3,7 @@
 import { buildMesh, FLOATS, type Mesh, type Tile } from './mesh';
 import type { Build } from './vmus';
 import type { Look } from './api';
+import { worldMesh, type WorldPreview } from './world';
 
 const TILE = 16;
 
@@ -204,6 +205,27 @@ export class BuildRenderer {
     this.size = [build.sx, build.sy, build.sz];
     this.stats = { quads: mesh.quads, saved: mesh.saved, lod: false };
     this.reset();
+  }
+
+  /** Мир Витрины (world.ts): плитки VMUW в общей палитре; LOD уже в самих плитках, дальний план не нужен. */
+  async loadWorld(w: WorldPreview, look: Look) {
+    const gl = this.gl;
+    const { canvas, tiles } = await buildAtlas(look.textures);
+    if (this.tex) gl.deleteTexture(this.tex);
+    this.tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    const mesh = worldMesh(w, look, tiles);
+    this.free(this.near);
+    this.free(this.far);
+    this.near = this.upload(mesh);
+    this.far = null;
+    this.farMesh = null;
+    this.size = [w.ax, w.ay, w.az];
+    this.stats = { quads: mesh.quads, saved: mesh.saved, lod: false };
+    this.reset();
+    this.cam.pitch = 0.62;
   }
 
   reset() {
