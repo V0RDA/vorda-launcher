@@ -138,7 +138,7 @@ pub fn validate(groups: &mut [EditGroup], clean: impl Fn(&str, usize) -> String)
             if !op.items.is_empty() && !op.loot.is_empty() {
                 return Err("У сундука — либо свои предметы, либо таблица добычи.".into());
             }
-            if !op.loot.is_empty() && !LOOT.contains(&op.loot.as_str()) {
+            if !op.loot.is_empty() && (!LOOT.contains(&op.loot.as_str()) || room == Some(3)) {
                 return Err("Неизвестная таблица добычи.".into());
             }
             let mut slots = HashSet::new();

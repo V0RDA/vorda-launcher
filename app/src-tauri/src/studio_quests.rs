@@ -4,6 +4,7 @@
 //! мода — из данных модуля «Рецепты и баланс». Перед первой записью — снимок «Машины времени» и точные копии всего,
 //! что перезаписываем: откат одним кликом. Пишем только внутри папки сборки.
 mod adv;
+mod assets;
 mod book;
 mod draft;
 mod icons;
@@ -767,8 +768,8 @@ pub fn icons(
     let mut need = Vec::new();
     let mut tex = Vec::new();
     for id in ids.iter().take(400) {
-        if let Some(path) = id.strip_prefix("tex:") {
-            tex.push((id.clone(), path.to_string()));
+        if let Some(w) = assets::parse(id) {
+            tex.push(w);
             continue;
         }
         if let Some(files) = icons::files_of(id) {
@@ -813,66 +814,71 @@ pub fn icons(
     Ok(out)
 }
 
-/// Текстуры для холста (картинки глав, фигуры квестов FTB, фон темы): `ns:item/x` (спрайт) или `ns:textures/x.png`.
-/// Ищется как у игры, от сильного к слабому: KubeJS → ресурспак Студии → JAR модов с этим пространством имён → ваниль.
-fn textures(layout: &crate::runtime::Layout, dir: &Path, want: &[(String, String)]) -> BTreeMap<String, String> {
-    use std::io::Read;
-    let mut out = BTreeMap::new();
-    let mut left: Vec<(String, String, String)> = Vec::new(); // (id, ns, путь внутри assets/<ns>/)
-    for (id, path) in want {
-        if !theme::texture_ok(path) {
-            continue;
+/// Архив ресурсов (JAR мода или игры, ресурспак .zip) — открывается только при первом запросе.
+struct ZipSrc {
+    path: PathBuf,
+    zip: Option<Option<zip::ZipArchive<std::io::BufReader<fs::File>>>>,
+    names: Option<Vec<String>>,
+}
+
+impl assets::Source for ZipSrc {
+    fn read(&mut self, rel: &str) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let path = &self.path;
+        let zip = self
+            .zip
+            .get_or_insert_with(|| fs::File::open(path).ok().and_then(|f| zip::ZipArchive::new(std::io::BufReader::new(f)).ok()))
+            .as_mut()?;
+        let mut e = zip.by_name(rel).ok()?;
+        if e.size() > assets::MAX_BYTES {
+            return None;
         }
-        let (ns, p) = path.split_once(':').unwrap();
-        let rel = if p.starts_with("textures/") && p.ends_with(".png") {
-            p.to_string()
-        } else {
-            format!("textures/{p}.png")
-        };
-        let found = [
-            dir.join("kubejs/assets").join(ns).join(&rel),
-            dir.join("resourcepacks").join(icons::PACK).join("assets").join(ns).join(&rel),
-        ]
-        .into_iter()
-        .find_map(|f| fs::read(f).ok());
-        match found {
-            Some(b) => {
-                out.insert(id.clone(), format!("data:image/png;base64,{}", crate::museum::base64(&b)));
+        let mut b = Vec::new();
+        e.read_to_end(&mut b).ok()?;
+        Some(b)
+    }
+    fn has_ns(&self, ns: &str) -> bool {
+        self.names.as_ref().map_or(true, |n| n.iter().any(|x| x == ns))
+    }
+}
+
+/// Текстуры и файлы ресурсов для холста и предпросмотра (картинки глав, фигуры и тема FTB, шрифт, lang) —
+/// data URL. Порядок как у игры, от сильного к слабому: включённые ресурспаки → KubeJS → ресурспак Студии →
+/// JAR модов → JAR игры (см. `assets.rs`).
+fn textures(layout: &crate::runtime::Layout, dir: &Path, want: &[assets::Want]) -> BTreeMap<String, String> {
+    let options = fs::read_to_string(dir.join("options.txt")).unwrap_or_default();
+    let mut packs = assets::enabled_packs(&options);
+    if !packs.iter().any(|p| p == icons::PACK) {
+        packs.insert(0, icons::PACK.to_string());
+    }
+    let mut src: Vec<Box<dyn assets::Source>> = Vec::new();
+    for name in packs.iter().rev() {
+        let p = dir.join("resourcepacks").join(name);
+        if p.is_dir() {
+            if name == icons::PACK {
+                // KubeJS сильнее пака Студии: пак Студии кладётся, только когда KubeJS нет
+                continue;
             }
-            None => left.push((id.clone(), ns.to_string(), rel)),
+            src.push(Box::new(assets::DirSrc(p)));
+        } else if p.is_file() {
+            src.push(Box::new(ZipSrc { path: p, zip: None, names: None }));
         }
     }
-    if left.is_empty() {
-        return out;
-    }
+    src.push(Box::new(assets::DirSrc(dir.join("kubejs"))));
+    src.push(Box::new(assets::DirSrc(dir.join("resourcepacks").join(icons::PACK))));
     let mut jars: Vec<PathBuf> = mods(dir).into_iter().map(|(_, j)| j).collect();
     jars.reverse();
     if let Ok((mc, _)) = pack_info(dir) {
         jars.push(layout.minecraft.join("versions").join(&mc).join(format!("{mc}.jar")));
     }
     for jar in jars {
-        if left.is_empty() {
-            break;
-        }
-        let names = jar_namespaces(&jar);
-        if !left.iter().any(|(_, ns, _)| names.contains(ns)) {
-            continue;
-        }
-        let Ok(f) = fs::File::open(&jar) else { continue };
-        let Ok(mut zip) = zip::ZipArchive::new(std::io::BufReader::new(f)) else { continue };
-        left.retain(|(id, ns, rel)| {
-            let Ok(mut e) = zip.by_name(&format!("assets/{ns}/{rel}")) else { return true };
-            if e.size() > 4 << 20 {
-                return false;
-            }
-            let mut b = Vec::new();
-            if e.read_to_end(&mut b).is_ok() {
-                out.insert(id.clone(), format!("data:image/png;base64,{}", crate::museum::base64(&b)));
-            }
-            false
-        });
+        let names = Some(jar_namespaces(&jar));
+        src.push(Box::new(ZipSrc { path: jar, zip: None, names }));
     }
-    out
+    assets::resolve(&mut src, want)
+        .into_iter()
+        .map(|(id, (mime, b))| (id, format!("data:{mime};base64,{}", crate::museum::base64(&b))))
+        .collect()
 }
 
 /// Отпечаток модов сборки: версия, загрузчик, JAR (имя, размер, дата), KubeJS и пак перевода.

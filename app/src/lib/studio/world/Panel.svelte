@@ -10,6 +10,8 @@
   import { api, fileBase64, nameOf, type Preview } from './api';
   import { fullId, loadRecent, plainName, pushRecent, saveRecent } from './items';
   import BuilderCard from './BuilderCard.svelte';
+  import Edit3d from './Edit3d.svelte';
+  import { opsCount } from './edits';
   import KitPicker from './KitPicker.svelte';
   import Slot from './Slot.svelte';
   import { facing, footprint, liftStructure, mb, moveStructure, norm, problems, rotateStructure, surfaceAt, topMap, type TopMap } from './map';
@@ -32,6 +34,7 @@
   let ask = $state<PlayPrep | null>(null);
   let confirmUndo = $state(false);
   let view3d = $state(false);
+  let editing = $state(false);
   let allRules = $state(false);
   let preview = $state<Preview | null>(null);
   let top = $state<TopMap | null>(null);
@@ -57,7 +60,8 @@
       const s = await api.get(slug);
       st = s;
       if (s.config) {
-        cfg = structuredClone(s.config);
+        // старый config.json — без слоя правок
+        cfg = { edits: [], editsOn: true, ...structuredClone(s.config) };
         saved = JSON.stringify(cfg);
         picking = false;
       } else {
@@ -127,10 +131,14 @@
         yaw: p.yaw,
         rotation: 0,
         name: cfg.version ? cfg.name : p.source.title || cfg.name,
+        // правки относились к прежней постройке
+        edits: [],
+        editsOn: true,
       };
       staged++;
       picking = false;
       view3d = false;
+      editing = false;
     } catch (e) {
       error = (e as Error).message;
     } finally {
@@ -391,7 +399,9 @@
 
     <div class="body">
       <div class="mapwrap">
-        {#if view3d && preview}
+        {#if editing && preview && isStructure}
+          <Edit3d {slug} world={preview.world} rotation={cfg.rotation} bind:edits={cfg.edits} bind:editsOn={cfg.editsOn} />
+        {:else if view3d && preview}
           <View3d world={preview.world} />
         {:else}
           {#key `${cfg.mode}|${cfg.source.kind}|${cfg.source.reference}`}
@@ -408,17 +418,18 @@
           {/key}
         {/if}
         <div class="tools">
-          <button class="btn sm glass" class:on={!view3d} onclick={() => (view3d = false)}>Сверху</button>
-          <button class="btn sm glass" class:on={view3d} disabled={!preview} onclick={() => (view3d = true)}>3D</button>
-          {#if !view3d}
+          <button class="btn sm glass" class:on={!view3d && !editing} onclick={() => ((view3d = false), (editing = false))}>Сверху</button>
+          <button class="btn sm glass" class:on={view3d && !editing} disabled={!preview} onclick={() => ((view3d = true), (editing = false))}>3D</button>
+          {#if isStructure}<button class="btn sm glass" class:on={editing} disabled={!preview} title="Поставить, убрать, заменить блоки, наполнить сундуки" onclick={() => (editing = true)}>Править</button>{/if}
+          {#if !view3d && !editing}
             <button class="btn sm glass" aria-label="Ближе" onclick={() => mapRef?.zoom(1.4)}>+</button>
             <button class="btn sm glass" aria-label="Дальше" onclick={() => mapRef?.zoom(1 / 1.4)}>−</button>
             <button class="btn sm glass" onclick={() => mapRef?.focus()}>К спавну</button>
           {/if}
         </div>
-        <div class="legend">
+        <div class="legend" class:hide={editing}>
           {#if previewErr}<span class="tag warn">{previewErr}</span>{/if}
-          {#if !view3d}
+          {#if !view3d && !editing}
             <span class="tag">◆ спавн — тяни · кружок на луче — взгляд</span>
             {#if isStructure}<span class="tag">▭ постройка — тяни{cfg.surface ? ' · высота — по земле' : ''}</span>{/if}
             {#if isStructure && cfg.generator === 'normal'}<span class="tag">рельеф вокруг появится по сиду в игре</span>{/if}
@@ -460,6 +471,11 @@
                   <button class:on={cfg.rotation === r} onclick={() => (cfg = rotateStructure(cfg, r as 0 | 90 | 180 | 270))}>{r}°</button>
                 {/each}
               </div>
+            </div>
+            <div class="row">
+              <span class="muted small">Правки в 3D</span><span class="grow"></span>
+              {#if cfg.edits.length}<span class="tag" class:warn={!cfg.editsOn}>{cfg.editsOn ? cfg.edits.length + ' · ' + opsCount(cfg.edits) + ' оп.' : 'выключены'}</span>{/if}
+              <button class="btn sm ghost" disabled={!preview} onclick={() => (editing = true)}>{cfg.edits.length ? 'Открыть' : 'Править'}</button>
             </div>
             <label class="tg"><input type="checkbox" bind:checked={cfg.clearAir} /><span>Расчистить место <small>в объёме постройки всё, кроме её блоков, станет воздухом</small></span></label>
             <label class="tg" class:dim={!st.supportsSurface}><input type="checkbox" bind:checked={cfg.surface} disabled={!st.supportsSurface} /><span>На поверхности <small>высоту найдёт игра в центре постройки</small></span></label>
@@ -814,6 +830,9 @@
   .tools .on {
     background: var(--fill-3);
     color: var(--ink);
+  }
+  .legend.hide {
+    display: none;
   }
   .legend {
     position: absolute;
