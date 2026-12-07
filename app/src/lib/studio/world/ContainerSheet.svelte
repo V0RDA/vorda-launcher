@@ -9,7 +9,7 @@
 
   let {
     slug,
-    state,
+    target,
     items: start = [],
     loot: startLoot = '',
     onsave,
@@ -17,15 +17,15 @@
   }: {
     slug: string;
     /** состояние блока-контейнера */
-    state: string;
+    target: string;
     items?: SlotItem[];
     loot?: string;
     onsave: (items: SlotItem[], loot: string) => void;
     onclose: () => void;
   } = $props();
 
-  const room = $derived(containerSlots(state));
-  const block = $derived(nameOfState(state));
+  const room = $derived(containerSlots(target));
+  const block = $derived(nameOfState(target));
   let items = $state<SlotItem[]>([]);
   let loot = $state('');
   let mode = $state<'hand' | 'loot'>('hand');
@@ -80,7 +80,7 @@
     <div class="grid" style="grid-template-columns: repeat({cols}, 44px)">
       {#each Array.from({ length: room }, (_, i) => i) as s (s)}
         {@const it = at(s)}
-        <div class="cell" class:on={pickAt === s}>
+        <div class="cell" class:on={pickAt === s} class:full={!!it}>
           <button class="slotbtn" title={it ? `${label(it.id)} × ${it.count}` : room === 3 ? FURNACE_SLOTS[s] : 'Положить предмет'} onclick={() => (pickAt = pickAt === s ? null : s)}>
             {#if it}<Slot {slug} id={it.id} size={40} ontick={() => tick++} />{:else}<span class="empty"></span>{/if}
           </button>
@@ -146,6 +146,34 @@
   .grow {
     flex: 1;
   }
+  .seg {
+    display: flex;
+    background: var(--fill);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg button {
+    padding: 4px 9px;
+    border-radius: 7px;
+    font-weight: 700;
+    font-size: 12px;
+    color: var(--ink-3);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .seg button.on {
+    background: var(--fill-3);
+    color: var(--ink);
+  }
+  .seg button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .cell.full .slotbtn {
+    box-shadow: 0 0 0 2px rgba(255, 210, 122, 0.8);
+  }
   .grid {
     display: grid;
     gap: 4px;
@@ -185,7 +213,10 @@
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 24px;
+    width: 22px;
+    height: 16px;
+    margin: 0;
+    box-sizing: border-box;
     padding: 0 2px;
     font-size: 11px;
     text-align: right;

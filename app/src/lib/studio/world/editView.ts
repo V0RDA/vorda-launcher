@@ -9,6 +9,31 @@ import { unify, type WorldPreview } from '$lib/museum/world';
 import { paint, rotState, touchedChunks, type EditGroup, type V3 } from './edits';
 
 export const CHUNK = 32;
+
+// Цвета редактора поверх нейтральных цветов Музея: дерево по породе, сундук, бочка, лестница — чтобы их было видно
+const TONES: [RegExp, number][] = [
+  [/(^|:)(trapped_)?chest$/, 0xb0752e],
+  [/(^|:)barrel$/, 0x86603a],
+  [/(^|:)ladder$/, 0xb08a52],
+  [/(^|:)dark_oak_/, 0x4f3420],
+  [/(^|:)oak_/, 0xa8864f],
+  [/(^|:)birch_/, 0xc9b77c],
+  [/(^|:)jungle_/, 0xa2724b],
+  [/(^|:)acacia_/, 0xab5d34],
+  [/(^|:)mangrove_/, 0x773731],
+  [/(^|:)crimson_/, 0x6b344b],
+  [/(^|:)warped_/, 0x2b6963],
+  [/(^|:)(furnace|smoker|blast_furnace|dispenser|dropper)$/, 0x6e6e6e],
+  [/(^|:)hopper$/, 0x4a4a4e],
+];
+function looksOf(palette: string[]): BlockLook[] {
+  const out = colorLook(palette).blocks;
+  palette.forEach((s, i) => {
+    const t = TONES.find(([re]) => re.test(s.replace(/\[.*$/, '')));
+    if (t && out[i].kind === 'color') out[i] = { ...out[i], color: t[1] };
+  });
+  return out;
+}
 const AIR = /^minecraft:(air|cave_air|void_air)$/;
 
 const VS = `
@@ -107,6 +132,8 @@ export class EditView {
   private q = 0;
   /** сколько миллисекунд ушло на последнюю перестройку (для отчёта о скорости) */
   lastRebuild = { chunks: 0, ms: 0 };
+  /** срез по высоте: блоки выше clip не рисуются и не выбираются (правка интерьеров) */
+  clip = Infinity;
 
   static create(canvas: HTMLCanvasElement): EditView | null {
     const gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGLRenderingContext | null;
@@ -140,11 +167,12 @@ export class EditView {
     const g = gridOf(w);
     if (!g) return false;
     this.q = q;
+    this.clip = Infinity;
     this.size = g.size;
     // превью ядра поворачивает места, но не состояния — доворачиваем, чтобы ступени и лестницы смотрели верно
     this.palette = g.palette.map((s) => rotState(s, q));
     this.ids = new Map(this.palette.map((s, i) => [s, i]));
-    this.looks = colorLook(this.palette).blocks;
+    this.looks = looksOf(this.palette);
     this.base = g.grid;
     this.grid = g.grid.slice();
     this.shown = [];
@@ -156,6 +184,24 @@ export class EditView {
     return true;
   }
 
+  /** Срез: перестраиваем только слои кусков между старой и новой высотой. */
+  setClip(y: number) {
+    const t0 = performance.now();
+    const next = y >= this.size[1] - 1 ? Infinity : Math.max(0, Math.floor(y));
+    if (next === this.clip) return;
+    const lo = Math.min(next, this.clip),
+      hi = Math.max(next, this.clip);
+    this.clip = next;
+    let n = 0;
+    for (const k of allChunks(this.size)) {
+      const [cx, cy, cz] = k.split(',').map(Number);
+      if ((cy + 1) * CHUNK <= lo || cy * CHUNK > Math.min(hi, this.size[1])) continue;
+      this.rebuild(cx, cy, cz);
+      n++;
+    }
+    this.lastRebuild = { chunks: n, ms: Math.round(performance.now() - t0) };
+  }
+
   private idOf(state: string): number {
     if (!state || AIR.test(state.replace(/\[.*$/, ''))) return 0;
     let i = this.ids.get(state);
@@ -163,7 +209,7 @@ export class EditView {
       i = this.palette.length;
       this.palette.push(state);
       this.ids.set(state, i);
-      this.looks.push(colorLook([state]).blocks[0]);
+      this.looks.push(looksOf([state])[0]);
     }
     return i;
   }
@@ -202,8 +248,9 @@ export class EditView {
       for (let z = 0; z < d[2]; z++) {
         const src = ((o[1] + y) * sz + o[2] + z) * sx + o[0];
         const dst = (y * d[2] + z) * d[0];
+        const cut = o[1] + y > this.clip;
         for (let x = 0; x < d[0]; x++) {
-          const v = this.grid[src + x];
+          const v = cut ? 0 : this.grid[src + x];
           indices[dst + x] = v;
           if (v) blocks++;
         }
@@ -256,6 +303,13 @@ export class EditView {
     const l = Math.hypot(f[0], f[1], f[2]) || 1;
     return [f[0] / l, f[1] / l, f[2] / l];
   }
+  /** Навести камеру на клетку (двойной клик): она станет центром вращения. */
+  focus(p: V3, dist = 22) {
+    const [sx, sy, sz] = this.size;
+    this.cam.pan = [p[0] + 0.5 - sx / 2, p[1] + 0.5 - sy / 3, p[2] + 0.5 - sz / 2];
+    this.cam.dist = Math.min(this.cam.dist, dist);
+  }
+
   /** Сдвиг камеры (правая кнопка): dx, dy — пиксели. */
   panBy(dx: number, dy: number) {
     const f = this.forward();
@@ -280,7 +334,7 @@ export class EditView {
     const dir = norm([0, 1, 2].map((i) => f[i] + right[i] * nx * t * (w / h) + up[i] * ny * t) as V3);
     return raycast(eye as V3, dir, this.size, (x, y, z) => {
       const v = this.grid[(y * this.size[2] + z) * this.size[0] + x];
-      return v !== 0 && this.looks[v]?.kind !== 'air';
+      return y <= this.clip && v !== 0 && this.looks[v]?.kind !== 'air';
     });
   }
   /** Состояние блока в клетке вида ('' — пусто). */

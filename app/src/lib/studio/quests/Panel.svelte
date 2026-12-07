@@ -14,6 +14,7 @@
   import DecorPanel from './DecorPanel.svelte';
   import { canDecorate, imagesOf, THEME_KEYS } from './decor';
   import DraftDialog from './DraftDialog.svelte';
+  import GamePreview from './GamePreview.svelte';
   import Inspector from './Inspector.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
@@ -55,7 +56,7 @@
   let confirmUndo = $state(false);
   let iconPick = $state(false);
   /** режим холста: квесты или оформление (картинки главы, фон, цвета) */
-  let view = $state<'quests' | 'decor'>('quests');
+  let view = $state<'quests' | 'decor' | 'game'>('quests');
   let imageSel = $state<number | null>(null);
   /** своя тема FTB Quests (ключ → значение) и как она лежит на диске */
   let theme = $state<Record<string, string>>({});
@@ -341,10 +342,11 @@
       <button class:on={tab === 'quests'} onclick={() => (tab = 'quests')}>Квесты FTB</button>
       <button class:on={tab === 'adv'} onclick={() => (tab = 'adv')}>Достижения</button>
     </div>
-    {#if tab === 'quests' && book && decorOk}
+    {#if tab === 'quests' && book}
       <div class="seg">
         <button class:on={view === 'quests'} onclick={() => ((view = 'quests'), (imageSel = null))}>Квесты</button>
-        <button class:on={view === 'decor'} onclick={() => ((view = 'decor'), (selected = null))}><Icon name="sparkles" size={13} />Оформление</button>
+        {#if decorOk}<button class:on={view === 'decor'} onclick={() => ((view = 'decor'), (selected = null))}><Icon name="sparkles" size={13} />Оформление</button>{/if}
+        <button class:on={view === 'game'} onclick={() => ((view = 'game'), (imageSel = null))} title="Книга глазами игрока: шрифт, рамки и значки из сборки">Как в игре</button>
       </div>
     {/if}
     {#if tab === 'quests' && book}
@@ -424,7 +426,22 @@
         {/if}
       </aside>
 
-      {#if chapter}
+      {#if chapter && view === 'game'}
+        <GamePreview
+          {slug}
+          {book}
+          {chIndex}
+          theme={decorOk ? theme : {}}
+          names={allNames}
+          {known}
+          {namespaces}
+          mods={res?.mods ?? []}
+          minecraft={res?.minecraft || pack.minecraft}
+          {selected}
+          onselect={(id) => (selected = id)}
+          onchapter={(i) => ((chId = book!.chapters[i].id), (selected = null))}
+        />
+      {:else if chapter}
         <Canvas
           bind:this={canvas}
           {slug}

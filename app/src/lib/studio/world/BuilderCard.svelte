@@ -1,11 +1,11 @@
-<!-- ИИ-строитель по описанию (VORDA+): описание → очередь и круги → превью → «Поставить в мир» (тот же pick, что файл).
+<!-- ИИ-строитель по описанию (для всех: 5 сцен в сутки, с VORDA+ — 10): описание → очередь и круги → превью → «Поставить в мир» (тот же pick, что файл).
      Нет сервера или старое ядро — честная строка «пока только у команды VORDA», заготовки и файл в карточке остаются. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { wallet } from '$lib/state/wallet.svelte';
-  import { builder, BuilderError, limitsText, reasonText, resetText, running, sceneFile, stageText, type BuilderStatus, type Scene } from './builder';
+  import { builder, BuilderError, limitsText, plusHint, reasonText, resetText, running, sceneFile, stageText, type BuilderStatus, type Scene } from './builder';
 
   let { mc, disabled, onfile }: { mc: string; disabled: boolean; onfile: (f: File) => Promise<void> } = $props();
 
@@ -148,7 +148,8 @@
   <p class="muted tiny">Сцену по твоему описанию строитель пока делает только у команды VORDA — в лаунчер он придёт позже. А пока возьми готовую сцену ниже.</p>
 {:else if st === 'login'}
   <p class="muted tiny">Войди в аккаунт VORDA — тогда здесь можно описать свою сцену словами.</p>
-{:else if s && !s.plus}
+{:else if s && s.reason === 'plus_required'}
+  <!-- старый сервер: строитель только с подпиской -->
   <div class="plus">
     <span><b>Своя сцена по описанию — с VORDA+</b><small class="muted">Опиши место словами, строитель соберёт постройку и рельеф, покажет превью — и ты поставишь её в мир.</small></span>
     <button class="btn primary sm" onclick={() => (showPlus = true)}>Оформить VORDA+</button>
@@ -195,6 +196,7 @@
       <span class="muted tiny mono">{len}/{s.prompt.max}</span>
     </div>
     <span class="muted tiny">{limitsText(s)}. Сцена строится несколько минут{s.service.queue ? `, в очереди ${s.service.queue}` : ''}.</span>
+    {#if plusHint(s)}<span class="muted tiny">{plusHint(s)}.</span>{/if}
   </div>
 {/if}
 {#if err}<span class="small warn" role="alert">{err}</span>{/if}

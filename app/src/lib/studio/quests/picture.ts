@@ -49,7 +49,7 @@ export function pickPicture(slug: string, title: string): Promise<ItemRef | null
         const bytes = new Uint8Array(await f.arrayBuffer());
         const bad = checkPng(bytes);
         if (bad) throw new Error(bad);
-        const { texture } = await api.iconPut(slug, title || f.name.replace(/\.png$/i, ''), bytes);
+        const texture = (await api.iconPut(slug, title || f.name.replace(/\.png$/i, ''), bytes)).texture ?? '';
         forgetIcon(texture);
         resolve({ id: CUSTOM_ICON, count: 1, texture });
       } catch (e) {
@@ -86,7 +86,7 @@ export async function putPicture(slug: string, title: string, bytes: Uint8Array,
   const bad = checkPng(bytes, kind);
   if (bad) throw new Error(bad);
   const [w, h] = pngSize(bytes)!;
-  const { texture } = await api.iconPut(slug, title, bytes, kind);
+  const texture = (await api.iconPut(slug, title, bytes, kind)).texture ?? '';
   forgetIcon(texture);
   forgetIcon(`tex:${texture}`);
   return { texture, w, h };

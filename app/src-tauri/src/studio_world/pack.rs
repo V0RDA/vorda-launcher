@@ -529,7 +529,7 @@ mod tests {
         c.place = [-96, 62, -96];
         c.spawn = [12, 71, 38];
         c.yaw = 180.0;
-        c.kit = vec![KitItem { id: "minecraft:bread".into(), count: 8 }];
+        c.kit = vec![KitItem { key: String::new(), id: "minecraft:bread".into(), count: 8 }];
         c.rules.insert("doDaylightCycle".into(), serde_json::json!(false));
         c
     }

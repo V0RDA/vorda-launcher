@@ -425,7 +425,7 @@ fn trades_on_26() {
     let spec = Spec {
         trades: vec![
             TradeEdit { id: Some(first.id.clone()), wants_count: 1, ..Default::default() },
-            TradeEdit { profession: "farmer".into(), level: 1, wants: "minecraft:dirt".into(), wants_count: 64, gives: "minecraft:diamond".into(), gives_count: 1, ..Default::default() },
+            TradeEdit { id: Some("new/k1".into()), profession: "farmer".into(), level: 1, wants: "minecraft:dirt".into(), wants_count: 64, gives: "minecraft:diamond".into(), gives_count: 1, ..Default::default() },
         ],
         ..Spec::default()
     };
@@ -483,4 +483,133 @@ fn vanilla_icons_and_russian_names() {
         assert!(names::feature(&p, "minecraft:ore_iron_upper", &["minecraft:iron_ore".into()]).ends_with("верхние жилы"));
     }
     assert_eq!(names::words("ancient_city_ice_box"), "Древний город ice box");
+}
+
+/// Код скрипта вне строковых литералов: имена и знаки. Литералы обязаны быть целыми строками JSON без U+2028/2029.
+fn js_code_outside_strings(script: &str) -> Vec<String> {
+    let mut code = Vec::new();
+    for line in script.lines().filter(|l| !l.starts_with("//")) {
+        let ch: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < ch.len() {
+            let c = ch[i];
+            if c == '"' {
+                let start = i;
+                i += 1;
+                while i < ch.len() && ch[i] != '"' {
+                    i += if ch[i] == '\\' { 2 } else { 1 };
+                }
+                assert!(i < ch.len(), "строка не закрыта: {line}");
+                let lit: String = ch[start..=i].iter().collect();
+                assert!(!lit.contains('\u{2028}') && !lit.contains('\u{2029}'), "U+2028/2029 без экранирования: {lit}");
+                serde_json::from_str::<String>(&lit).unwrap_or_else(|e| panic!("не строка JSON {lit}: {e}"));
+                i += 1;
+            } else if c.is_ascii_alphabetic() || c == '_' || c == '$' {
+                let s = i;
+                while i < ch.len() && (ch[i].is_ascii_alphanumeric() || ch[i] == '_' || ch[i] == '$') {
+                    i += 1;
+                }
+                code.push(ch[s..i].iter().collect());
+            } else if c.is_ascii_digit() || c == '-' {
+                i += 1;
+                while i < ch.len() && (ch[i].is_ascii_digit() || ".eE+-".contains(ch[i])) {
+                    i += 1;
+                }
+            } else {
+                if !c.is_whitespace() {
+                    code.push(c.to_string());
+                }
+                i += 1;
+            }
+        }
+    }
+    code
+}
+
+#[test]
+fn kubejs_script_escapes_every_spec_string() {
+    // сам литерал: обратно читается той же строкой, переводы строк и U+2028 — только escape
+    for s in ["a\"b\\c","x\ny\r\tz", "\u{2028}\u{2029}", "</script><!--", "'); evil(); ('", "`${evil()}`", "*/ evil() /*"] {
+        let l = js(s);
+        assert_eq!(serde_json::from_str::<String>(&l).unwrap(), s);
+        assert!(!l.contains('\n') && !l.contains('\u{2028}') && !l.contains('\u{2029}'), "{l}");
+    }
+    assert_eq!(js_json(&json!({"k": "a\u{2028}"})), r#"{"k":"a\u2028"}"#);
+
+    let p = pack_of(
+        "1.20.1",
+        &[
+            ("data/forge/tags/items/ingots/tin.json", r#"{"values":["thermal:tin_ingot","mekanism:ingot_tin"]}"#),
+            ("data/thermal/recipes/tin_block.json", r#"{"type":"minecraft:crafting_shapeless","ingredients":[{"item":"mekanism:ingot_tin"}],"result":{"item":"minecraft:stone"}}"#),
+        ],
+    );
+    let f = Fmt::of("1.20.1");
+    let evil = "x:a\"}); java.lang.Runtime.getRuntime().exec(\"calc\"); ({\"";
+    // буквы раскладки — что угодно: они идут в JSON рецепта, а он — через js_json
+    let shaped = NewRecipe {
+        name: "odd_keys".into(),
+        kind: "shaped".into(),
+        pattern: vec!["\"\u{2028}".into(), "\\`".into()],
+        key: BTreeMap::from([("\"".into(), "minecraft:stick".into()), ("\u{2028}".into(), "minecraft:stick".into()), ("\\".into(), "minecraft:stick".into()), ("`".into(), "minecraft:stick".into())]),
+        result: "minecraft:ladder".into(),
+        count: 1,
+        ..NewRecipe::default()
+    };
+    let spec = Spec {
+        recipes: vec![shaped],
+        removed: vec!["thermal:tools/copper_pickaxe".into(), evil.into(), "x:y\u{2028}z".into()],
+        unify: vec![UnifyRule {
+            material: "tin".into(),
+            main: BTreeMap::from([("ingots".into(), "thermal:tin_ingot".into())]),
+            others: vec!["mekanism:ingot_tin".into(), evil.into()],
+            disable_ores: vec![evil.into()],
+        }],
+        ..Spec::default()
+    };
+    let s = build(&spec, &ctx(&p, &f, "forge", Mode::Kubejs)).unwrap().script.unwrap();
+    assert!(s.contains(r#"event.replaceInput({}, "mekanism:ingot_tin", "thermal:tin_ingot")"#), "{s}");
+    assert!(s.contains(r#"event.remove({ id: "thermal:tools/copper_pickaxe" })"#));
+    assert!(s.contains(r#"\u2028"#), "буква раскладки U+2028 — экранирована: {s}");
+    assert!(!s.contains("Runtime"), "битый id не попадает в скрипт вовсе: {s}");
+    let allowed: BTreeSet<&str> = ["ServerEvents", "recipes", "event", "custom", "id", "remove", "replaceInput", "replaceOutput", "true", "false", "null", "(", ")", "{", "}", "[", "]", ":", ",", ".", "=", ">"].into();
+    for t in js_code_outside_strings(&s) {
+        assert!(allowed.contains(t.as_str()), "в скрипте код не от Студии: «{t}»\n{s}");
+    }
+    // главный предмет — тоже только настоящий id
+    let bad_main = Spec { unify: vec![UnifyRule { material: "tin".into(), main: BTreeMap::from([("ingots".into(), evil.into())]), others: vec!["mekanism:ingot_tin".into()], disable_ores: vec![] }], ..Spec::default() };
+    let s2 = build(&bad_main, &ctx(&p, &f, "forge", Mode::Kubejs)).unwrap().script.unwrap();
+    assert!(!s2.contains("Runtime") && !s2.contains("replaceInput"), "{s2}");
+    // результат не id — понятная ошибка, а не скрипт
+    let bad_result = Spec { recipes: vec![NewRecipe { result: evil.into(), ..pickaxe() }], ..Spec::default() };
+    assert!(build(&bad_result, &ctx(&p, &f, "forge", Mode::Kubejs)).is_err());
+}
+
+/// Пределы черновика: он же документ «Студии вдвоём» — ключи списков единственные, размер читается ядром.
+#[test]
+fn draft_check_bounds() {
+    let ok = Spec { recipes: vec![pickaxe()], removed: vec!["a:b".into(), "a:b".into()], ..Spec::default() };
+    assert_eq!(ok.check(), Ok(()), "повтор в removed безвреден");
+    let dup = Spec { recipes: vec![pickaxe(), NewRecipe { name: " copper_pickaxe ".into(), ..pickaxe() }], ..Spec::default() };
+    assert!(dup.check().unwrap_err().contains("copper_pickaxe"));
+    let loot = Spec { loot: vec![LootEdit { table: "minecraft:blocks/stone".into(), ..Default::default() }; 2], ..Spec::default() };
+    assert!(loot.check().is_err());
+    let ores = Spec { ores: vec![OreEdit { feature: "x:ore".into(), ..Default::default() }; 2], ..Spec::default() };
+    assert!(ores.check().is_err());
+    let spawns = Spec { spawns: vec![SpawnEdit { entity: "minecraft:zombie".into(), ..Default::default() }; 2], ..Spec::default() };
+    assert!(spawns.check().is_err());
+    let unify = Spec { unify: vec![UnifyRule { material: "tin".into(), ..Default::default() }; 2], ..Spec::default() };
+    assert!(unify.check().is_err());
+    // новые сделки без id — сколько угодно; с ключом new/… — каждая один раз
+    let fresh = Spec { trades: vec![TradeEdit::default(), TradeEdit::default()], ..Spec::default() };
+    assert_eq!(fresh.check(), Ok(()));
+    let keyed = Spec { trades: vec![TradeEdit { id: Some("new/a".into()), ..Default::default() }; 2], ..Spec::default() };
+    assert!(keyed.check().is_err());
+    assert_eq!(TradeEdit { id: Some("new/a".into()), ..Default::default() }.existing(), None);
+    assert_eq!(TradeEdit { id: Some("minecraft:farmer/1/bread".into()), ..Default::default() }.existing(), Some("minecraft:farmer/1/bread"));
+    assert!(Spec { target: "../x".into(), ..Spec::default() }.check().is_err());
+    for t in ["", "auto", "worlds", "global", "kubejs"] {
+        assert_eq!(Spec { target: t.into(), ..Spec::default() }.check(), Ok(()));
+    }
+    let big = Spec { removed: (0..200_000).map(|i| format!("somemod:recipes/very_long_recipe_name_{i}")).collect(), ..Spec::default() };
+    assert!(big.check().unwrap_err().contains("МБ"));
 }

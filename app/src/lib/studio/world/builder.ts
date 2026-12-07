@@ -1,10 +1,11 @@
-// ИИ-строитель сцен (VORDA+): клиент договора API v1 — vorda-site, ветка ai-builder, services/ai-builder/API.md.
+// ИИ-строитель сцен (для всех: 5 сцен в сутки, с VORDA+ — 10; решение владельца 07.12): клиент договора API v1 — vorda-site, ветка ai-builder, services/ai-builder/API.md.
 // В ядре — только общий `vorda_api` (токен лаунчера, ответ JSON); новых команд нет. Файл сцены — JSON с base64
 // (`GET builder/scenes/<id>/file`): CSP лаунчера не пускает fetch к playvorda.ru, а картинку превью — пускает.
 // Нет сервера, нет входа, старое ядро — status() даёт null, и панель показывает только заготовки.
 import { isTauri } from '$lib/bridge';
 
-export type Reason = 'plus_required' | 'limit_day' | 'limit_month' | 'busy' | 'no_funds' | 'down' | 'off' | null;
+/** budget_day — общий бюджет строителя на сегодня кончился; plus_required — только у старого сервера */
+export type Reason = 'plus_required' | 'limit_day' | 'limit_month' | 'budget_day' | 'busy' | 'no_funds' | 'down' | 'off' | null;
 export type Limit = { used: number; limit: number; resetsAt: string };
 export type Stage = 'queued' | 'plan' | 'build' | 'render' | 'critic' | 'export' | 'check' | 'done';
 export type SceneStatus = 'queued' | 'running' | 'done' | 'failed' | 'canceled';
@@ -45,7 +46,8 @@ export interface BuilderStatus {
   plus: boolean;
   allowed: boolean;
   reason: Reason;
-  limits: { day: Limit; month: Limit };
+  /** Месячного лимита больше нет (month — только у старого сервера); plusDay — сколько в сутки с VORDA+ */
+  limits: { day: Limit; month?: Limit | null; plusDay?: number };
   service: { state: 'ok' | 'busy' | 'no_funds' | 'down' | 'off'; queue: number; text: string | null };
   prompt: { min: number; max: number };
   active: Scene | null;
@@ -83,6 +85,8 @@ const tauriTransport: Transport = async (method, route, body) => {
 const FALLBACK: Record<number, string> = {
   401: 'Войди в аккаунт VORDA — тогда здесь можно строить по описанию.',
   404: 'Сцена не найдена.',
+  409: 'Сцена ещё строится — файл будет, когда она готова.',
+  410: 'Файл сцены устарел. Построй сцену заново.',
   503: 'Строитель сейчас не принимает сцены. Попробуй позже.',
 };
 
@@ -106,7 +110,8 @@ export function makeBuilder(send: Transport) {
     start: (prompt: string, mc: string, requestId: string) => call<{ scene: Scene }>('POST', 'builder/scenes', { prompt, mc, requestId }).then((r) => r.scene),
     get: (id: string) => call<{ scene: Scene }>('GET', `builder/scenes/${encodeURIComponent(id)}`).then((r) => r.scene),
     list: () => call<{ items: Scene[] }>('GET', 'builder/scenes').then((r) => r.items ?? []),
-    cancel: (id: string) => call<{ scene: Scene }>('DELETE', `builder/scenes/${encodeURIComponent(id)}`).then((r) => r.scene),
+    // сайт требует JSON у всех не-GET запросов (иначе 415) — тело {}
+    cancel: (id: string) => call<{ scene: Scene }>('DELETE', `builder/scenes/${encodeURIComponent(id)}`, {}).then((r) => r.scene),
     file: (id: string) => call<SceneFile>('GET', `builder/scenes/${encodeURIComponent(id)}/file`),
   };
 }
@@ -128,9 +133,17 @@ export const builder: Builder = isTauri
 export const running = (s: Scene | null | undefined) => !!s && (s.status === 'queued' || s.status === 'running');
 
 const left = (l: Limit) => Math.max(0, l.limit - l.used);
-/** «Сегодня ещё 2 из 3 · в этом месяце 16 из 20» */
+/** «Осталось сегодня: 3 из 5» (старый сервер с месячным лимитом — ещё и месяц) */
 export function limitsText(st: BuilderStatus): string {
-  return `Сегодня ещё ${left(st.limits.day)} из ${st.limits.day.limit} · в этом месяце ${left(st.limits.month)} из ${st.limits.month.limit}`;
+  const d = `Осталось сегодня: ${left(st.limits.day)} из ${st.limits.day.limit}`;
+  const m = st.limits.month;
+  return m ? `${d} · в этом месяце ${left(m)} из ${m.limit}` : d;
+}
+
+/** Мягкая строка для игроков без подписки — без давления; с VORDA+ — пусто. */
+export function plusHint(st: BuilderStatus): string {
+  const n = st.limits.plusDay ?? 10;
+  return st.plus || n <= st.limits.day.limit ? '' : `С VORDA+ — ${n} в день`;
 }
 
 /** Когда снова можно строить: «завтра в 00:00» / «1 января» (время — по часам игрока). */
@@ -147,12 +160,16 @@ export function resetText(iso: string, now = new Date()): string {
 
 /** Почему сейчас нельзя: текст сервиса, если он есть, иначе свой. */
 export function reasonText(st: BuilderStatus, now = new Date()): string {
-  if (st.service.text && st.reason && st.reason !== 'plus_required' && !st.reason.startsWith('limit_')) return st.service.text;
+  if (st.service.text && st.reason && st.reason !== 'plus_required' && st.reason !== 'budget_day' && !st.reason.startsWith('limit_')) return st.service.text;
   switch (st.reason) {
     case 'limit_day':
       return `Сцены на сегодня закончились — следующая ${resetText(st.limits.day.resetsAt, now)}.`;
     case 'limit_month':
-      return `Сцены на этот месяц закончились — новые с ${resetText(st.limits.month.resetsAt, now)}.`;
+      return st.limits.month ? `Сцены на этот месяц закончились — новые с ${resetText(st.limits.month.resetsAt, now)}.` : 'Сцены на этот месяц закончились.';
+    case 'budget_day':
+      return 'Очередь на сегодня заполнена, попробуй завтра.';
+    case 'plus_required':
+      return 'Сейчас строитель открыт только с VORDA+.';
     case 'busy':
       return 'Очередь строителя полна. Загляни через несколько минут.';
     case 'no_funds':

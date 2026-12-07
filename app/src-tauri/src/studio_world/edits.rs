@@ -50,6 +50,9 @@ pub struct EditOp {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct EditGroup {
+    /// Устойчивый ключ группы (Студия вдвоём); пусто — старый конфиг
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub key: String,
     /// Что сделано — для списка правок («Сундук: 5 предметов», «Заливка 6×1×4: дубовые доски»)
     pub label: String,
     pub on: bool,
@@ -58,7 +61,7 @@ pub struct EditGroup {
 
 impl Default for EditGroup {
     fn default() -> Self {
-        Self { label: String::new(), on: true, ops: Vec::new() }
+        Self { key: String::new(), label: String::new(), on: true, ops: Vec::new() }
     }
 }
 
@@ -111,7 +114,19 @@ pub fn banned(id: &str) -> bool {
 }
 
 /// Строгая проверка слоя (из `WorldConfig::validate`): всё, что уйдёт в постройку, — по белому формату.
+/// Ключи элементов: до 32 символов [A-Za-z0-9_-], без повторов (пустые — можно).
+pub fn check_keys<'a>(keys: impl Iterator<Item = &'a str>) -> Res<()> {
+    let mut seen = HashSet::new();
+    for k in keys.filter(|k| !k.is_empty()) {
+        if k.len() > 32 || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') || !seen.insert(k) {
+            return Err("Ключ элемента в настройках мира задан неверно.".into());
+        }
+    }
+    Ok(())
+}
+
 pub fn validate(groups: &mut [EditGroup], clean: impl Fn(&str, usize) -> String) -> Res<()> {
+    check_keys(groups.iter().map(|g| g.key.as_str()))?;
     let total: usize = groups.iter().map(|g| g.ops.len()).sum();
     if groups.len() > MAX_OPS || total > MAX_OPS {
         return Err(format!("Правок слишком много — не больше {MAX_OPS}."));
@@ -266,12 +281,12 @@ mod tests {
         st.data_version = 3955;
         let chest = EditOp { items: vec![SlotItem { slot: 0, id: "minecraft:bread".into(), count: 8 }, SlotItem { slot: 13, id: "minecraft:iron_ingot".into(), count: 3 }], ..op([1, 1, 1], "minecraft:chest[facing=south,type=single,waterlogged=false]") };
         let groups = vec![
-            EditGroup { label: "Лестница".into(), on: true, ops: (1..4).map(|y| op([0, y, 0], "minecraft:ladder[facing=north,waterlogged=false]")).collect() },
-            EditGroup { label: "Убрать".into(), on: true, ops: vec![op([3, 0, 3], "")] },
-            EditGroup { label: "Пол".into(), on: true, ops: vec![EditOp { from: [2, 2, 2], to: [4, 2, 3], state: "minecraft:oak_planks".into(), ..Default::default() }] },
-            EditGroup { label: "Сундук".into(), on: true, ops: vec![chest] },
-            EditGroup { label: "Сундук → камень".into(), on: true, ops: vec![op([5, 1, 5], "minecraft:stone")] },
-            EditGroup { label: "Выключено".into(), on: false, ops: vec![op([5, 3, 5], "minecraft:gold_block")] },
+            EditGroup { key: String::new(), label: "Лестница".into(), on: true, ops: (1..4).map(|y| op([0, y, 0], "minecraft:ladder[facing=north,waterlogged=false]")).collect() },
+            EditGroup { key: String::new(), label: "Убрать".into(), on: true, ops: vec![op([3, 0, 3], "")] },
+            EditGroup { key: String::new(), label: "Пол".into(), on: true, ops: vec![EditOp { from: [2, 2, 2], to: [4, 2, 3], state: "minecraft:oak_planks".into(), ..Default::default() }] },
+            EditGroup { key: String::new(), label: "Сундук".into(), on: true, ops: vec![chest] },
+            EditGroup { key: String::new(), label: "Сундук → камень".into(), on: true, ops: vec![op([5, 1, 5], "minecraft:stone")] },
+            EditGroup { key: String::new(), label: "Выключено".into(), on: false, ops: vec![op([5, 3, 5], "minecraft:gold_block")] },
         ];
         let (out, w) = apply(&st, &groups, true, 3465, None);
         assert!(w.is_empty(), "{w:?}");
@@ -304,7 +319,7 @@ mod tests {
     fn unknown_and_outside_blocks_are_skipped_with_warning() {
         let st = Structure::empty(4, 4, 4).unwrap();
         let known: BTreeSet<String> = ["minecraft:stone".to_string()].into();
-        let groups = vec![EditGroup { label: "x".into(), on: true, ops: vec![op([0, 0, 0], "minecraft:stone"), op([1, 0, 0], "somemod:ghost"), op([9, 0, 0], "minecraft:stone")] }];
+        let groups = vec![EditGroup { key: String::new(), label: "x".into(), on: true, ops: vec![op([0, 0, 0], "minecraft:stone"), op([1, 0, 0], "somemod:ghost"), op([9, 0, 0], "minecraft:stone")] }];
         let (out, w) = apply(&st, &groups, true, 3465, Some(&known));
         assert_eq!(out.palette[out.blocks[0] as usize], "minecraft:stone");
         assert_eq!(out.blocks[1], 0);
@@ -313,7 +328,7 @@ mod tests {
 
     #[test]
     fn validation_rejects_commands_and_bad_chests() {
-        let ok = || vec![EditGroup { label: "Сундук".into(), on: true, ops: vec![EditOp { items: vec![SlotItem { slot: 0, id: "bread".into(), count: 8 }], ..op([1, 1, 1], "minecraft:chest[facing=north]") }] }];
+        let ok = || vec![EditGroup { key: String::new(), label: "Сундук".into(), on: true, ops: vec![EditOp { items: vec![SlotItem { slot: 0, id: "bread".into(), count: 8 }], ..op([1, 1, 1], "minecraft:chest[facing=north]") }] }];
         let mut g = ok();
         validate(&mut g, clean).unwrap();
         assert_eq!(g[0].ops[0].items[0].id, "minecraft:bread");
@@ -323,6 +338,15 @@ mod tests {
             validate(&mut g, clean).is_err()
         };
         assert!(bad(&|g| g[0].ops[0].state = "minecraft:command_block".into()));
+        // ключи групп (Студия вдвоём): без повторов и без чужих символов
+        assert!(bad(&|g| {
+            g[0].key = "g1".into();
+            let mut d = g[0].clone();
+            d.ops[0].from = [2, 1, 1];
+            d.ops[0].to = [2, 1, 1];
+            g.push(d);
+        }));
+        assert!(bad(&|g| g[0].key = "../x".into()));
         assert!(bad(&|g| g[0].ops[0].state = "minecraft:stone{Command:\"op @a\"}".into()));
         assert!(bad(&|g| g[0].ops[0].items[0].id = "minecraft:command_block_minecart".into()));
         assert!(bad(&|g| g[0].ops[0].items[0].id = "minecraft:stone{display:{}}".into()));

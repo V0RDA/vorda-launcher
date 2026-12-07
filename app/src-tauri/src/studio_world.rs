@@ -63,6 +63,9 @@ pub struct SourceInfo {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct KitItem {
+    /// Устойчивый ключ элемента (Студия вдвоём: двое правят разные предметы без конфликта); пусто — старый конфиг
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
     pub id: String,
     pub count: u32,
 }
@@ -196,6 +199,7 @@ impl WorldConfig {
         if self.kit.len() > 36 {
             return Err("В стартовом наборе — не больше 36 предметов.".into());
         }
+        edits::check_keys(self.kit.iter().map(|k| k.key.as_str()))?;
         for k in &mut self.kit {
             k.id = k.id.trim().to_ascii_lowercase();
             if !k.id.contains(':') {
@@ -1170,12 +1174,12 @@ mod tests {
         bad.rules.insert("keepInventory true\nop @a".into(), Value::Bool(true));
         assert!(bad.validate().is_err());
         let mut bad = c.clone();
-        bad.kit.push(KitItem { id: "minecraft:stone{display:1}".into(), count: 1 });
+        bad.kit.push(KitItem { key: String::new(), id: "minecraft:stone{display:1}".into(), count: 1 });
         assert!(bad.validate().is_err());
         let mut bad = c.clone();
         bad.spawn = [0, 999, 0];
         assert!(bad.validate().is_err());
-        c.kit.push(KitItem { id: "bread".into(), count: 8 });
+        c.kit.push(KitItem { key: String::new(), id: "bread".into(), count: 8 });
         c.name = "Мельница\nвторая строка".into();
         c.yaw = 270.0;
         c.validate().unwrap();
@@ -1468,7 +1472,7 @@ mod tests {
             // VORDA_STUDIO_DEMO_SEED — сид (как у агента теста: 20261207), VORDA_STUDIO_DEMO_STRUCTURES=0 — без деревень
             seed: std::env::var("VORDA_STUDIO_DEMO_SEED").unwrap_or_default(),
             structures: std::env::var("VORDA_STUDIO_DEMO_STRUCTURES").map(|v| v != "0").unwrap_or(true),
-            kit: vec![KitItem { id: "minecraft:lantern".into(), count: 1 }, KitItem { id: "minecraft:bread".into(), count: 8 }],
+            kit: vec![KitItem { key: String::new(), id: "minecraft:lantern".into(), count: 1 }, KitItem { key: String::new(), id: "minecraft:bread".into(), count: 8 }],
             // VORDA_STUDIO_DEMO_EDITS — JSON слоя правок (config.edits из панели)
             edits: std::env::var("VORDA_STUDIO_DEMO_EDITS").ok().map(|p| serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_default(),
             ..Default::default()

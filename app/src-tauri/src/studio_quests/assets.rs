@@ -7,7 +7,8 @@
 //! Что можно попросить (`studio_quests_icons`):
 //! - `tex:<ns>:item/x` или `tex:<ns>:textures/x.png` — текстура (PNG);
 //! - `asset:<ns>:<путь>.<png|json|txt|mcmeta>` — любой такой файл из `assets/<ns>/` (шрифт, lang, тема);
-//! - `assets:<ns>:<путь>.<json|txt>` — все слои файла, от слабого к сильному (тема FTB складывается из всех).
+//! - `assets:<ns>:<путь>.<json|txt>` — все слои файла, от слабого к сильному (тема FTB складывается из всех);
+//! - `list:fonts` — шрифты сборки (`<ns>:<имя>` по файлам `assets/<ns>/font/<имя>.json`), JSON-массив.
 //!
 //! Без zip: архивы читает склейка через [`Source`].
 
@@ -26,6 +27,10 @@ pub trait Source {
     fn has_ns(&self, _ns: &str) -> bool {
         true
     }
+    /// Файлы `assets/<ns>/<dir>/<имя>` (без вложенных папок) — пути от корня пака.
+    fn list(&mut self, _dir: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Папка с `assets/` внутри (ресурспак-папка, корень KubeJS).
@@ -39,6 +44,47 @@ impl Source for DirSrc {
         }
         fs::read(p).ok()
     }
+    fn list(&mut self, dir: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let Ok(nss) = fs::read_dir(self.0.join("assets")) else { return out };
+        for ns in nss.flatten() {
+            let ns = ns.file_name().to_string_lossy().into_owned();
+            let Ok(files) = fs::read_dir(self.0.join("assets").join(&ns).join(dir)) else { continue };
+            for f in files.flatten() {
+                if f.path().is_file() {
+                    out.push(format!("assets/{ns}/{dir}/{}", f.file_name().to_string_lossy()));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Шрифты по путям файлов: `assets/<ns>/font/<имя>.json` → `<ns>:<имя>` (без `include/`), по алфавиту.
+pub fn fonts_of(paths: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = paths
+        .iter()
+        .filter_map(|p| {
+            let rest = p.strip_prefix("assets/")?;
+            let (ns, rest) = rest.split_once('/')?;
+            let name = rest.strip_prefix("font/")?.strip_suffix(".json")?;
+            let id = format!("{ns}:{name}");
+            (!name.contains('/') && super::theme::texture_ok(&id)).then_some(id)
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Все шрифты из источников — JSON-массив для `list:fonts`.
+pub fn list_fonts(sources: &mut [Box<dyn Source + '_>]) -> Vec<u8> {
+    let mut paths = Vec::new();
+    for s in sources.iter_mut() {
+        paths.extend(s.list("font"));
+    }
+    let ids = fonts_of(&paths);
+    super::json::write(&super::snbt::Node::list(ids.iter().map(|i| super::snbt::Node::str(i)).collect())).into_bytes()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +103,8 @@ fn mime_of(p: &str) -> Option<&'static str> {
         "png" => "image/png",
         "json" | "mcmeta" => "application/json",
         "txt" => "text/plain",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
         _ => return None,
     })
 }
@@ -162,6 +210,13 @@ mod t {
         assert!(parse("asset:minecraft:../../x.json").is_none());
         assert!(parse("asset:minecraft:x.class").is_none());
         assert!(parse("minecraft:stone").is_none());
+    }
+
+    #[test]
+    fn fonts_from_paths() {
+        let p: Vec<String> = ["assets/minecraft/font/alt.json", "assets/minecraft/font/include/space.json", "assets/minecraft/font/default.json", "assets/vorda_studio/font/runes_1a2b3c4d.json", "assets/vorda_studio/font/runes_1a2b3c4d.ttf", "assets/x/textures/a.png", "assets/minecraft/font/alt.json"].map(String::from).to_vec();
+        assert_eq!(fonts_of(&p), ["minecraft:alt", "minecraft:default", "vorda_studio:runes_1a2b3c4d"]);
+        assert_eq!(parse("asset:vorda_studio:font/runes.ttf").unwrap().mime, "font/ttf");
     }
 
     #[test]

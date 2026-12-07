@@ -2,7 +2,7 @@
 //! Чистый Rust (serde_json), без Tauri — тесты гоняются и отдельно (docs/handoff/studio-recipes.md).
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 // ---------------------------------------------------------------------------------------------
 // Версии и форматы
@@ -381,7 +381,39 @@ impl Spec {
             && self.trades.is_empty()
             && self.au_priorities.is_empty()
     }
+
+    /// Пределы черновика — и своего, и пришедшего от друга в «Студии вдвоём»: правки там адресуются по ключам
+    /// списков (`recipes[name]`, `loot[table]`…), дубль ключа сломал бы адресацию, а черновик больше 4 МБ ядро
+    /// уже не прочтёт (молча получит пустой).
+    pub fn check(&self) -> Result<(), String> {
+        if !matches!(self.target.as_str(), "" | "auto" | "worlds" | "global" | "kubejs") {
+            return Err("Непонятно, куда записать.".into());
+        }
+        let size = serde_json::to_vec(self).map(|v| v.len()).unwrap_or(usize::MAX);
+        if size > DRAFT_LIMIT {
+            return Err(format!("Черновик правок слишком большой ({:.1} МБ) — Студия хранит до 3 МБ. Примени часть правок в игре и начни новый.", size as f64 / 1048576.0));
+        }
+        fn once<'a>(what: &str, keys: impl Iterator<Item = &'a str>) -> Result<(), String> {
+            let mut seen = HashSet::new();
+            for k in keys {
+                if !seen.insert(k) {
+                    return Err(format!("{what} «{k}» в черновике дважды."));
+                }
+            }
+            Ok(())
+        }
+        once("Рецепт", self.recipes.iter().map(|r| r.name.trim()))?;
+        once("Материал", self.unify.iter().map(|u| u.material.as_str()))?;
+        once("Таблица добычи", self.loot.iter().map(|l| l.table.as_str()))?;
+        once("Руда", self.ores.iter().map(|o| o.feature.as_str()))?;
+        once("Моб", self.spawns.iter().map(|s| s.entity.as_str()))?;
+        once("Сделка", self.trades.iter().filter_map(|t| t.id.as_deref()))?;
+        Ok(())
+    }
 }
+
+/// Предел черновика (сериализованный JSON).
+pub const DRAFT_LIMIT: usize = 3 << 20;
 
 /// Свой рецепт. `kind`: shaped | shapeless | smelting | blasting | smoking | campfire | stonecutting | smithing |
 /// create:pressing | create:crushing | create:milling | create:cutting | create:splashing | create:haunting | create:mixing.
@@ -480,6 +512,14 @@ pub struct TradeEdit {
     pub gives_count: u32,
     pub max_uses: u32,
     pub remove: bool,
+}
+
+impl TradeEdit {
+    /// Сделка из сборки, которую правят или убирают. Новая — без id или с `new/…` (устойчивый ключ, чтобы
+    /// «Студия вдвоём» правила её отдельно, а не весь список сделок).
+    pub fn existing(&self) -> Option<&str> {
+        self.id.as_deref().filter(|id| !id.starts_with("new/"))
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -17,12 +17,17 @@ export interface EditOp {
   loot: string;
 }
 export interface EditGroup {
+  /** устойчивый ключ (Студия вдвоём: двое правят разные группы без конфликта) */
+  key?: string;
   label: string;
   on: boolean;
   ops: EditOp[];
 }
 
 export type V3 = [number, number, number];
+
+/** Ключ нового элемента: 12 символов [a-z0-9] (ядро принимает до 32, [A-Za-z0-9_-]). */
+export const newKey = () => (Date.now().toString(36) + Math.random().toString(36).slice(2)).slice(-12);
 export const MAX_OPS = 5000;
 export const MAX_BOX = 64 * 64 * 64;
 export const REMOVED = 'minecraft:cave_air';

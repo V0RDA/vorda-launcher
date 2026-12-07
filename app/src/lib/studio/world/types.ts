@@ -18,6 +18,8 @@ export interface SourceInfo {
 }
 
 export interface KitItem {
+  /** устойчивый ключ (Студия вдвоём) */
+  key?: string;
   id: string;
   count: number;
 }

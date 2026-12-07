@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { makeBuilder, limitsText, reasonText, resetText, sceneFile, sha256hex, stageText, type BuilderStatus, type Scene } from './builder';
+import { makeBuilder, limitsText, plusHint, reasonText, resetText, sceneFile, sha256hex, stageText, type BuilderStatus, type Scene } from './builder';
 
 const status = (over: Partial<BuilderStatus> = {}): BuilderStatus => ({
   enabled: true,
   plus: true,
   allowed: true,
   reason: null,
-  limits: { day: { used: 1, limit: 3, resetsAt: '2026-12-07T21:00:00.000Z' }, month: { used: 4, limit: 20, resetsAt: '2026-12-31T21:00:00.000Z' } },
+  limits: { day: { used: 2, limit: 10, resetsAt: '2026-12-07T21:00:00.000Z' }, plusDay: 10 },
   service: { state: 'ok', queue: 0, text: null },
   prompt: { min: 8, max: 400 },
   active: null,
@@ -30,14 +30,21 @@ describe('ИИ-строитель: клиент API', () => {
     const c = makeBuilder(async (m, r, body) => (routes.push(`${m} ${r} ${JSON.stringify(body ?? null)}`), { status: 200, data: { scene: scene() } as never }));
     await c.start('мельница в тумане', '1.20.1', 'r1');
     await c.cancel('x/y');
-    expect(routes).toEqual(['POST builder/scenes {"prompt":"мельница в тумане","mc":"1.20.1","requestId":"r1"}', 'DELETE builder/scenes/x%2Fy null']);
+    expect(routes).toEqual(['POST builder/scenes {"prompt":"мельница в тумане","mc":"1.20.1","requestId":"r1"}', 'DELETE builder/scenes/x%2Fy {}']);
   });
 
   it('тексты: лимиты, причины, стадии', () => {
-    expect(limitsText(status())).toBe('Сегодня ещё 2 из 3 · в этом месяце 16 из 20');
+    expect(limitsText(status())).toBe('Осталось сегодня: 8 из 10');
+    const free = status({ plus: false, limits: { day: { used: 2, limit: 5, resetsAt: '' }, plusDay: 10 } });
+    expect(limitsText(free)).toBe('Осталось сегодня: 3 из 5');
+    expect(plusHint(free)).toBe('С VORDA+ — 10 в день');
+    expect(plusHint(status())).toBe('');
+    expect(reasonText(status({ allowed: false, reason: 'budget_day', service: { state: 'ok', queue: 0, text: 'бюджет' } }))).toBe('Очередь на сегодня заполнена, попробуй завтра.');
+    // старый сервер: месячный лимит ещё есть
+    expect(limitsText(status({ limits: { day: { used: 1, limit: 3, resetsAt: '' }, month: { used: 4, limit: 20, resetsAt: '' } } }))).toBe('Осталось сегодня: 2 из 3 · в этом месяце 16 из 20');
     const now = new Date(2026, 11, 7, 12, 0);
     expect(resetText(new Date(2026, 11, 8, 0, 0).toISOString(), now)).toBe('завтра в 00:00');
-    expect(reasonText(status({ allowed: false, reason: 'limit_day', limits: { ...status().limits, day: { used: 3, limit: 3, resetsAt: new Date(2026, 11, 8, 0, 0).toISOString() } } }), now)).toBe('Сцены на сегодня закончились — следующая завтра в 00:00.');
+    expect(reasonText(status({ allowed: false, reason: 'limit_day', limits: { ...status().limits, day: { used: 10, limit: 10, resetsAt: new Date(2026, 11, 8, 0, 0).toISOString() } } }), now)).toBe('Сцены на сегодня закончились — следующая завтра в 00:00.');
     expect(reasonText(status({ allowed: false, reason: 'off', service: { state: 'off', queue: 0, text: 'На обслуживании до 22:00.' } }))).toBe('На обслуживании до 22:00.');
     expect(stageText(scene())).toBe('Круг 2 из 5: смотрю на сцену с четырёх сторон');
     expect(stageText(scene({ stage: 'queued', status: 'queued', position: 3 }))).toBe('В очереди: 3-я');

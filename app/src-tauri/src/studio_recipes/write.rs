@@ -45,10 +45,10 @@ pub struct Ctx<'a> {
 pub fn unify_map(pack: &Pack, u: &UnifyRule) -> BTreeMap<String, String> {
     let mains: BTreeSet<&String> = u.main.values().collect();
     let mut out = BTreeMap::new();
-    for other in u.others.iter().filter(|o| !mains.contains(o)) {
+    for other in u.others.iter().filter(|o| !mains.contains(o) && valid_id(o)) {
         for (form, mat) in super::analyze::forms_of_item(pack, other) {
             if mat == u.material {
-                if let Some(m) = u.main.get(form) {
+                if let Some(m) = u.main.get(form).filter(|m| valid_id(m)) {
                     out.insert(other.clone(), m.clone());
                     break;
                 }
@@ -260,8 +260,15 @@ fn pretty_json(v: &Value) -> Vec<u8> {
     s.into_bytes()
 }
 
-fn js(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+/// Строка из черновика → литерал JS. Всё, что пришло от автора (или от друга в «Студии вдвоём»), попадает в скрипт
+/// только так: JSON-экранирование плюс U+2028/U+2029 — Rhino старых KubeJS считает их концом строки.
+pub fn js(s: &str) -> String {
+    js_json(&Value::String(s.to_string()))
+}
+
+/// Значение JSON → литерал JS (объект рецепта для `event.custom`).
+pub fn js_json(v: &Value) -> String {
+    serde_json::to_string(v).unwrap_or_else(|_| "null".into()).replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029")
 }
 
 /// Всё из правок: датапак и/или скрипт.
@@ -292,7 +299,7 @@ pub fn build(spec: &Spec, ctx: &Ctx) -> Result<Output, String> {
             Mode::Datapack => {
                 dp.insert(dp_path(f.recipe_dir, &id), j);
             }
-            Mode::Kubejs => script.push(format!("  event.custom({}).id({})", serde_json::to_string(&j).unwrap_or_default(), js(&id))),
+            Mode::Kubejs => script.push(format!("  event.custom({}).id({})", js_json(&j), js(&id))),
         }
         if !ctx.pack.exists(&r.result) {
             out.warnings.push(format!("«{}» нет среди предметов сборки — рецепт может не загрузиться.", r.result));
@@ -709,9 +716,9 @@ fn trades(spec: &Spec, ctx: &Ctx, dp: &mut BTreeMap<String, Value>) -> Result<()
         pack.trade_tags.keys().find(|k| path_of(k) == want).cloned().unwrap_or_else(|| format!("{}:{want}", if prof.contains(':') { namespace(prof) } else { "minecraft" }))
     };
     for (n, t) in spec.trades.iter().enumerate() {
-        match &t.id {
+        match t.existing() {
             Some(id) => {
-                let Some(tr) = pack.trades.iter().find(|x| &x.id == id) else { continue };
+                let Some(tr) = pack.trades.iter().find(|x| x.id == id) else { continue };
                 if t.remove {
                     let tag = tag_of(&tr.profession, tr.level);
                     let list = tag_lists.entry(tag.clone()).or_insert_with(|| pack.trade_tags.get(&tag).cloned().unwrap_or_default());
@@ -900,7 +907,7 @@ pub fn preview(pack: &Pack, spec: &Spec) -> Vec<Change> {
         });
     }
     for t in &spec.trades {
-        let old = t.id.as_ref().and_then(|id| pack.trades.iter().find(|x| &x.id == id));
+        let old = t.existing().and_then(|id| pack.trades.iter().find(|x| x.id == id));
         let desc = |w: &str, wc: u32, g: &str, gc: u32| format!("{wc} × {} → {gc} × {}", pack.name(w), pack.name(g));
         out.push(Change {
             area: "trade".into(),

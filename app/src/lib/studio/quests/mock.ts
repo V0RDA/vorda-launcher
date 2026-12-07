@@ -295,9 +295,13 @@ export function createMock() {
       await wait(250);
       return REGISTRY;
     },
-    async iconPut(_slug: string, title: string, png: Uint8Array): Promise<{ texture: string; place: string }> {
+    async iconPut(_slug: string, title: string, png: Uint8Array, kind = 'icon'): Promise<{ texture?: string; font?: string; place: string }> {
       await wait(150);
       const name = title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24) || 'icon';
+      if (kind === 'font') {
+        uploads['list:fonts'] = 'data:application/json;base64,' + btoa(JSON.stringify([`vorda_studio:${name}`]));
+        return { font: `vorda_studio:${name}`, place: 'kubejs/assets' };
+      }
       const texture = `vorda_studio:textures/studio/${name}_${png.length.toString(16)}.png`;
       let bin = '';
       png.forEach((b) => (bin += String.fromCharCode(b)));

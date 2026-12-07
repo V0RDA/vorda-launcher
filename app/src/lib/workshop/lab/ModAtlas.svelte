@@ -4,22 +4,31 @@
   // [[номер, слот, id], …] из mod/tools/art/hd-thumbs.mjs) — снимок страницы и есть атлас. Фон прозрачный.
   // window.__shot — { ready, missing }: каких вещей нет в каталоге лаунчера (их дорисовывает сам скрипт).
   import ItemThumb from '../ItemThumb.svelte';
+  import GlThumb from '../gl/GlThumb.svelte';
   import { buildItems, type CatalogFile, type WItem } from '../catalog';
+  import { skinUrl } from '../skins';
 
   const q = new URLSearchParams(location.search);
   const cell = Number(q.get('cell')) || 128;
   const cols = Number(q.get('cols')) || 32;
   const wait = Number(q.get('wait')) || 9000;
-  const want = ((window as unknown as { __atlas?: [number, string, string][] }).__atlas ?? []) as [number, string, string][];
+  // список — из скрипта (window.__atlas) или, для проверки руками, из sessionStorage 'vorda.atlas'
+  // скины мода (textures/cosmetics/skins/*.png, data URL от скрипта): сгенерированные скины в игре свои, не как в лаунчере
+  const modSkins = ((window as unknown as { __skins?: Record<string, string> }).__skins ?? {}) as Record<string, string>;
+  const want = ((window as unknown as { __atlas?: [number, string, string][] }).__atlas ?? JSON.parse(sessionStorage.getItem('vorda.atlas') ?? '[]')) as [number, string, string][];
   let file = $state<CatalogFile | null>(null);
   import('../catalog.json').then((m) => (file = m.default as unknown as CatalogFile));
   const byKey = $derived(new Map((file ? buildItems(file, null, 0) : []).map((i) => [i.slot + ':' + i.id, i])));
-  const cells = $derived(
-    want.flatMap(([n, slot, id]) => {
+  // у нескольких вещей мода одна миниатюра на двоих (один номер) — рисуем первую
+  const cells = $derived.by(() => {
+    const seen = new Set<number>();
+    return want.flatMap(([n, slot, id]) => {
       const it = byKey.get(slot + ':' + id);
-      return it ? [{ n, it }] : [];
-    }) as { n: number; it: WItem }[],
-  );
+      if (!it || seen.has(n)) return [];
+      seen.add(n);
+      return [{ n, it }];
+    }) as { n: number; it: WItem }[];
+  });
   $effect(() => {
     if (!file) return;
     const missing = want.filter(([, s, id]) => !byKey.has(s + ':' + id)).map(([n]) => n);
@@ -32,7 +41,12 @@
 <div class="atlas" style:width="{cols * cell}px">
   {#each cells as { n, it } (n)}
     <div class="c" style:left="{(n % cols) * cell}px" style:top="{Math.floor(n / cols) * cell}px" style:width="{cell}px" style:height="{cell}px">
-      <ItemThumb item={it} size={cell} />
+      {#if it.slot === 'skin'}
+        <!-- фигура в рост целиком: холст GlThumb 46×54 пикселя модели, фигура 32 — px = клетка/36 -->
+        <GlThumb skin={modSkins[it.id] ?? skinUrl(it)} px={cell / 36} yaw={-24} label={it.name} />
+      {:else}
+        <ItemThumb item={it} size={cell} />
+      {/if}
     </div>
   {/each}
 </div>

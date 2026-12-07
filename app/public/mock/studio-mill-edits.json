@@ -1,0 +1,11 @@
+[
+ {"label":"Лестница 3","on":true,"ops":[{"from":[91,7,100],"to":[91,9,100],"state":"minecraft:ladder[facing=east,waterlogged=false]","items":[],"loot":""}]},
+ {"label":"Заливка 3×3×1: Дубовые доски","on":true,"ops":[{"from":[93,7,97],"to":[95,7,99],"state":"minecraft:oak_planks","items":[],"loot":""}]},
+ {"label":"Поставить: Сундук","on":true,"ops":[{"from":[96,7,100],"to":[96,7,100],"state":"minecraft:chest[facing=west,type=single,waterlogged=false]","items":[],"loot":""}]},
+ {"label":"Сундук: 26 предм.","on":true,"ops":[{"from":[96,7,100],"to":[96,7,100],"state":"minecraft:chest[facing=west,type=single,waterlogged=false]","items":[{"slot":0,"id":"minecraft:bread","count":8},{"slot":1,"id":"minecraft:compass","count":1},{"slot":13,"id":"minecraft:lantern","count":1},{"slot":26,"id":"minecraft:iron_ingot","count":16}],"loot":""}]},
+ {"label":"Бочка: таблица добычи","on":true,"ops":[{"from":[100,7,100],"to":[100,7,100],"state":"minecraft:barrel[facing=up,open=false]","items":[],"loot":"chests/village/village_plains_house"}]},
+ {"label":"Поставить: Дубовые ступени","on":true,"ops":[{"from":[98,7,100],"to":[98,7,100],"state":"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]","items":[],"loot":""}]},
+ {"label":"Убрать: Каменные кирпичи","on":true,"ops":[{"from":[102,8,99],"to":[102,8,99],"state":"","items":[],"loot":""}]},
+ {"label":"Поставить: Факел","on":true,"ops":[{"from":[101,9,101],"to":[101,9,101],"state":"minecraft:wall_torch[facing=west]","items":[],"loot":""}]},
+ {"label":"Выключено: алмазный блок","on":false,"ops":[{"from":[97,7,102],"to":[97,7,102],"state":"minecraft:diamond_block","items":[],"loot":""}]}
+]

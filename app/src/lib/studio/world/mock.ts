@@ -1,6 +1,6 @@
 // Студия: world — мок для браузерного превью (скриншоты владельцу). Сборка «Мельница в тумане», Fabric 1.21.1.
 // Рельеф и мельница — процедурные (без картинок): тот же VMUW-вид, что даёт ядро, только собранный здесь.
-import type { WorldPreview, WorldTile } from '$lib/museum/world';
+import { decodeVmuw, type WorldPreview, type WorldTile } from '$lib/museum/world';
 import type { ItemPage, MuseumItem, Picked, PlayPrep, SaveReport, SaveInfo, WorldConfig, WorldState } from './types';
 import { DEFAULT_CONFIG } from './types';
 import { footprint } from './map';
@@ -196,12 +196,19 @@ export function createMock() {
     ],
   };
   let played = { folder: 'melnitsa-v-tumane', version: 2, exists: true };
+  // настоящая мельница ИИ-строителя 192×62×192 и слой правок из проверки в игре (кадр «предпросмотр / игра»):
+  // localStorage vorda.mock.world.mill = 1, файлы public/mock/studio-mill.vmuw и studio-mill-edits.json (в сборку не идут)
+  const realMill = !!globalThis.localStorage?.getItem('vorda.mock.world.mill');
   // пустая карта сборки (первый вход): localStorage vorda.mock.world.empty = 1
   if (globalThis.localStorage?.getItem('vorda.mock.world.empty')) config = null;
   let cache: { mill?: WorldPreview; island?: WorldPreview } = {};
   return {
     async get(): Promise<WorldState> {
       await wait(120);
+      if (realMill && config && !config.edits.length) {
+        const r = await fetch('/mock/studio-mill-edits.json').catch(() => null);
+        if (r?.ok) config = { ...config, source: { ...config.source, size: [192, 62, 192], blocks: 438_528 }, place: [-96, 64, -96], edits: await r.json() };
+      }
       return { config, mc: '1.21.1', loader: 'fabric', supportsStructure: true, supportsSurface: true, supportsRules: true, worlds, museum, templateBytes: config ? 1_420_000 : null, played, canUndo: true, ruleNames: RULE_NAMES };
     },
     async pick(_slug: string, kind: string, reference: string, name: string, _data: string | null = null): Promise<Picked> {
@@ -217,6 +224,10 @@ export function createMock() {
       if (kind === 'world') {
         const world = (cache.island ??= islandWorld());
         return { world, origin: [-64, 0, -64] as [number, number, number], size: [world.ax, world.ay, world.az] as [number, number, number] };
+      }
+      if (realMill && !cache.mill) {
+        const r = await fetch('/mock/studio-mill.vmuw').catch(() => null);
+        if (r?.ok) cache.mill = await decodeVmuw(new Uint8Array(await r.arrayBuffer()));
       }
       const world = (cache.mill ??= millScene());
       const [w, l] = footprint([world.ax, world.ay, world.az], rotation);

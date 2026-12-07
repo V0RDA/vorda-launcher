@@ -768,6 +768,11 @@ pub fn icons(
     let mut need = Vec::new();
     let mut tex = Vec::new();
     for id in ids.iter().take(400) {
+        if id == "list:fonts" {
+            let mut src = sources(layout, &dir);
+            out.insert(id.clone(), format!("data:application/json;base64,{}", crate::museum::base64(&assets::list_fonts(&mut src))));
+            continue;
+        }
         if let Some(w) = assets::parse(id) {
             tex.push(w);
             continue;
@@ -840,12 +845,36 @@ impl assets::Source for ZipSrc {
     fn has_ns(&self, ns: &str) -> bool {
         self.names.as_ref().map_or(true, |n| n.iter().any(|x| x == ns))
     }
+    fn list(&mut self, dir: &str) -> Vec<String> {
+        let path = &self.path;
+        let Some(zip) = self
+            .zip
+            .get_or_insert_with(|| fs::File::open(path).ok().and_then(|f| zip::ZipArchive::new(std::io::BufReader::new(f)).ok()))
+            .as_mut()
+        else {
+            return Vec::new();
+        };
+        let mid = format!("/{dir}/");
+        zip.file_names()
+            .filter(|n| n.starts_with("assets/") && n.contains(&mid) && !n.ends_with('/'))
+            .map(String::from)
+            .collect()
+    }
 }
 
 /// Текстуры и файлы ресурсов для холста и предпросмотра (картинки глав, фигуры и тема FTB, шрифт, lang) —
 /// data URL. Порядок как у игры, от сильного к слабому: включённые ресурспаки → KubeJS → ресурспак Студии →
 /// JAR модов → JAR игры (см. `assets.rs`).
 fn textures(layout: &crate::runtime::Layout, dir: &Path, want: &[assets::Want]) -> BTreeMap<String, String> {
+    let mut src = sources(layout, dir);
+    assets::resolve(&mut src, want)
+        .into_iter()
+        .map(|(id, (mime, b))| (id, format!("data:{mime};base64,{}", crate::museum::base64(&b))))
+        .collect()
+}
+
+/// Источники ресурсов сборки, от сильного к слабому.
+fn sources(layout: &crate::runtime::Layout, dir: &Path) -> Vec<Box<dyn assets::Source>> {
     let options = fs::read_to_string(dir.join("options.txt")).unwrap_or_default();
     let mut packs = assets::enabled_packs(&options);
     if !packs.iter().any(|p| p == icons::PACK) {
@@ -875,10 +904,7 @@ fn textures(layout: &crate::runtime::Layout, dir: &Path, want: &[assets::Want]) 
         let names = Some(jar_namespaces(&jar));
         src.push(Box::new(ZipSrc { path: jar, zip: None, names }));
     }
-    assets::resolve(&mut src, want)
-        .into_iter()
-        .map(|(id, (mime, b))| (id, format!("data:{mime};base64,{}", crate::museum::base64(&b))))
-        .collect()
+    src
 }
 
 /// Отпечаток модов сборки: версия, загрузчик, JAR (имя, размер, дата), KubeJS и пак перевода.
@@ -1042,10 +1068,18 @@ pub fn registry(layout: &crate::runtime::Layout, slug: &str) -> Res<Value> {
 /// `kind`: icon — квадрат 16–512 (иконка), image — картинка на холсте главы (любая форма), tile — плитка фона.
 pub fn icon_put(layout: &crate::runtime::Layout, slug: &str, title: &str, png: &[u8], kind: &str, cancel: &Cancel) -> Res<Value> {
     let dir = library::instance_dir(layout, slug)?;
-    let kind = if matches!(kind, "image" | "tile") { kind } else { "icon" };
-    icons::check_kind(png, kind)?;
     let (mc, _) = pack_info(&dir)?;
     let kubejs = dir.join("kubejs").is_dir();
+    if kind == "font" {
+        // свой шрифт для текста квестов (байты — TTF/OTF, не PNG)
+        let ext = icons::check_font(png)?;
+        let options = fs::read_to_string(dir.join("options.txt")).ok();
+        let (font, writes) = icons::font_plan(kubejs, &mc, title, png, ext, options.as_deref());
+        write_blobs(&dir, &writes, cancel)?;
+        return Ok(serde_json::json!({ "font": font, "place": if kubejs { "kubejs/assets" } else { "resourcepacks/vorda_studio_icons" } }));
+    }
+    let kind = if matches!(kind, "image" | "tile") { kind } else { "icon" };
+    icons::check_kind(png, kind)?;
     let file = icons::file_name(title, png);
     let options = fs::read_to_string(dir.join("options.txt")).ok();
     let writes = icons::plan(kubejs, &mc, &file, png, options.as_deref());

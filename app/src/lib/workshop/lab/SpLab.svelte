@@ -2,12 +2,13 @@
   // Витрина Skin+ × вещи головы (только dev): ?row=sp — все причёски Skin+ с шляпой/причёской Мастерской крупно.
   // ?hat=tiara-amethyst — шляпа (пусто — без), ?hair=long-sunset — причёска Мастерской, ?looks=a,b — только эти образы,
   // ?yaw=… ?pitch=… ?engine=css — CSS-манекен для сравнения.
+  // ?sel={…}&skin=/skins/arcanist.png — один манекен с выбором Skin+ как в config/vorda-skinplus.json (кадр «лаунчер / игра»).
   import GlMannequin from '../gl/GlMannequin.svelte';
   import CssMannequin from '../Mannequin.svelte';
   import { buildItems, type CatalogFile, type WItem } from '../catalog';
   import { loadModels, type VModel } from '../vox';
   import { withProcWings } from '../procWings';
-  import { colorsOf, loadCatalog, type Catalog, type Selection } from '../../skins/skinplus';
+  import { colorsOf, EMPTY, loadCatalog, type Catalog, type Selection } from '../../skins/skinplus';
   import type { SkinPlusView } from '../../skins/SkinPlusLayer.svelte';
 
   const q = new URLSearchParams(location.search);
@@ -32,6 +33,12 @@
   const ears = q.get('ears') ?? '';
   const items = $derived({ hat: hat ? (byKey.get('hat:' + hat) ?? null) : null, hair: hair ? (byKey.get('hair:' + hair) ?? null) : null, ears: ears ? (byKey.get('ears:' + ears) ?? null) : null } as Record<string, WItem | null>);
   const looks = $derived(cat ? Object.keys(cat.looks).filter((k) => !only || only.includes(k)) : []);
+  const one = q.get('sel');
+  const oneView = $derived.by((): SkinPlusView | null => {
+    if (!cat || !one) return null;
+    const sel = { ...EMPTY, ...JSON.parse(one) } as Selection;
+    return { cat, sel, colors: colorsOf(sel, cat), tex: q.get('skin') ?? '/skins/explorer.png', slim: false, skinTone: null, moving: false, seed: 7 };
+  });
   const view = (id: string): SkinPlusView => {
     const L = cat!.looks[id];
     const sel: Selection = { v: 1, look: id, body: L.body, hair: L.hair ?? null, face: L.face ?? null, expr: L.expr ?? 'neutral', acc: L.acc ?? [], colors: {} };
@@ -40,7 +47,13 @@
 </script>
 
 <main>
-  {#if cat && models && file}
+  {#if oneView && models && file}
+    <figure class="one">
+      <div class="stage" style:--px="{px}px" style:top="{dy}px">
+        <Mannequin skin={oneView.tex} {px} {yaw} {pitch} {items} {models} skinplus={oneView} still />
+      </div>
+    </figure>
+  {:else if cat && models && file}
     {#each looks as id (id)}
       {@const v = view(id)}
       <figure>
@@ -66,6 +79,11 @@
     grid-template-columns: repeat(6, 200px);
     gap: 8px;
     padding: 8px;
+  }
+  figure.one {
+    grid-column: 1 / -1;
+    width: 520px;
+    height: 640px;
   }
   figure {
     margin: 0;

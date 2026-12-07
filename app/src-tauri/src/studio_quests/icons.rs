@@ -58,6 +58,36 @@ pub fn file_name(title: &str, bytes: &[u8]) -> String {
     format!("{s}_{}", &super::book::fnv(&String::from_utf8_lossy(bytes))[..8])
 }
 
+/// Свой шрифт автора: TTF или OTF до 2 МБ. Ответ — расширение файла.
+pub const FONT_MAX: usize = 2 << 20;
+pub fn check_font(b: &[u8]) -> Result<&'static str, String> {
+    if b.len() > FONT_MAX {
+        return Err("Шрифт больше 2 МБ — возьмите файл поменьше.".into());
+    }
+    match b.get(..4) {
+        Some([0, 1, 0, 0]) | Some(b"true") => Ok("ttf"),
+        Some(b"OTTO") => Ok("otf"),
+        _ => Err("Это не шрифт TTF или OTF.".into()),
+    }
+}
+
+/// Шрифт для текста квестов (`"font": "vorda_studio:<имя>"` в JSON-строке): сам файл и `font/<имя>.json`
+/// с провайдером `ttf` (Minecraft 1.16+). Ответ — id шрифта и что записать.
+pub fn font_plan(kubejs: bool, minecraft: &str, title: &str, bytes: &[u8], ext: &str, options: Option<&str>) -> (String, Vec<(String, Option<Vec<u8>>)>) {
+    let name = file_name(title, bytes);
+    let def = format!(
+        "{{
+  \"providers\": [
+    {{ \"type\": \"ttf\", \"file\": \"{NS}:{name}.{ext}\", \"shift\": [0.0, 1.0], \"size\": 9.0, \"oversample\": 4.0 }}
+  ]
+}}
+"
+    );
+    let mut w = plan_asset(kubejs, minecraft, &format!("{NS}/font/{name}.{ext}"), Some(bytes.to_vec()), options);
+    w.extend(plan_asset(kubejs, minecraft, &format!("{NS}/font/{name}.json"), Some(def.into_bytes()), None).into_iter().filter(|(p, _)| p.ends_with(".json")));
+    (format!("{NS}:{name}"), w)
+}
+
 /// Папка новых картинок; `icons` — так клали раньше, такие пути по-прежнему читаются.
 pub const DIR: &str = "textures/studio";
 
@@ -186,6 +216,24 @@ mod tests {
         b.extend(h.to_be_bytes());
         b.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
         b
+    }
+
+    #[test]
+    fn author_font() {
+        assert_eq!(check_font(b"\x00\x01\x00\x00rest"), Ok("ttf"));
+        assert_eq!(check_font(b"OTTOrest"), Ok("otf"));
+        assert!(check_font(b"\x89PNG").is_err());
+        let (id, w) = font_plan(true, "1.20.1", "Руны", b"\x00\x01\x00\x00", "ttf", None);
+        assert!(id.starts_with("vorda_studio:"), "{id}");
+        let name = id.split(':').nth(1).unwrap();
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].0, format!("kubejs/assets/vorda_studio/font/{name}.ttf"));
+        let json = String::from_utf8(w[1].1.clone().unwrap()).unwrap();
+        assert!(json.contains(&format!("\"file\": \"vorda_studio:{name}.ttf\"")), "{json}");
+        assert!(json.contains("\"type\": \"ttf\""), "{json}");
+        // без KubeJS — в ресурспак Студии, пак включается
+        let (_, w) = font_plan(false, "1.20.1", "x", b"OTTO", "otf", Some("resourcePacks:[\"vanilla\"]"));
+        assert!(w.iter().any(|(p, _)| p == "options.txt") && w.iter().any(|(p, _)| p.ends_with(".json")));
     }
 
     #[test]

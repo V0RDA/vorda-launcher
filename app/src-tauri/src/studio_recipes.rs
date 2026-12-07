@@ -1139,6 +1139,7 @@ fn file_status(dir: &Path, p: &str, bytes: &[u8]) -> &'static str {
 pub fn save_draft(layout: &Layout, slug: &str, spec: Spec) -> Res<DraftReport> {
     let dir = library::instance_dir(layout, slug)?;
     let e = env(layout, &dir)?;
+    spec.check()?;
     let (pack, _) = load(&dir, &e)?;
     util::write_json(&dir.join(DRAFT), &spec)?;
     // те же конфликты, что покажет обзор с этим черновиком (считаются один раз)
@@ -1207,6 +1208,7 @@ fn safe_path(dir: &Path, rel: &str) -> Res<PathBuf> {
 pub fn apply(layout: &Layout, slug: &str, spec: Spec, cancel: &Cancel) -> Res<ApplyReport> {
     let dir = library::instance_dir(layout, slug)?;
     let e = env(layout, &dir)?;
+    spec.check()?;
     let (pack, _) = load(&dir, &e)?;
     let p = plan(&dir, &e, &pack, &spec)?;
     let snapshot_id = packtools::begin(&dir, "studio-recipes", "Студия: рецепты и баланс — до изменений", cancel)?;

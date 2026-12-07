@@ -11,7 +11,7 @@
   import { fullId, loadRecent, plainName, pushRecent, saveRecent } from './items';
   import BuilderCard from './BuilderCard.svelte';
   import Edit3d from './Edit3d.svelte';
-  import { opsCount } from './edits';
+  import { newKey, opsCount } from './edits';
   import KitPicker from './KitPicker.svelte';
   import Slot from './Slot.svelte';
   import { facing, footprint, liftStructure, mb, moveStructure, norm, problems, rotateStructure, surfaceAt, topMap, type TopMap } from './map';
@@ -61,7 +61,10 @@
       st = s;
       if (s.config) {
         // старый config.json — без слоя правок
-        cfg = { edits: [], editsOn: true, ...structuredClone(s.config) };
+        const c = structuredClone(s.config);
+        c.edits ??= [];
+        c.editsOn ??= true;
+        cfg = c;
         saved = JSON.stringify(cfg);
         picking = false;
       } else {
@@ -255,7 +258,7 @@
     return nameOf(fullId(id)) ?? plainName(id);
   };
   function pickKit(id: string, at: number) {
-    if (at < 0) cfg.kit = [...cfg.kit, { id, count: 1 }];
+    if (at < 0) cfg.kit = [...cfg.kit, { key: newKey(), id, count: 1 }];
     else cfg.kit = cfg.kit.map((k, j) => (j === at ? { ...k, id } : k));
     saveRecent(slug, pushRecent(loadRecent(slug), id));
     kitPick = null;

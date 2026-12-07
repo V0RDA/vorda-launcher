@@ -37,8 +37,10 @@
   };
   const LEVEL = ['', 'Новичок', 'Ученик', 'Подмастерье', 'Эксперт', 'Мастер'];
   const profs = $derived([...new Set(rows.map((t) => t.profession))]);
-  const edits = $derived(new Map(c.spec.trades.filter((t) => t.id).map((t) => [t.id as string, t])));
-  const added = $derived(c.spec.trades.filter((t) => !t.id));
+  // новые — без id или с `new/…`: устойчивый ключ, чтобы «Студия вдвоём» правила сделку отдельно
+  const isNew = (t: TradeEdit) => !t.id || t.id.startsWith('new/');
+  const edits = $derived(new Map(c.spec.trades.filter((t) => !isNew(t)).map((t) => [t.id as string, t])));
+  const added = $derived(c.spec.trades.filter(isNew));
 
   function toggle(t: Trade) {
     const rest = c.spec.trades.filter((x) => x.id !== t.id);
@@ -46,7 +48,7 @@
     c.set({ ...c.spec, trades: e?.remove ? rest : [...rest, { id: t.id, profession: t.profession, level: t.level, wants: '', wantsCount: 0, gives: '', givesCount: 0, maxUses: 0, remove: true }] });
   }
   function startNew() {
-    fresh = { id: null, profession: prof || 'minecraft:farmer', level: 1, wants: 'minecraft:emerald', wantsCount: 1, gives: '', givesCount: 1, maxUses: 12, remove: false };
+    fresh = { id: `new/${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, profession: prof || 'minecraft:farmer', level: 1, wants: 'minecraft:emerald', wantsCount: 1, gives: '', givesCount: 1, maxUses: 12, remove: false };
   }
   function addNew() {
     if (!fresh?.gives) return;

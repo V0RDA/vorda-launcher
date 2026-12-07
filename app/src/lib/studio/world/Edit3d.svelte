@@ -1,7 +1,7 @@
 <!-- Студия: world — правка постройки в 3D. Поставить, убрать, заменить блок; линия и заливка; сундуки и печи с
      содержимым. Правки — отдельный слой (config.edits, в системе исходника): исходник не меняется, слой можно
      выключить и сбросить; при сохранении ядро запекает его в части датапака (studio_world/edits.rs).
-     Мышь: левая — действие (тянуть — вращать), правая — сдвиг, колесо — ближе. R — повернуть, F — верх/низ. -->
+     Мышь: левая — действие (тянуть — вращать), правая — сдвиг, колесо — ближе, средняя или Alt+клик — навести камеру на блок; «Срез» — спрятать всё выше. R — повернуть, F — верх/низ. -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import type { WorldPreview } from '$lib/museum/world';
@@ -13,12 +13,12 @@
     boxVolume,
     containerSlots,
     dirOf,
-    flip,
     line,
     lookDir,
     MAX_BOX,
     MAX_OPS,
     nameOfState,
+    newKey,
     opFromView,
     opsCount,
     placeStates,
@@ -61,6 +61,7 @@
   let upper = $state(false);
   let air = $state(false); // линия/заливка воздухом
   let anchor = $state<V3 | null>(null);
+  let anchorFace: V3 | null = null; // грань первого клика: лестница линией — по стене
   let hover = $state<Hit | null>(null);
   let picking = $state(false);
   let listOpen = $state(false);
@@ -70,6 +71,8 @@
   let tick = $state(0);
   let rebuild = $state({ chunks: 0, ms: 0 });
   let confirmReset = $state(false);
+  let clip = $state(0); // 0 — без среза; иначе высота среза + 1
+  let height = $state(1);
   // отмена/повтор — снимки слоя (он маленький: не больше 5000 операций)
   let past: string[] = [];
   let future: string[] = [];
@@ -116,6 +119,10 @@
     }
     failed = '';
     view = v;
+    height = v.size[1];
+    clip = 0;
+    // только в превью разработки: камера для кадров «предпросмотр / игра»
+    if (import.meta.env.DEV) (globalThis as { __vordaEdit?: unknown }).__vordaEdit = { view: v, redraw };
     rebuild = v.lastRebuild;
     redraw();
     const ro = new ResizeObserver(redraw);
@@ -162,7 +169,7 @@
     return true;
   }
   function add(label: string, list: EditOp[]) {
-    if (list.length) commit([...($state.snapshot(edits) as EditGroup[]), { label, on: true, ops: list }]);
+    if (list.length) commit([...($state.snapshot(edits) as EditGroup[]), { key: newKey(), label, on: true, ops: list }]);
   }
   function undo() {
     const p = past.pop();
@@ -194,7 +201,7 @@
     if (turns) list = list.map(([o, s]) => [o, /wall_|ladder/.test(nameOfState(s)) ? s : Array.from({ length: turns }).reduce<string>((x) => turn(x), s)]);
     return list;
   }
-  const single = () => states(null)[0]?.[1] ?? block;
+  const single = (face: V3 | null = null) => states(face)[0]?.[1] ?? block;
 
   function act(h: Hit) {
     if (!view) return;
@@ -236,11 +243,12 @@
     if (!inView(t)) return;
     if (!anchor) {
       anchor = t;
+      anchorFace = h.normal;
       return;
     }
     const a = anchor;
     anchor = null;
-    const s = air ? '' : single();
+    const s = air ? '' : single(anchorFace);
     const what = air ? 'воздух' : name;
     if (tool === 'line') add(`Линия ${line(a, t).length}: ${what}`, line(a, t).map((p) => opFromView(p, p, s, q, vs)));
     else if (boxVolume(a, t) > MAX_BOX) note = 'Заливка больше 64×64×64 — раздели её.';
@@ -267,7 +275,7 @@
     const rest = ($state.snapshot(edits) as EditGroup[]).filter((g) => !only(g));
     const name = /furnace|smoker/.test(sheet.state) ? 'Печь' : /barrel/.test(sheet.state) ? 'Бочка' : 'Сундук';
     const text = loot ? 'таблица добычи' : items.length ? `${items.reduce((s, i) => s + i.count, 0)} предм.` : 'пусто';
-    commit([...rest, { label: `${name}: ${text}`, on: true, ops: [op] }]);
+    commit([...rest, { key: newKey(), label: `${name}: ${text}`, on: true, ops: [op] }]);
     sheet = null;
   }
 
@@ -302,9 +310,16 @@
   function pu(e: PointerEvent) {
     const d = down;
     down = null;
-    if (!d || d.moved || d.b !== 0 || !view || !canvas || sheet || picking) return;
+    if (!d || d.moved || !view || !canvas || sheet || picking) return;
     const r = canvas.getBoundingClientRect();
     const h = view.pick(e.clientX - r.left, e.clientY - r.top);
+    // средняя кнопка или Alt+клик — навести камеру на блок (правка внутри, вместе со срезом)
+    if (h && (d.b === 1 || (d.b === 0 && e.altKey))) {
+      view.focus(h.cell);
+      redraw();
+      return;
+    }
+    if (d.b !== 0) return;
     if (h) act(h);
     hover = h;
     shine();
@@ -378,6 +393,12 @@
     return s ? label(nameOfState(s)) : '';
   });
   const preview = $derived(single());
+  function setClip(v: number) {
+    clip = v >= height ? 0 : v;
+    view?.setClip(clip ? clip - 1 : Infinity);
+    if (view) rebuild = view.lastRebuild;
+    shine();
+  }
 </script>
 
 <svelte:window onkeydown={key} />
@@ -385,7 +406,7 @@
 <div class="e3">
   <canvas
     bind:this={canvas}
-    aria-label="Постройка в 3D для правки: левая кнопка — действие, тянуть — вращать, правая — сдвиг, колесо — ближе"
+    aria-label="Постройка в 3D для правки: левая кнопка — действие, тянуть — вращать, правая — сдвиг, колесо — ближе, средняя кнопка или Alt+клик — навести камеру на блок"
     onpointerdown={pd}
     onpointermove={pm}
     onpointerup={pu}
@@ -399,11 +420,12 @@
   ></canvas>
   {#if failed}<p class="fail">{failed}</p>{/if}
 
-  <div class="bar" role="toolbar" aria-label="Инструменты правки">
+  <div class="ebar" role="toolbar" aria-label="Инструменты правки">
     {#each TOOLS as [id, ru, hint] (id)}
       <button class="btn sm glass" class:on={tool === id} title={hint} aria-pressed={tool === id} onclick={() => ((tool = id), (anchor = null))}>{ru}</button>
     {/each}
-    <span class="sep"></span>
+  </div>
+  <div class="etop">
     <button class="btn sm glass" disabled={!canUndo} title="Отменить (Ctrl+Z)" aria-label="Отменить" onclick={undo}>↶</button>
     <button class="btn sm glass" disabled={!canRedo} title="Повторить (Ctrl+Y)" aria-label="Повторить" onclick={redo}>↷</button>
     <button class="btn sm glass" class:on={listOpen} onclick={() => (listOpen = !listOpen)}>Правки{edits.length ? ` · ${edits.length}` : ''}</button>
@@ -420,6 +442,7 @@
       {#if tool === 'line' || tool === 'fill'}<button class="btn sm glass" class:on={air} title="Линия или заливка воздухом" onclick={() => (air = !air)}>Воздухом</button>{/if}
     {/if}
     <span class="tag">{anchor ? 'Второй клик — конец, Esc — отмена' : (TOOLS.find((t) => t[0] === tool)?.[2] ?? '')}</span>
+    <label class="clip" title="Срез по высоте: спрятать всё выше, чтобы править внутри"><span>Срез</span><input type="range" min="1" max={height} value={clip || height} oninput={(e) => setClip(+e.currentTarget.value)} aria-label="Срез по высоте" /><b class="mono">{clip ? clip - 1 : 'нет'}</b></label>
     {#if hoverName}<span class="tag">{hoverName}</span>{/if}
     {#if !editsOn && edits.length}<span class="tag warn">Слой правок выключен</span>{/if}
     {#if note}<span class="tag warn">{note}</span>{/if}
@@ -460,7 +483,7 @@
   {/if}
 
   {#if sheet}
-    <ContainerSheet {slug} state={sheet.state} items={sheet.items} loot={sheet.loot} onsave={saveSheet} onclose={() => (sheet = null)} />
+    <ContainerSheet {slug} target={sheet.state} items={sheet.items} loot={sheet.loot} onsave={saveSheet} onclose={() => (sheet = null)} />
   {/if}
 </div>
 
@@ -486,24 +509,27 @@
     font-size: 13px;
     text-align: center;
   }
-  .bar {
+  .ebar {
     position: absolute;
     left: 10px;
-    top: 48px;
+    top: 52px;
+    display: grid;
+    gap: 4px;
+    justify-items: stretch;
+  }
+  .etop {
+    position: absolute;
     right: 10px;
+    top: 10px;
     display: flex;
     gap: 5px;
-    flex-wrap: wrap;
-    align-items: center;
   }
-  .bar .on,
+  .ebar .on,
+  .etop .on,
   .dock .on {
     background: var(--fill-3);
     color: var(--ink);
     box-shadow: inset 0 0 0 1px rgba(255, 210, 122, 0.55);
-  }
-  .sep {
-    width: 6px;
   }
   .dock {
     position: absolute;
@@ -521,6 +547,24 @@
   }
   .dock .tag {
     pointer-events: none;
+  }
+  .clip {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding: 4px 9px;
+    border-radius: 9px;
+    background: rgba(12, 14, 19, 0.85);
+    border: 1px solid var(--line-2);
+    font-size: 12px;
+  }
+  .clip input {
+    width: 110px;
+  }
+  .clip b {
+    min-width: 26px;
+    font-size: 11px;
+    color: var(--ink-3);
   }
   .blk {
     display: flex;
@@ -561,7 +605,7 @@
   .list {
     position: absolute;
     right: 10px;
-    top: 88px;
+    top: 52px;
     bottom: 56px;
     width: min(290px, calc(100% - 20px));
     display: grid;

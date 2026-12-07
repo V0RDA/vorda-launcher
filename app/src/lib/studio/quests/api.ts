@@ -28,9 +28,10 @@ const tauri = {
   advSave: (slug: string, model: AdvModel, target: string) => invoke<AdvSaveResult>('studio_quests_adv_save', { slug, model, target }),
   registry: (slug: string) => invoke<Registry>('studio_quests_registry', { slug }),
   /** Своя картинка PNG → текстура `vorda_studio:textures/studio/….png` в сборке.
-   *  kind: icon — квадрат 16–512; image — картинка на холсте главы (любая форма); tile — плитка фона книги. */
-  iconPut: (slug: string, title: string, png: Uint8Array, kind: 'icon' | 'image' | 'tile' = 'icon') =>
-    invoke<{ texture: string; place: string }>('studio_quests_icon_put', { slug, title, png: Array.from(png), kind }),
+   *  kind: icon — квадрат 16–512; image — картинка на холсте главы (любая форма); tile — плитка фона книги;
+   *  font — свой шрифт TTF/OTF (≤2 МБ) → `vorda_studio:<имя>` (ответ: font вместо texture). */
+  iconPut: (slug: string, title: string, png: Uint8Array, kind: 'icon' | 'image' | 'tile' | 'font' = 'icon') =>
+    invoke<{ texture?: string; font?: string; place: string }>('studio_quests_icon_put', { slug, title, png: Array.from(png), kind }),
 };
 
 export type QuestsApi = typeof tauri;
@@ -64,7 +65,7 @@ export function wantIcons(slug: string, ids: Iterable<string>, done: () => void)
   let any = false;
   for (const raw of ids) {
     const id = raw.replace(/^#/, '');
-    if (!cache.has(id) && /^(tex:)?[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id)) {
+    if (!cache.has(id) && /^(tex:|assets?:)?[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id)) {
       queue.add(id);
       pending.add(id);
       any = true;
