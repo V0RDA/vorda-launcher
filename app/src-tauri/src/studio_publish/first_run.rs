@@ -142,11 +142,28 @@ pub fn options_txt(cfg: &FirstRun, author: &BTreeMap<String, String>, minecraft:
         }
         out.insert("resourcePacks".into(), serde_json::to_string(&packs).unwrap_or_else(|_| "[]".into()));
     }
+    // Номер данных игры. Без строки `version` игра (1.13+) считает файл старым и переводит клавиши `key_*` из чисел:
+    // `key.keyboard.…` → NumberFormatException, весь options.txt сбрасывается (язык — английский, клавиши — по умолчанию).
+    // Проверено в игре 07.12 (Fabric 1.20.1). Берём номер из options.txt автора, иначе — из таблицы версий.
+    if let Some(v) = author.get("version").filter(|v| !v.is_empty() && v.len() <= 6 && v.bytes().all(|b| b.is_ascii_digit())).cloned().or_else(|| options_data_version(minecraft).map(|v| v.to_string())) {
+        out.insert("version".into(), v);
+    }
     let mut text = String::new();
     for (k, v) in out {
         text.push_str(&format!("{k}:{v}\n"));
     }
     text
+}
+
+/// DataVersion клиента для строки `version` в options.txt — только для точно известных версий (иначе строку не пишем).
+fn options_data_version(minecraft: &str) -> Option<u32> {
+    const KNOWN: &[(&str, u32)] = &[
+        ("1.13.2", 1631), ("1.14.4", 1976), ("1.15.2", 2230), ("1.16.1", 2567), ("1.16.5", 2586), ("1.17.1", 2730), ("1.18.1", 2865), ("1.18.2", 2975),
+        ("1.19", 3105), ("1.19.2", 3120), ("1.19.3", 3218), ("1.19.4", 3337), ("1.20", 3463), ("1.20.1", 3465), ("1.20.2", 3578), ("1.20.3", 3698),
+        ("1.20.4", 3700), ("1.20.5", 3837), ("1.20.6", 3839), ("1.21", 3953), ("1.21.1", 3955), ("1.21.2", 4080), ("1.21.3", 4082), ("1.21.4", 4189),
+        ("1.21.5", 4325), ("1.21.6", 4435), ("1.21.7", 4438), ("1.21.8", 4440),
+    ];
+    KNOWN.iter().find(|(v, _)| *v == minecraft).map(|(_, d)| *d)
 }
 
 /// Убирает из списков ресурспаков автора паки-файлы (`file/…`), которые в выпуск не попадут: личный пак перевода
@@ -385,6 +402,21 @@ mod tests {
         let cfg = FirstRun { preset: "weak".into(), overrides: [("lastServer".to_string(), "x".to_string()), ("fov".to_string(), "0.5".to_string())].into(), ..Default::default() };
         let text = options_txt(&cfg, &author(), "1.20.1", false);
         assert!(text.contains("renderDistance:6") && text.contains("fov:0.5") && !text.contains("lastServer") && !text.contains("key_"));
+    }
+
+    #[test]
+    fn options_carry_data_version_for_key_names() {
+        // без `version` игра 1.13+ читает `key.keyboard.…` как число и сбрасывает весь options.txt
+        let cfg = FirstRun { preset: "weak".into(), overrides: [("key_key.ftbquests.quests".to_string(), "key.keyboard.grave.accent".to_string())].into(), ..Default::default() };
+        let text = options_txt(&cfg, &author(), "1.20.1", false);
+        assert!(text.contains("version:3465\n") && text.contains("key_key.ftbquests.quests:key.keyboard.grave.accent"), "{text}");
+        let mut a = author();
+        a.insert("version".into(), "3955".into());
+        assert!(options_txt(&cfg, &a, "1.21.1", false).contains("version:3955\n"));
+        // неизвестная версия без options.txt автора — строку не выдумываем
+        assert!(!options_txt(&cfg, &author(), "1.12.2", false).contains("version:"));
+        a.insert("version".into(), "3955\nlastServer:x".into());
+        assert!(!options_txt(&cfg, &a, "1.12.2", false).contains("lastServer"));
     }
 
     #[test]
