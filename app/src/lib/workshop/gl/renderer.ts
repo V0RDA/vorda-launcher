@@ -107,6 +107,21 @@ let kind: 'hw' | 'sw' | null | undefined;
  * Чем рисует браузер: видеокарта ('hw') или программно ('sw' — SwiftShader/WARP/llvmpipe: ПК без видеокарты или
  * со старым драйвером). Один пробный контекст за запуск. Программной отрисовке — без сглаживания и меньшая чёткость.
  */
+/**
+ * Во сколько раз холст плотнее CSS-пикселей (07.12, владелец: «примерка мыльная и зубчатая»). Никогда не ниже плотности
+ * экрана (растянутый холст и есть «мыло»), не выше 2×. С видеокартой сглаживает MSAA контекста; без неё (SwiftShader,
+ * MSAA дорог) неподвижный кадр рисуется с запасом 2× — браузер сжимает его, это и сглаживание; в движении — плотность
+ * экрана, но не больше 1,25 (заливка пикселей — главная цена кадра без видеокарты). tier — ступень GlMannequin:
+ * 0 — без видеокарты, 1 — встроенная или слабый ПК, 2 — полная.
+ */
+export function canvasScale(tier: number, moving: boolean, dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1): number {
+  const d = Math.max(1, dpr);
+  if (!moving) return Math.min(2, tier === 0 ? Math.max(2, d) : d);
+  return Math.min(tier === 2 ? 2 : tier === 1 ? 1.5 : 1.25, d);
+}
+/** Миниатюры (общий контекст, рисуются один раз и кэшируются): 2–3× — чётко на любом экране и сглажено сжатием. */
+export const thumbScale = (dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1) => Math.min(3, Math.max(2, dpr));
+
 export function glKind(): 'hw' | 'sw' | null {
   if (kind !== undefined) return kind;
   try {

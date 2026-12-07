@@ -54,7 +54,7 @@
   <!-- вся карточка — кнопка «профиль»; действия лежат поверх неё -->
   <button class="open" onclick={() => onopen(f)} aria-label="{f.nick}: {ST[f.presence]}. Открыть профиль"></button>
   <div class="band" class:cv={!!cover}>
-    {#if cover}<img src={cover} alt="" loading="lazy" decoding="async" />{/if}
+    {#if cover}<img src={cover} alt="" loading="lazy" decoding="async" onerror={() => packCovers.failed(cover)} />{/if}
     {#if size !== 'mini'}<span class="st"><span class="dot"></span>{ST[f.presence]}</span>{/if}
     {#if info?.level}<span class="lv mono" title="Уровень Тропы сезона"><Icon name="star" size={11} />{info.level}</span>{/if}
   </div>

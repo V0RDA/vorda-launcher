@@ -29,7 +29,7 @@
   // Один общий цикл кадров (ticker.ts); вне экрана, в фоне и во сне лаунчера — стоит. Пропсы — как у Mannequin.svelte.
   import { untrack } from 'svelte';
   import Mannequin from '../Mannequin.svelte';
-  import { GlRenderer, type TexSlot } from './renderer';
+  import { GlRenderer, canvasScale, type TexSlot } from './renderer';
   import { integratedGpu } from '../../logic/boost';
   import { app } from '../../state/app.svelte';
   import { Scene, newFrame, type LookInput } from './scene';
@@ -488,12 +488,12 @@
     fxInfo.trail = slot - t0;
     fxInfo.shadow = n0;
     writeShadow(f, u, fxInfo.shadow, s.defs.length);
-    // без видеокарты холст рисуется в 0,75 чёткости и растягивается — заливка пикселей там главная цена кадра
-    const dpr = tier === 2 ? Math.min(1.5, window.devicePixelRatio || 1) : tier === 1 ? Math.min(1, window.devicePixelRatio || 1) : 0.75;
+    // чёткость: не ниже плотности экрана, до 2×; неподвижный кадр без видеокарты — с запасом 2× (renderer.ts canvasScale)
+    const dpr = canvasScale(tier, moving);
     r.render(CW * px, CH * px, dpr, px, world, s.defs.length, ghost ? 0.25 : 1, fxInfo);
   }
   // подписка на общий цикл: живёт, пока виден и есть что двигать; иначе — один кадр после изменений
-  let dirty = true;
+  let dirty = true, moving = false;
   $effect(() => {
     void ready, scene, yaw, pitch, clip, paused, seek, rate, fxLayers, still, items, ghost, px;
     dirty = true;
@@ -504,7 +504,10 @@
     return subscribe({
       live: () => {
         if (!visible || !renderer) return false;
-        const moving = (!still && perf.motion) || (!!effClip && !paused && seek === null) || !!exitFrom || frame.walk || pN > 0;
+        const now = (!still && perf.motion) || (!!effClip && !paused && seek === null) || !!exitFrom || frame.walk || pN > 0;
+        // остановились — ещё один кадр, уже в полной чёткости (canvasScale)
+        if (moving && !now) dirty = true;
+        moving = now;
         return moving || dirty;
       },
       frame: (now, dt) => {

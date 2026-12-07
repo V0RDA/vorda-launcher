@@ -1,6 +1,7 @@
 //! Студия · квесты: свои картинки (PNG) для квестов, глав и достижений.
 //!
-//! Картинка ложится текстурой `vorda_studio:textures/icons/<имя>.png`:
+//! Картинка ложится текстурой `vorda_studio:textures/studio/<имя>.png` (не `textures/icons/`: эту папку KubeJS
+//! вшивает в атлас блоков, и картинка не кратная 16 точкам выключает мипмапы всем блокам — проверено в игре):
 //! - есть KubeJS → в `kubejs/assets/vorda_studio/…` (KubeJS сам подключает её как ресурспак, всегда включён);
 //! - нет → в ресурспак `resourcepacks/vorda_studio_icons/` и он дописывается в `options.txt` (`resourcePacks`).
 //!
@@ -13,7 +14,15 @@ pub const PACK: &str = "vorda_studio_icons";
 pub const MAX_BYTES: usize = 512 << 10;
 
 /// Размер PNG из заголовка `IHDR`, с проверкой: квадрат 16–512 пикселей, не больше 512 КБ.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn check_png(b: &[u8]) -> Result<(u32, u32), String> {
+    check_kind(b, "icon")
+}
+
+/// Проверка по виду картинки: `icon` — квадрат 16–512 (иконка квеста, главы, достижения);
+/// `image` — картинка на холсте главы (логотип, декор): любая сторона 8–1024, не длиннее 16:1;
+/// `tile` — плитка фона книги: квадрат 16–512. Всегда PNG до 512 КБ.
+pub fn check_kind(b: &[u8], kind: &str) -> Result<(u32, u32), String> {
     if b.len() > MAX_BYTES {
         return Err("Картинка больше 512 КБ — уменьшите её.".into());
     }
@@ -22,6 +31,15 @@ pub fn check_png(b: &[u8]) -> Result<(u32, u32), String> {
     }
     let w = u32::from_be_bytes([b[16], b[17], b[18], b[19]]);
     let h = u32::from_be_bytes([b[20], b[21], b[22], b[23]]);
+    if kind == "image" {
+        if !(8..=1024).contains(&w) || !(8..=1024).contains(&h) {
+            return Err(format!("Картинка {w}×{h}: каждая сторона — от 8 до 1024 точек."));
+        }
+        if w.max(h) > w.min(h) * 16 {
+            return Err(format!("Картинка {w}×{h} слишком вытянутая."));
+        }
+        return Ok((w, h));
+    }
     if w != h {
         return Err(format!("Картинка {w}×{h}, а нужна квадратная (например, 64×64)."));
     }
@@ -40,14 +58,17 @@ pub fn file_name(title: &str, bytes: &[u8]) -> String {
     format!("{s}_{}", &super::book::fnv(&String::from_utf8_lossy(bytes))[..8])
 }
 
+/// Папка новых картинок; `icons` — так клали раньше, такие пути по-прежнему читаются.
+pub const DIR: &str = "textures/studio";
+
 pub fn texture(file: &str) -> String {
-    format!("{NS}:textures/icons/{file}.png")
+    format!("{NS}:{DIR}/{file}.png")
 }
 
-/// Путь картинки в сборке по текстуре `vorda_studio:textures/icons/x.png` (для показа в Студии).
+/// Путь картинки в сборке по текстуре `vorda_studio:textures/studio/x.png` (или старой `textures/icons/x.png`).
 pub fn files_of(texture: &str) -> Option<[String; 2]> {
     let path = texture.strip_prefix(&format!("{NS}:"))?;
-    if !path.starts_with("textures/icons/")
+    if !(path.starts_with("textures/studio/") || path.starts_with("textures/icons/"))
         || !path.ends_with(".png")
         || path.contains("..")
         || !path.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_/.-".contains(&b))
@@ -62,14 +83,20 @@ pub fn files_of(texture: &str) -> Option<[String; 2]> {
 
 /// Что записать: картинка, а без KubeJS — ещё `pack.mcmeta` и `options.txt` с включённым паком.
 pub fn plan(kubejs: bool, minecraft: &str, file: &str, png: &[u8], options: Option<&str>) -> Vec<(String, Option<Vec<u8>>)> {
-    let rel = format!("textures/icons/{file}.png");
+    plan_asset(kubejs, minecraft, &format!("{NS}/{DIR}/{file}.png"), Some(png.to_vec()), options)
+}
+
+/// Любой файл ассетов (`<ns>/<путь>` внутри `assets/`): в KubeJS или в ресурспак Студии. None — удалить файл.
+pub fn plan_asset(kubejs: bool, minecraft: &str, rel: &str, bytes: Option<Vec<u8>>, options: Option<&str>) -> Vec<(String, Option<Vec<u8>>)> {
     if kubejs {
-        return vec![(format!("kubejs/assets/{NS}/{rel}"), Some(png.to_vec()))];
+        return vec![(format!("kubejs/assets/{rel}"), bytes)];
     }
-    let mut out = vec![
-        (format!("resourcepacks/{PACK}/assets/{NS}/{rel}"), Some(png.to_vec())),
-        (format!("resourcepacks/{PACK}/pack.mcmeta"), Some(mcmeta(minecraft).into_bytes())),
-    ];
+    let remove = bytes.is_none();
+    let mut out = vec![(format!("resourcepacks/{PACK}/assets/{rel}"), bytes)];
+    if remove {
+        return out;
+    }
+    out.push((format!("resourcepacks/{PACK}/pack.mcmeta"), Some(mcmeta(minecraft).into_bytes())));
     if let Some(t) = options_with_pack(options) {
         out.push(("options.txt".into(), Some(t.into_bytes())));
     }
@@ -165,6 +192,10 @@ mod tests {
     fn checks_pictures() {
         assert_eq!(check_png(&png(64, 64)), Ok((64, 64)));
         assert!(check_png(&png(64, 32)).unwrap_err().contains("квадратная"));
+        assert_eq!(check_kind(&png(256, 64), "image"), Ok((256, 64)));
+        assert!(check_kind(&png(1024, 32), "image").unwrap_err().contains("вытянутая"));
+        assert!(check_kind(&png(2048, 512), "image").is_err());
+        assert!(check_kind(&png(64, 32), "tile").is_err());
         assert!(check_png(&png(8, 8)).is_err() && check_png(&png(1024, 1024)).is_err());
         assert!(check_png(b"GIF89a.....................................").unwrap_err().contains("не PNG"));
     }
@@ -174,10 +205,10 @@ mod tests {
         let p = png(32, 32);
         let name = file_name("Новый мельник!", &p);
         assert!(name.starts_with("novyy_melnik_") || name.starts_with("novyi_melnik_"), "{name}");
-        assert_eq!(texture("x"), "vorda_studio:textures/icons/x.png");
+        assert_eq!(texture("x"), "vorda_studio:textures/studio/x.png");
         let k = plan(true, "1.20.1", "x", &p, None);
         assert_eq!(k.len(), 1);
-        assert_eq!(k[0].0, "kubejs/assets/vorda_studio/textures/icons/x.png");
+        assert_eq!(k[0].0, "kubejs/assets/vorda_studio/textures/studio/x.png");
         let r = plan(false, "1.20.1", "x", &p, Some("lang:ru_ru\r\nresourcePacks:[\"vanilla\",\"fabric\"]\r\n"));
         let opts = String::from_utf8(r[2].1.clone().unwrap()).unwrap();
         assert_eq!(opts, "lang:ru_ru\r\nresourcePacks:[\"vanilla\",\"fabric\",\"file/vorda_studio_icons\"]\r\n");
@@ -187,6 +218,8 @@ mod tests {
         assert!(mcmeta("1.21.1").contains("\"supported_formats\": [34, 999]"));
         assert!(mcmeta("26.1").contains("min_format"));
         assert_eq!(files_of("vorda_studio:textures/icons/x.png").unwrap()[1], "resourcepacks/vorda_studio_icons/assets/vorda_studio/textures/icons/x.png");
+        assert_eq!(files_of("vorda_studio:textures/studio/x.png").unwrap()[0], "kubejs/assets/vorda_studio/textures/studio/x.png");
+        assert!(files_of("vorda_studio:textures/block/x.png").is_none());
         assert!(files_of("vorda_studio:textures/../../x.png").is_none() && files_of("minecraft:textures/icons/x.png").is_none());
     }
 }

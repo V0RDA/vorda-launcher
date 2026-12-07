@@ -6,7 +6,7 @@ export interface ItemRef {
   count: number;
   /** У предмета есть NBT/компоненты — ядро их сохранит, если предмет не меняли */
   nbt?: boolean;
-  /** Своя картинка: текстура `vorda_studio:textures/icons/….png` (предмет ftbquests:custom_icon) */
+  /** Своя картинка: текстура `vorda_studio:textures/studio/….png` (предмет ftbquests:custom_icon) */
   texture?: string;
 }
 
@@ -81,6 +81,35 @@ export interface QuestLink {
   y: number;
 }
 
+/** Картинка на холсте главы (ChapterImage FTB Quests): декор, логотип, плашка. Координаты — в клетках квестов. */
+export interface ChapterImage {
+  /** номер в файле (-1 — новая): ядро берёт старый узел и сохраняет чужие поля */
+  k: number;
+  /** центр (или левый верхний угол, если corner) */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** градусы, по часовой */
+  rotation: number;
+  /** `ns:textures/….png` или спрайт `ns:item/…` */
+  image: string;
+  /** подсказка при наведении, строки */
+  hover: string[];
+  click: string;
+  /** RGB без прозрачности, белый — без окраски */
+  color: number;
+  /** 0–255 */
+  alpha: number;
+  /** слой: больше — выше */
+  order: number;
+  /** показывать, когда открыт этот квест (id) */
+  dependency: string;
+  corner: boolean;
+  /** видно только в режиме редактора FTB */
+  dev: boolean;
+}
+
 export interface Chapter {
   id: string;
   file?: string;
@@ -92,7 +121,9 @@ export interface Chapter {
   icon: ItemRef | null;
   order: number;
   defaultShape: string;
-  images?: number;
+  /** скрыть линии зависимостей у всех квестов главы */
+  hideLines?: boolean;
+  images?: ChapterImage[];
   links?: QuestLink[];
   quests: Quest[];
 }
@@ -131,6 +162,14 @@ export interface Book {
   problems: { file: string; error: string }[];
   /** Что в этом формате Студия не правит (1.12) — показывается автору */
   limits?: string[];
+  /** только при сохранении: тема FTB Quests (фон, линии, рамки) — ключ темы → значение, пусто = как у мода */
+  theme?: { values: Record<string, string> };
+}
+
+export interface ThemeState {
+  /** куда пишется: kubejs/assets | resourcepacks/vorda_studio_icons */
+  place: string;
+  values: Record<string, string>;
 }
 
 // ---------- достижения ----------
@@ -207,6 +246,8 @@ export interface LoadResult {
   book: Book | null;
   bookError: string;
   adv: AdvState;
+  /** нет в старых версиях лаунчера */
+  theme?: ThemeState;
 }
 
 export interface SaveResult {

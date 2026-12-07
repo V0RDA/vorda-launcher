@@ -13,6 +13,7 @@
 //! Безопасность: до любого изменения файлов сборки — снимок «Машины времени» (packtools::begin, откат — undo);
 //! мир игрока не перезаписывается никогда (новая версия карты — новый мир рядом, по согласию игрока); пути — только
 //! внутри сборки (`util::safe_relative`, `valid_file_name`), размеры файлов и миров ограничены.
+pub mod edits;
 pub mod formats;
 pub mod pack;
 
@@ -108,6 +109,10 @@ pub struct WorldConfig {
     pub kit: Vec<KitItem>,
     /// «Играть» в карточке сборки — сразу в этот мир
     pub autostart: bool,
+    /// Правки автора поверх постройки (3D-предпросмотр): отдельный слой, исходник не меняется
+    pub edits: Vec<edits::EditGroup>,
+    /// Слой правок включён (выключен — постройка ставится как есть)
+    pub edits_on: bool,
 }
 
 impl Default for WorldConfig {
@@ -136,6 +141,8 @@ impl Default for WorldConfig {
             rules: BTreeMap::new(),
             kit: Vec::new(),
             autostart: true,
+            edits: Vec::new(),
+            edits_on: true,
         }
     }
 }
@@ -198,6 +205,7 @@ impl WorldConfig {
                 return Err(format!("Предмет «{}» задан неверно.", clean_text(&k.id, 60)));
             }
         }
+        edits::validate(&mut self.edits, clean_text)?;
         let kinds = ["", "world", "museum", "file", "ai"];
         one_of(&self.source.kind, &kinds, "источник карты")?;
         self.source.title = clean_text(&self.source.title, 80).replace('\n', " ");
@@ -219,7 +227,7 @@ fn root(dir: &Path) -> PathBuf {
 }
 
 pub fn read_config(dir: &Path) -> Option<WorldConfig> {
-    util::read_json::<WorldConfig>(&root(dir).join(CONFIG), 256 * 1024).ok().flatten()
+    util::read_json::<WorldConfig>(&root(dir).join(CONFIG), 4 * 1024 * 1024).ok().flatten()
 }
 
 fn pack_mc(dir: &Path) -> Res<(String, String)> {
@@ -506,6 +514,37 @@ fn missing_mods_warning(dir: &Path, st: &Structure) -> Option<String> {
     Some(format!("В постройке блоки {word} {list} — в сборке {} нет, игра заменит их воздухом.", if miss.len() == 1 { "его" } else { "их" }))
 }
 
+/// Блоки игры (`blockstates` клиентского JAR) и модов сборки (`assets/<ns>/blockstates` в их JAR) — для выбора
+/// блока в 3D-правках и проверки слоя. None — JAR игры не найден (тогда не проверяем).
+pub fn known_blocks(dir: &Path, minecraft_root: &Path, mc: &str) -> Option<BTreeSet<String>> {
+    if !util::valid_file_name(mc) {
+        return None;
+    }
+    let file = fs::File::open(minecraft_root.join("versions").join(mc).join(format!("{mc}.jar"))).ok()?;
+    let z = zip::ZipArchive::new(file).ok()?;
+    let mut out: BTreeSet<String> = z.file_names().filter_map(|n| n.strip_prefix("assets/minecraft/blockstates/")?.strip_suffix(".json")).map(|b| format!("minecraft:{b}")).collect();
+    if out.is_empty() {
+        return None;
+    }
+    if let Ok(rd) = fs::read_dir(dir.join("mods")) {
+        for e in rd.flatten().take(3000) {
+            if !e.file_type().is_ok_and(|t| t.is_file()) || !e.file_name().to_string_lossy().to_ascii_lowercase().ends_with(".jar") {
+                continue;
+            }
+            let Ok(file) = fs::File::open(e.path()) else { continue };
+            let Ok(z) = zip::ZipArchive::new(file) else { continue };
+            for name in z.file_names().take(200_000) {
+                let Some((ns, rest)) = name.strip_prefix("assets/").and_then(|r| r.split_once("/blockstates/")) else { continue };
+                if let Some(b) = rest.strip_suffix(".json").filter(|b| !b.contains('/') && !ns.contains('/')) {
+                    out.insert(format!("{ns}:{b}"));
+                }
+            }
+        }
+    }
+    out.retain(|b| !edits::banned(b) && formats::valid_state(b));
+    Some(out)
+}
+
 /// Точка появления внутри блока постройки (ноги или голова)? Тогда в игре игрока поднимет наверх — говорим автору.
 fn spawn_buried_warning(cfg: &WorldConfig, st: &Structure) -> Option<String> {
     let q = ((cfg.rotation / 90) % 4) as u8;
@@ -666,10 +705,17 @@ pub struct Preview {
     /// Мировые координаты начала области превью (для постройки — (0,0,0): интерфейс ставит её сам по place)
     pub origin: [i32; 3],
     pub size: [usize; 3],
+    /// kind = "blocks": блоки игры и модов сборки для 3D-правок (пусто — JAR игры не найден)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<String>,
 }
 
-pub fn preview(dir: &Path, kind: &str, world: Option<&str>, rotation: u16) -> Res<Preview> {
+pub fn preview(dir: &Path, minecraft_root: Option<&Path>, kind: &str, world: Option<&str>, rotation: u16) -> Res<Preview> {
     let (mc, _) = pack_mc(dir)?;
+    if kind == "blocks" {
+        let blocks = minecraft_root.and_then(|r| known_blocks(dir, r, &mc)).map(|b| b.into_iter().collect()).unwrap_or_default();
+        return Ok(Preview { vmuw: String::new(), origin: [0; 3], size: [0; 3], blocks });
+    }
     if kind == "world" {
         let p = save_dir(dir, world.unwrap_or_default())?;
         let bytes = crate::world_preview::build(&p, 128)?;
@@ -678,13 +724,13 @@ pub fn preview(dir: &Path, kind: &str, world: Option<&str>, rotation: u16) -> Re
         // VMUW: [6..12) — размер области, [12..18) — спавн внутри неё
         let (ax, ay, az) = (u16at(6), u16at(8), u16at(10));
         let origin = [x - u16at(12), y - u16at(14), z - u16at(16)];
-        return Ok(Preview { vmuw: library::base64(&bytes), origin, size: [ax as usize, ay as usize, az as usize] });
+        return Ok(Preview { vmuw: library::base64(&bytes), origin, size: [ax as usize, ay as usize, az as usize], blocks: Vec::new() });
     }
     let staged = dir.join(STAGED);
     let st = read_structure(&if staged.is_file() { staged } else { root(dir).join(SOURCE) })?;
     let st = formats::rotated(&st, ((rotation / 90) % 4) as u8);
     let bytes = formats::preview(&st, &mc)?;
-    Ok(Preview { vmuw: library::base64(&bytes), origin: [0; 3], size: [st.sx, st.sy, st.sz] })
+    Ok(Preview { vmuw: library::base64(&bytes), origin: [0; 3], size: [st.sx, st.sy, st.sz], blocks: Vec::new() })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -747,7 +793,7 @@ fn ensure_room(dir: &Path, need: u64) -> Res<()> {
     Ok(())
 }
 
-fn build_template(dir: &Path, cfg: &mut WorldConfig, mc: &str) -> Res<(u64, usize, Vec<String>)> {
+fn build_template(dir: &Path, cfg: &mut WorldConfig, mc: &str, known: Option<&BTreeSet<String>>) -> Res<(u64, usize, Vec<String>)> {
     let out_path = root(dir).join(TEMPLATE);
     let tmp = root(dir).join(".template.zip.tmp");
     fs::create_dir_all(root(dir)).map_err(|e| format!("Не создать папку Студии ({e})."))?;
@@ -781,17 +827,23 @@ fn build_template(dir: &Path, cfg: &mut WorldConfig, mc: &str) -> Res<(u64, usiz
             let w = dp.warnings.clone();
             (dp, w)
         } else {
-            let st = read_structure(&root(dir).join(SOURCE))?;
+            let source = read_structure(&root(dir).join(SOURCE))?;
+            // слой правок — поверх исходника; предметы сундуков — в формате версии, которую прочтёт игра
+            let target = pack::data_version(mc).0;
+            let item_dv = if source.data_version > 0 { source.data_version.min(target) } else { target };
+            let (st, edit_warnings) = edits::apply(&source, &cfg.edits, cfg.edits_on, item_dv, known);
+            let st: &Structure = &st;
             if cfg.seed.trim().is_empty() {
                 // Один сид на всех игроков: рельеф вокруг постройки у всех одинаковый.
                 cfg.seed = pack::seed_of("").to_string();
             }
-            let dp = pack::datapack(cfg, mc, Some(&st))?;
+            let dp = pack::datapack(cfg, mc, Some(st))?;
             zip.start_file("level.dat", zip_opts("level.dat")).map_err(|e| e.to_string())?;
             zip.write_all(&pack::new_level(cfg, mc, pack::seed_of(&cfg.seed))).map_err(|e| e.to_string())?;
             let mut w = dp.warnings.clone();
-            w.extend(spawn_buried_warning(cfg, &st));
-            w.extend(missing_mods_warning(dir, &st));
+            w.extend(edit_warnings);
+            w.extend(spawn_buried_warning(cfg, st));
+            w.extend(missing_mods_warning(dir, st));
             (dp, w)
         };
         for (rel, bytes) in &dp.files {
@@ -815,7 +867,12 @@ fn build_template(dir: &Path, cfg: &mut WorldConfig, mc: &str) -> Res<(u64, usiz
     }
 }
 
-pub fn save(dir: &Path, mut cfg: WorldConfig) -> Res<SaveReport> {
+pub fn save(dir: &Path, cfg: WorldConfig) -> Res<SaveReport> {
+    save_with(dir, cfg, None)
+}
+
+/// Сохранение; `minecraft_root` — папка игры лаунчера: по ней правки сверяются с блоками игры и модов.
+pub fn save_with(dir: &Path, mut cfg: WorldConfig, minecraft_root: Option<&Path>) -> Res<SaveReport> {
     let (mc, _) = pack_mc(dir)?;
     cfg.validate()?;
     if cfg.source.kind.is_empty() {
@@ -841,7 +898,8 @@ pub fn save(dir: &Path, mut cfg: WorldConfig) -> Res<SaveReport> {
     }
     let prev = read_config(dir);
     cfg.version = prev.as_ref().map(|p| p.version).unwrap_or(0) + 1;
-    let (bytes, parts, warnings) = build_template(dir, &mut cfg, &mc)?;
+    let known = if cfg.mode == "structure" && cfg.edits_on && cfg.edits.iter().any(|g| g.on && !g.ops.is_empty()) { minecraft_root.and_then(|r| known_blocks(dir, r, &mc)) } else { None };
+    let (bytes, parts, warnings) = build_template(dir, &mut cfg, &mc, known.as_ref())?;
     util::write_json(&root(dir).join(CONFIG), &cfg)?;
     changed.push(format!("{DIR}/{CONFIG} — настройки мира, версия карты {}", cfg.version));
     changed.push(format!("{DIR}/{TEMPLATE} — стартовый мир ({} КБ)", bytes / 1024));
@@ -1040,8 +1098,8 @@ pub async fn studio_world_pick(core: CoreState<'_>, slug: String, kind: String, 
 pub async fn studio_world_preview(core: CoreState<'_>, slug: String, kind: String, world: Option<String>, rotation: Option<u16>) -> Res<Preview> {
     let core = core.inner().clone();
     blocking(move || {
-        let (dir, _) = dir_of(&core, &slug)?;
-        preview(&dir, &kind, world.as_deref(), rotation.unwrap_or(0))
+        let (dir, layout) = dir_of(&core, &slug)?;
+        preview(&dir, Some(&layout.minecraft), &kind, world.as_deref(), rotation.unwrap_or(0))
     })
     .await
 }
@@ -1050,8 +1108,8 @@ pub async fn studio_world_preview(core: CoreState<'_>, slug: String, kind: Strin
 pub async fn studio_world_save(core: CoreState<'_>, slug: String, config: WorldConfig) -> Res<SaveReport> {
     let core = core.inner().clone();
     blocking(move || {
-        let (dir, _) = dir_of(&core, &slug)?;
-        save(&dir, config)
+        let (dir, layout) = dir_of(&core, &slug)?;
+        save_with(&dir, config, Some(&layout.minecraft))
     })
     .await
 }
@@ -1411,8 +1469,15 @@ mod tests {
             seed: std::env::var("VORDA_STUDIO_DEMO_SEED").unwrap_or_default(),
             structures: std::env::var("VORDA_STUDIO_DEMO_STRUCTURES").map(|v| v != "0").unwrap_or(true),
             kit: vec![KitItem { id: "minecraft:lantern".into(), count: 1 }, KitItem { id: "minecraft:bread".into(), count: 8 }],
+            // VORDA_STUDIO_DEMO_EDITS — JSON слоя правок (config.edits из панели)
+            edits: std::env::var("VORDA_STUDIO_DEMO_EDITS").ok().map(|p| serde_json::from_str(&fs::read_to_string(p).unwrap()).unwrap()).unwrap_or_default(),
             ..Default::default()
         };
+        // VORDA_STUDIO_DEMO_VMUW — куда положить превью постройки (VMUW) для мока панели
+        if let Ok(v) = std::env::var("VORDA_STUDIO_DEMO_VMUW") {
+            let st = read_structure(&dir.join(STAGED)).unwrap();
+            fs::write(v, formats::preview(&st, &mc).unwrap()).unwrap();
+        }
         let r = save(dir, cfg).unwrap();
         let p = prepare(dir, None).unwrap();
         let to = Path::new(&out).join(&p.world);

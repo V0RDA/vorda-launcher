@@ -45,6 +45,7 @@
   }
 
   $effect(() => {
+    void c.rev;
     void text;
     void group;
     void mod;
@@ -164,7 +165,7 @@
           </div>
         </div>
       {:else}
-        <p class="empty">{busy ? 'Читаю рецепты…' : 'Ничего не нашлось.'}</p>
+        <p class="empty">{busy ? 'Читаю рецепты…' : c.progress ? 'В прочитанных модах не нашлось — читаю остальные…' : 'Ничего не нашлось.'}</p>
       {/each}
       {#if rows.length < total}
         <button class="btn sm ghost more" disabled={busy} onclick={() => load(true)}>Ещё {Math.min(40, total - rows.length)} из {total - rows.length}</button>

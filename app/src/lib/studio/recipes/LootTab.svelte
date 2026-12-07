@@ -29,6 +29,7 @@
     }
   }
   $effect(() => {
+    void c.rev;
     void text;
     void kind;
     const t = setTimeout(() => load(), 200);
@@ -105,7 +106,7 @@
           {#if editedTables.has(l.id)}<i class="mark" title="Есть правки"></i>{/if}
         </button>
       {:else}
-        <p class="empty small muted">Ничего не нашлось.</p>
+        <p class="empty small muted">{c.progress ? 'В прочитанных модах не нашлось — читаю остальные…' : 'Ничего не нашлось.'}</p>
       {/each}
       {#if rows.length < total}<button class="btn sm ghost more" onclick={() => load(true)}>Ещё</button>{/if}
     </div>

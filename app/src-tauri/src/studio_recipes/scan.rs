@@ -1,6 +1,6 @@
 //! Обход корней: JAR модов и клиента, zip и папки датапаков, `kubejs/data`. Только чтение, с ограничениями размера.
 use super::data::*;
-use super::read::Reader;
+use super::read::{self, Reader};
 use serde_json::Value;
 use std::fs;
 use std::io::Read;
@@ -9,20 +9,53 @@ use std::path::Path;
 const MAX_FILE: u64 = 4 << 20;
 const MAX_ENTRIES: usize = 200_000;
 
-/// Читает корень в `reader`. `skip` — пути, которые писала сама Студия (их видно как «изменения», а не как данные сборки).
-pub fn read_root(r: &mut Reader, root: u16, path: &Path, jar: bool, skip: &dyn Fn(&str) -> bool) -> Result<(), String> {
+/// Что Студии нужно из одного корня: имена моделей и текстур (без чтения) и тексты данных — в порядке файлов
+/// в архиве. Не зависит от других модов, поэтому корни читаются параллельно и кэшируются на диске по одному.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Extract {
+    pub notes: Vec<String>,
+    pub files: Vec<(String, String)>,
+    /// JAR не открылся (битый архив)
+    pub failed: bool,
+}
+
+/// Разбирает корень. `skip` — пути, которые писала сама Студия (их видно как «изменения», а не как данные сборки).
+pub fn extract(path: &Path, jar: bool, legacy: bool, skip: &dyn Fn(&str) -> bool) -> Extract {
+    let mut x = Extract::default();
     if jar {
-        let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| format!("{}: {e}", path.display()))?;
-        read_zip(r, root, &mut zip, skip, false);
-        return Ok(());
+        let zip = fs::File::open(path).ok().and_then(|f| zip::ZipArchive::new(std::io::BufReader::new(f)).ok());
+        match zip {
+            Some(mut zip) => read_zip(&mut x, &mut zip, legacy, skip, false),
+            None => x.failed = true,
+        }
+        return x;
     }
     for top in ["data", "assets"] {
         let dir = path.join(top);
         if dir.is_dir() {
-            walk(r, root, &dir, top, skip, 0);
+            walk(&mut x, &dir, top, legacy, skip, 0);
         }
     }
+    x
+}
+
+/// Отдаёт разобранное в `reader` (тот же порядок, что при чтении архива подряд).
+pub fn replay(r: &mut Reader, root: u16, x: &Extract) {
+    for n in &x.notes {
+        r.note(root, n);
+    }
+    for (name, text) in &x.files {
+        r.add(root, name, text);
+    }
+}
+
+/// Читает корень сразу в `reader` (тесты и разовые чтения).
+pub fn read_root(r: &mut Reader, root: u16, path: &Path, jar: bool, skip: &dyn Fn(&str) -> bool) -> Result<(), String> {
+    let x = extract(path, jar, r.legacy(), skip);
+    if x.failed {
+        return Err(format!("{}: архив не читается", path.display()));
+    }
+    replay(r, root, &x);
     Ok(())
 }
 
@@ -30,7 +63,7 @@ pub fn read_root(r: &mut Reader, root: u16, path: &Path, jar: bool, skip: &dyn F
 /// и переводы. Из вложенных берём только данные и языки (не модели и текстуры — иконки читаются из внешних JAR).
 const NESTED_MAX: u64 = 16 << 20;
 
-fn read_zip<R: Read + std::io::Seek>(r: &mut Reader, root: u16, zip: &mut zip::ZipArchive<R>, skip: &dyn Fn(&str) -> bool, nested: bool) {
+fn read_zip<R: Read + std::io::Seek>(x: &mut Extract, zip: &mut zip::ZipArchive<R>, legacy: bool, skip: &dyn Fn(&str) -> bool, nested: bool) {
     let names: Vec<String> = zip.file_names().take(MAX_ENTRIES).map(str::to_string).collect();
     for name in names {
         if name.ends_with('/') {
@@ -44,7 +77,7 @@ fn read_zip<R: Read + std::io::Seek>(r: &mut Reader, root: u16, zip: &mut zip::Z
             let mut bytes = Vec::with_capacity(f.size() as usize);
             if f.read_to_end(&mut bytes).is_ok() {
                 if let Ok(mut inner) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) {
-                    read_zip(r, root, &mut inner, skip, true);
+                    read_zip(x, &mut inner, legacy, skip, true);
                 }
             }
             continue;
@@ -54,10 +87,10 @@ fn read_zip<R: Read + std::io::Seek>(r: &mut Reader, root: u16, zip: &mut zip::Z
             if !name.starts_with("data/") && !name.ends_with("/lang/ru_ru.json") && !name.ends_with("/lang/en_us.json") {
                 continue;
             }
-        } else {
-            r.note(root, &name);
+        } else if read::noteworthy(&name) {
+            x.notes.push(name.clone());
         }
-        if !r.wants(&name) || skip(&name) {
+        if !read::wants(&name, legacy) || skip(&name) {
             continue;
         }
         let Ok(mut f) = zip.by_name(&name) else { continue };
@@ -66,12 +99,12 @@ fn read_zip<R: Read + std::io::Seek>(r: &mut Reader, root: u16, zip: &mut zip::Z
         }
         let mut bytes = Vec::with_capacity(f.size() as usize);
         if f.read_to_end(&mut bytes).is_ok() {
-            r.add(root, &name, &String::from_utf8_lossy(&bytes));
+            x.files.push((name, String::from_utf8_lossy(&bytes).into_owned()));
         }
     }
 }
 
-fn walk(r: &mut Reader, root: u16, dir: &Path, rel: &str, skip: &dyn Fn(&str) -> bool, depth: u32) {
+fn walk(x: &mut Extract, dir: &Path, rel: &str, legacy: bool, skip: &dyn Fn(&str) -> bool, depth: u32) {
     if depth > 16 {
         return;
     }
@@ -84,12 +117,14 @@ fn walk(r: &mut Reader, root: u16, dir: &Path, rel: &str, skip: &dyn Fn(&str) ->
         let name = e.file_name().to_string_lossy().into_owned();
         let child = format!("{rel}/{name}");
         if meta.is_dir() {
-            walk(r, root, &e.path(), &child, skip, depth + 1);
+            walk(x, &e.path(), &child, legacy, skip, depth + 1);
         } else if meta.is_file() {
-            r.note(root, &child);
-            if r.wants(&child) && !skip(&child) && meta.len() <= MAX_FILE {
+            if read::noteworthy(&child) {
+                x.notes.push(child.clone());
+            }
+            if read::wants(&child, legacy) && !skip(&child) && meta.len() <= MAX_FILE {
                 if let Ok(bytes) = fs::read(e.path()) {
-                    r.add(root, &child, &String::from_utf8_lossy(&bytes));
+                    x.files.push((child, String::from_utf8_lossy(&bytes).into_owned()));
                 }
             }
         }

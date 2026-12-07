@@ -24,6 +24,7 @@
     }
   }
   $effect(() => {
+    void c.rev;
     void prof;
     if (ok) void load();
   });

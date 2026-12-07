@@ -49,6 +49,7 @@
   }
 
   $effect(() => {
+    void c.rev;
     void text;
     void mod;
     const t = setTimeout(search, 180);

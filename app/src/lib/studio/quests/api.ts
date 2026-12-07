@@ -27,8 +27,10 @@ const tauri = {
   draft: (slug: string, o: DraftOptions) => invoke<Chapter>('studio_quests_draft', { slug, namespace: o.namespace, title: o.title, size: o.size, rewards: o.rewards, russian: o.russian }),
   advSave: (slug: string, model: AdvModel, target: string) => invoke<AdvSaveResult>('studio_quests_adv_save', { slug, model, target }),
   registry: (slug: string) => invoke<Registry>('studio_quests_registry', { slug }),
-  /** Своя картинка PNG → текстура `vorda_studio:textures/icons/….png` в сборке */
-  iconPut: (slug: string, title: string, png: Uint8Array) => invoke<{ texture: string; place: string }>('studio_quests_icon_put', { slug, title, png: Array.from(png) }),
+  /** Своя картинка PNG → текстура `vorda_studio:textures/studio/….png` в сборке.
+   *  kind: icon — квадрат 16–512; image — картинка на холсте главы (любая форма); tile — плитка фона книги. */
+  iconPut: (slug: string, title: string, png: Uint8Array, kind: 'icon' | 'image' | 'tile' = 'icon') =>
+    invoke<{ texture: string; place: string }>('studio_quests_icon_put', { slug, title, png: Array.from(png), kind }),
 };
 
 export type QuestsApi = typeof tauri;
@@ -49,6 +51,9 @@ export function iconOf(id: string): string | null | undefined {
   return pending.has(k) ? undefined : cache.get(k);
 }
 
+/** Текстура из сборки для холста (картинка главы, фигура FTB, фон темы): `ns:item/x` или `ns:textures/x.png`. */
+export const texId = (path: string) => `tex:${path}`;
+
 /** Своя картинка только что записана — сбросить её из кэша, чтобы перечитать. */
 export function forgetIcon(id: string): void {
   cache.delete(id);
@@ -59,7 +64,7 @@ export function wantIcons(slug: string, ids: Iterable<string>, done: () => void)
   let any = false;
   for (const raw of ids) {
     const id = raw.replace(/^#/, '');
-    if (!cache.has(id) && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id)) {
+    if (!cache.has(id) && /^(tex:)?[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id)) {
       queue.add(id);
       pending.add(id);
       any = true;

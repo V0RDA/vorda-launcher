@@ -22,6 +22,7 @@
     }
   }
   $effect(() => {
+    void c.rev;
     void cat;
     void text;
     const t = setTimeout(load, 200);

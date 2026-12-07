@@ -53,7 +53,7 @@
 
 <section class="lob" aria-label="Твоё пати">
   <div class="hero">
-    <div class="bg" aria-hidden="true">{#if cover}<img src={cover} alt="" />{:else}<GenCover name={p.target.name} loader="" compact />{/if}</div>
+    <div class="bg" aria-hidden="true">{#if cover}<img src={cover} alt="" onerror={() => packCovers.failed(cover)} />{:else}<GenCover name={p.target.name} loader="" compact />{/if}</div>
     <span class="ic"><Icon name="party" size={22} /></span>
     <div class="lt">
       <span class="lbl">Твоё пати</span>

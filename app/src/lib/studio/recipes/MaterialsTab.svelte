@@ -103,7 +103,11 @@
         {/if}
       </div>
     {:else}
-      <div class="none"><Icon name="check" size={22} /><b>Повторов нет</b><span class="muted small">Каждый материал есть только в одном моде.</span></div>
+      {#if c.progress}
+        <div class="none"><Icon name="loader" size={22} /><b>Посчитаю, когда дочитаю моды</b><span class="muted small">Чтобы найти один материал в разных модах, нужна вся сборка.</span></div>
+      {:else}
+        <div class="none"><Icon name="check" size={22} /><b>Повторов нет</b><span class="muted small">Каждый материал есть только в одном моде.</span></div>
+      {/if}
     {/each}
   </div>
 

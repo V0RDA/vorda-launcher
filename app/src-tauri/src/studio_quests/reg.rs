@@ -11,7 +11,7 @@ use super::snbt::{Node, Val};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Версия формата справочника (кэш на диске сборки сбрасывается при смене).
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Default)]
 pub struct Collector {
@@ -24,6 +24,14 @@ pub struct Collector {
     biomes: BTreeSet<String>,
     biome_tags: BTreeSet<String>,
     dimensions: BTreeSet<String>,
+    /// Предметы с моделью `assets/<ns>/models/item/<p>.json` и блоки с состоянием `assets/<ns>/blockstates/<p>.json`.
+    /// Ключа в lang мало: моды оставляют строки и модели для вещей, которые не регистрируют
+    /// (Another Furniture 3.0.2: навесы — lang, модель и тег есть, состояние блока лежит в `blockstates/unused/`).
+    item_models: HashSet<String>,
+    blockstates: HashSet<String>,
+    /// Пространства имён, где есть хоть одна модель предмета: только их и можно так проверять
+    /// (KubeJS и моды с моделями «на лету» файлов не кладут).
+    model_ns: HashSet<String>,
     /// Пространство имён → название мода (для фильтра «по моду»).
     pub mods: BTreeMap<String, String>,
     pub files: usize,
@@ -76,8 +84,57 @@ impl Collector {
             || rest.starts_with("dimension/")
     }
 
+    /// Файл, от которого важен только путь (модель предмета, состояние блока): содержимое не читается.
+    pub fn marks(path: &str) -> bool {
+        Self::model_of(path).is_some()
+    }
+
+    fn model_of(path: &str) -> Option<(bool, String, String)> {
+        let (top, ns, rest) = split(path)?;
+        if top != "assets" {
+            return None;
+        }
+        let (item, p) = match rest.strip_prefix("models/item/") {
+            Some(p) => (true, p),
+            None => (false, rest.strip_prefix("blockstates/")?),
+        };
+        let p = p.strip_suffix(".json").filter(|p| !p.is_empty())?;
+        Some((item, ns.to_string(), format!("{ns}:{p}")))
+    }
+
+    /// Отметить модель предмета или состояние блока по пути.
+    pub fn mark(&mut self, path: &str) {
+        let Some((item, ns, id)) = Self::model_of(path) else {
+            return;
+        };
+        if item {
+            self.model_ns.insert(ns);
+            self.item_models.insert(id);
+        } else {
+            self.blockstates.insert(id);
+        }
+    }
+
+    /// Предмет правда есть в игре: у мода с моделями — есть модель предмета, а у предмета-блока
+    /// (в lang только `block.*`) — ещё и состояние блока.
+    fn registered(&self, id: &str) -> bool {
+        let (ns, p) = id.split_once(':').unwrap_or(("minecraft", id));
+        if !self.model_ns.contains(ns) {
+            return true;
+        }
+        if !self.item_models.contains(id) {
+            return false;
+        }
+        let item_key = format!("item.{ns}.{p}");
+        self.en.contains_key(&item_key) || self.ru.contains_key(&item_key) || self.blockstates.contains(id)
+    }
+
     /// Файл из JAR или папки. Для достижений и таблиц важен только путь, содержимое разбирается лишь у достижений и языков.
     pub fn add(&mut self, path: &str, text: &str) {
+        if Self::marks(path) {
+            self.mark(path);
+            return;
+        }
         let Some((top, ns, rest)) = split(path) else {
             return;
         };
@@ -156,7 +213,7 @@ impl Collector {
         keys.sort();
         for k in keys {
             let Some(id) = item_key(k) else { continue };
-            if !seen.insert(id.clone()) {
+            if !seen.insert(id.clone()) || !self.registered(&id) {
                 continue;
             }
             let (ru, en) = (self.item_lang(&id, true), self.item_lang(&id, false));
@@ -552,6 +609,27 @@ mod tests {
         let items: Vec<Vec<String>> = r.list_at("items").iter().map(|i| i.items().iter().map(|x| x.as_str().unwrap().to_string()).collect()).collect();
         assert!(items.contains(&vec!["minecraft:stone".into(), "Камень".into(), "Stone".into()]), "{items:?}");
         assert!(items.contains(&vec!["farmersdelight:tomato".into(), "Помидор".into(), "Tomato".into()]));
+    }
+
+    #[test]
+    fn items_need_model_and_blockstate() {
+        let mut c = Collector::new();
+        c.add("assets/another_furniture/lang/en_us.json", r#"{"block.another_furniture.oak_chair":"Oak Chair","block.another_furniture.light_blue_awning":"Light Blue Awning","item.another_furniture.furniture_hammer":"Hammer","item.another_furniture.ghost":"Ghost"}"#);
+        for p in ["models/item/oak_chair.json", "models/item/light_blue_awning.json", "models/item/furniture_hammer.json", "blockstates/oak_chair.json", "blockstates/unused/light_blue_awning.json"] {
+            assert!(Collector::marks(&format!("assets/another_furniture/{p}")));
+            c.add(&format!("assets/another_furniture/{p}"), "");
+        }
+        // мод без моделей в файлах (KubeJS) — не проверяется
+        c.add("assets/kubejs/lang/en_us.json", r#"{"item.kubejs.coin":"Coin"}"#);
+        let r = c.finish();
+        let ids: Vec<String> = r.list_at("items").iter().map(|i| i.items()[0].as_str().unwrap().to_string()).collect();
+        assert!(ids.contains(&"another_furniture:oak_chair".to_string()), "{ids:?}");
+        assert!(ids.contains(&"another_furniture:furniture_hammer".to_string()));
+        assert!(!ids.contains(&"another_furniture:light_blue_awning".to_string()), "навес без состояния блока не зарегистрирован");
+        assert!(!ids.contains(&"another_furniture:ghost".to_string()), "предмет без модели");
+        assert!(ids.contains(&"kubejs:coin".to_string()));
+        assert!(!Collector::marks("assets/x/models/block/a.json"));
+        assert!(!Collector::marks("data/x/models/item/a.json"));
     }
 
     #[test]

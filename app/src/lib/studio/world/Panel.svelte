@@ -9,10 +9,12 @@
   import type { StudioPanelProps } from '../modules';
   import { api, fileBase64, nameOf, type Preview } from './api';
   import { fullId, loadRecent, plainName, pushRecent, saveRecent } from './items';
+  import BuilderCard from './BuilderCard.svelte';
   import KitPicker from './KitPicker.svelte';
   import Slot from './Slot.svelte';
   import { facing, footprint, liftStructure, mb, moveStructure, norm, problems, rotateStructure, surfaceAt, topMap, type TopMap } from './map';
   import MapView from './MapView.svelte';
+  import { PRESETS, presetFile, type Preset } from './presets';
   import View3d from './View3d.svelte';
   import { DEFAULT_CONFIG, RULES, type PlayPrep, type SaveReport, type SourceKind, type WorldConfig, type WorldState } from './types';
 
@@ -147,6 +149,21 @@
     void pick(kind, f.name, f);
   }
 
+  // Заготовка ИИ-строителя — тот же путь, что и файл с диска: превью, место, спавн, «Играть»
+  async function pickPreset(p: Preset) {
+    busy = 'pick';
+    error = '';
+    try {
+      const f = await presetFile(p);
+      busy = '';
+      await pick('ai', f.name, f);
+    } catch (e) {
+      error = (e as Error).message;
+      busy = '';
+    }
+  }
+  let howTo = $state<'' | 'block' | 'we' | 'lite'>('');
+
   async function save(): Promise<boolean> {
     if (issues.length) {
       error = issues[0];
@@ -257,7 +274,81 @@
       </div>
       {#if cfg.source.kind}<button class="btn sm ghost" onclick={() => (picking = false)}>Назад</button>{/if}
     </header>
+    {#if !cfg.source.kind}
+      <!-- Пустое состояние: как сделать свою карту -->
+      <ol class="steps" aria-label="Как сделать свою карту">
+        <li>
+          <img src="/studio/world/preset-mill.jpg" alt="Кадр сцены ИИ-строителя: мельница ночью в тумане" loading="lazy" />
+          <b><span class="n">1</span>Возьми постройку</b>
+          <span class="muted tiny">Заготовку ИИ-строителя, свой файл, снимок из игры или готовый мир — ниже.</span>
+        </li>
+        <li>
+          <img src="/studio/world/step-map.jpg" alt="Карта панели: постройка сверху и точка появления игрока" loading="lazy" />
+          <b><span class="n">2</span>Поставь её и выбери спавн</b>
+          <span class="muted tiny">Карта сверху и 3D покажут, где стоит постройка и куда смотрит игрок.</span>
+        </li>
+        <li>
+          <img src="/studio/world/step-play.jpg" alt="Кадр из игры: мельница и пшеничное поле со спавна" loading="lazy" />
+          <b><span class="n">3</span>Нажми «Играть»</b>
+          <span class="muted tiny">Студия создаст мир, игра откроется сразу в нём. Игроки сборки получат его копию.</span>
+        </li>
+      </ol>
+    {/if}
     <div class="src">
+      <section class="card ai">
+        <h4><Icon name="wand" size={16} />Построить с ИИ-строителем</h4>
+        <p class="muted small">Строитель собирает сцену — постройку, рельеф и детали. Посмотришь превью и поставишь её в мир.</p>
+        <BuilderCard mc={st.mc} disabled={busy !== '' || !st.supportsStructure} onfile={(f) => pick('ai', f.name, f)} />
+        <span class="muted tiny">Готовые сцены — без ожидания:</span>
+        <div class="presets">
+          {#each PRESETS as p (p.id)}
+            <button class="preset" disabled={busy !== '' || !st.supportsStructure} title={st.supportsStructure ? '' : 'Постройки в новом мире работают с Minecraft 1.19'} onclick={() => pickPreset(p)}>
+              <img src={p.image} alt="" loading="lazy" />
+              <span class="pt"><b>{p.title}</b><small class="muted">{p.about}</small><small class="mono muted">{sizeText(p.size)}</small></span>
+            </button>
+          {/each}
+        </div>
+        <p class="muted tiny">Есть файл от строителя (.zip или .nbt)? Приложи его:</p>
+        <label class="drop slim" class:off={!st.supportsStructure}>
+          <span>Приложить результат строителя</span>
+          <input type="file" class="sr" accept=".zip,.nbt" disabled={busy !== '' || !st.supportsStructure} onchange={(e) => onFile('ai', e)} />
+        </label>
+      </section>
+      <section class="card">
+        <h4><Icon name="upload" size={16} />Файл постройки</h4>
+        <p class="muted small">.nbt (блок структуры), .schem (WorldEdit), .litematic (Litematica) — до 32 МБ.</p>
+        <label class="drop" class:off={!st.supportsStructure}>
+          <span>Выбрать файл</span>
+          <input type="file" class="sr" accept=".nbt,.schem,.schematic,.litematic" disabled={busy !== '' || !st.supportsStructure} onchange={(e) => onFile('file', e)} />
+        </label>
+        <div class="how">
+          <span class="muted tiny">Как получить файл из своей постройки:</span>
+          <div class="seg" role="tablist">
+            <button role="tab" aria-selected={howTo === 'block'} class:on={howTo === 'block'} onclick={() => (howTo = howTo === 'block' ? '' : 'block')}>Блок структуры</button>
+            <button role="tab" aria-selected={howTo === 'we'} class:on={howTo === 'we'} onclick={() => (howTo = howTo === 'we' ? '' : 'we')}>WorldEdit</button>
+            <button role="tab" aria-selected={howTo === 'lite'} class:on={howTo === 'lite'} onclick={() => (howTo = howTo === 'lite' ? '' : 'lite')}>Litematica</button>
+          </div>
+          {#if howTo === 'block'}
+            <ol class="tiny">
+              <li>В мире с читами: <code>/give @s structure_block</code>, поставь блок у угла постройки.</li>
+              <li>Режим «Сохранение», имя (например, <code>dom</code>), размер — до 48 по каждой стороне.</li>
+              <li>«Сохранить». Файл: <code>saves/&lt;мир&gt;/generated/minecraft/structures/dom.nbt</code>.</li>
+            </ol>
+          {:else if howTo === 'we'}
+            <ol class="tiny">
+              <li>Встань в углу и введи <code>//pos1</code>, в противоположном — <code>//pos2</code>.</li>
+              <li><code>//copy</code>, затем <code>//schem save dom</code>.</li>
+              <li>Файл: <code>config/worldedit/schematics/dom.schem</code> — без ограничения 48 блоков.</li>
+            </ol>
+          {:else if howTo === 'lite'}
+            <ol class="tiny">
+              <li>Палкой (инструмент Litematica) в режиме выделения отметь два угла постройки.</li>
+              <li>Меню Litematica (клавиша M) → сохранение схемы (Save Schematic), имя.</li>
+              <li>Файл: <code>schematics/&lt;имя&gt;.litematic</code> в папке сборки.</li>
+            </ol>
+          {/if}
+        </div>
+      </section>
       <section class="card">
         <h4><Icon name="worlds" size={16} />Свой мир</h4>
         <p class="muted small">Готовая карта из этой сборки. У игрока появится её копия — без твоего инвентаря.</p>
@@ -281,25 +372,9 @@
               <span class="tx">{b.title}</span><small class="mono">{sizeText(b.size)}</small>
             </button>
           {:else}
-            <p class="muted small">Снимков пока нет.</p>
+            <p class="muted small">Снимков пока нет. В игре со сборкой VORDA нажми O, выдели постройку и сохрани — снимок появится здесь.</p>
           {/each}
         </div>
-      </section>
-      <section class="card">
-        <h4><Icon name="upload" size={16} />Файл</h4>
-        <p class="muted small">.nbt (блок структуры), .schem (WorldEdit), .litematic (Litematica) — до 32 МБ.</p>
-        <label class="drop" class:off={!st.supportsStructure}>
-          <span>Выбрать файл</span>
-          <input type="file" class="sr" accept=".nbt,.schem,.schematic,.litematic" disabled={busy !== '' || !st.supportsStructure} onchange={(e) => onFile('file', e)} />
-        </label>
-      </section>
-      <section class="card">
-        <h4><Icon name="wand" size={16} />ИИ-строитель</h4>
-        <p class="muted small">Датапак .zip или структура .nbt, которые отдал строитель карт.</p>
-        <label class="drop" class:off={!st.supportsStructure}>
-          <span>Выбрать результат</span>
-          <input type="file" class="sr" accept=".zip,.nbt" disabled={busy !== '' || !st.supportsStructure} onchange={(e) => onFile('ai', e)} />
-        </label>
       </section>
     </div>
     {#if busy === 'pick'}<p class="muted">Читаю карту…</p>{/if}
@@ -547,13 +622,122 @@
   }
   .src {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
-  @media (max-width: 1100px) {
-    .src {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+  @media (max-width: 760px) {
+    .src,
+    .steps {
+      grid-template-columns: minmax(0, 1fr);
     }
+  }
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .steps li {
+    display: grid;
+    gap: 5px;
+    align-content: start;
+  }
+  .steps img {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--fill);
+  }
+  .steps b {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    font-size: 13.5px;
+  }
+  .steps .n {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--fill-2);
+    font-size: 11.5px;
+  }
+  .presets {
+    display: grid;
+    gap: 6px;
+  }
+  .preset {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 6px;
+    border-radius: 10px;
+    background: var(--fill);
+    text-align: left;
+    border: 1px solid transparent;
+  }
+  .preset:hover:not(:disabled) {
+    background: var(--fill-2);
+    border-color: var(--line-2);
+  }
+  .preset:disabled {
+    opacity: 0.5;
+  }
+  .preset img {
+    width: 128px;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border-radius: 7px;
+    flex: none;
+  }
+  .preset .pt {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    font-size: 13px;
+  }
+  .preset small {
+    font-size: 11.5px;
+  }
+  .drop.slim {
+    height: 44px;
+  }
+  .how {
+    display: grid;
+    gap: 6px;
+  }
+  .how ol {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 3px;
+  }
+  .how code {
+    font-size: 11px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--fill-2);
+    word-break: break-all;
+  }
+  .how .seg {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .how .seg button {
+    padding: 4px 9px;
+    border-radius: 8px;
+    font-size: 12px;
+    background: var(--fill);
+  }
+  .how .seg button.on {
+    background: var(--fill-2);
+    color: var(--ink);
   }
   .src h4 {
     display: flex;

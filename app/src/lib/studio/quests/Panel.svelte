@@ -11,6 +11,8 @@
   import { api } from './api';
   import { toBody } from './toBody';
   import Canvas from './Canvas.svelte';
+  import DecorPanel from './DecorPanel.svelte';
+  import { canDecorate, imagesOf, THEME_KEYS } from './decor';
   import DraftDialog from './DraftDialog.svelte';
   import Inspector from './Inspector.svelte';
   import ItemIcon from './ItemIcon.svelte';
@@ -52,6 +54,15 @@
   let draftOpen = $state(false);
   let confirmUndo = $state(false);
   let iconPick = $state(false);
+  /** режим холста: квесты или оформление (картинки главы, фон, цвета) */
+  let view = $state<'quests' | 'decor'>('quests');
+  let imageSel = $state<number | null>(null);
+  /** своя тема FTB Quests (ключ → значение) и как она лежит на диске */
+  let theme = $state<Record<string, string>>({});
+  let themeBase = $state<Record<string, string>>({});
+  const themeKey = (t: Record<string, string>) => JSON.stringify(THEME_KEYS.map((k) => t[k] ?? ''));
+  const themeEdited = $derived(themeKey(theme) !== themeKey(themeBase));
+  const decorOk = $derived(canDecorate(book) && !!res?.theme);
   let names = $state<Record<string, string>>({});
   /** справочник сборки по-русски (мобы, достижения, биомы…) — грузится фоном */
   let reg = $state.raw<Reg | null>(null);
@@ -66,10 +77,12 @@
   const chIndex = $derived(book ? book.chapters.findIndex((c) => c.id === chId) : -1);
   const chapter = $derived<Chapter | null>(book && chIndex >= 0 ? book.chapters[chIndex] : null);
   const qIndex = $derived(chapter && selected ? chapter.quests.findIndex((q) => q.id === selected) : -1);
-  const issues = $derived<Issue[]>(book ? checkBook(book, res?.namespaces ?? null, allNames) : []);
+  // предметы, которые правда есть в сборке (модель и состояние блока в JAR включённых модов)
+  const known = $derived(reg && reg.items.length ? new Set(reg.items.map((e) => e.id)) : null);
+  const issues = $derived<Issue[]>(book ? checkBook(book, res?.namespaces ?? null, allNames, known) : []);
   const marks = $derived(questMarks(issues));
   const errors = $derived(issues.filter((i) => i.level === 'error').length);
-  const edits = $derived(book && base ? changeCount(base, book) : 0);
+  const edits = $derived((book && base ? changeCount(base, book) : 0) + (themeEdited ? 1 : 0));
   const groups = $derived.by(() => {
     if (!book) return [];
     const out: { id: string; title: string; chapters: Chapter[] }[] = book.groups.map((g) => ({ id: g.id, title: g.shown ?? g.title, chapters: [] as Chapter[] }));
@@ -103,6 +116,10 @@
       res = r;
       book = r.book ? clone(r.book) : null;
       base = r.book ? clone(r.book) : null;
+      theme = { ...(r.theme?.values ?? {}) };
+      themeBase = { ...theme };
+      if (book && !canDecorate(book)) view = 'quests';
+      imageSel = null;
       adv = clone(r.adv);
       if (book && !book.chapters.some((c) => c.id === chId)) chId = [...book.chapters].sort((a, b) => a.order - b.order)[0]?.id ?? '';
       if (selected && !book?.chapters.some((c) => c.quests.some((q) => q.id === selected))) selected = null;
@@ -140,6 +157,7 @@
           const n = questName(q, allNames);
           q.label = !plain(q.shown ?? q.title).trim() && t && t.count > 1 ? `${t.count}× ${n}` : n;
         }
+      if (themeEdited) snap.theme = { values: Object.fromEntries(THEME_KEYS.map((k) => [k, theme[k] ?? ''])) };
       const r = await api.save(slug, snap);
       if (selected && r.ids[selected]) selected = r.ids[selected];
       if (r.ids[chId]) chId = r.ids[chId];
@@ -147,6 +165,8 @@
       if (r.files.length)
         toasts.ok('Книга сохранена', `${r.changes.length ? r.changes.slice(0, 3).join('; ') + (r.changes.length > 3 ? ` и ещё ${r.changes.length - 3}` : '') + ' · ' : ''}${count(r.files.length, 'файл', 'файла', 'файлов')}${r.snapshotId ? ' · перед записью — снимок «Машины времени»' : ''}`, { label: 'Откатить', run: () => (confirmUndo = true) });
       else toasts.ok('Нечего сохранять', 'Книга на диске уже такая.');
+      const lost = issues.find((i) => i.kind === 'missing-item');
+      if (lost) toasts.show({ title: 'Есть предметы, которых нет в сборке', text: lost.text, icon: 'alert', ms: 9000, action: { label: 'Показать', run: () => (checksOpen = true) } });
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -293,10 +313,17 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && tab === 'quests') {
       e.preventDefault();
       void save();
-    } else if (!typing && (e.key === 'Delete' || e.key === 'Backspace') && selected && tab === 'quests') {
+    } else if (!typing && (e.key === 'Delete' || e.key === 'Backspace') && view === 'decor' && imageSel !== null && chIndex >= 0 && book && !ro) {
+      e.preventDefault();
+      book.chapters[chIndex].images = imagesOf(book.chapters[chIndex]).filter((_, i) => i !== imageSel);
+      imageSel = null;
+    } else if (!typing && (e.key === 'Delete' || e.key === 'Backspace') && selected && tab === 'quests' && view === 'quests') {
       e.preventDefault();
       removeSelected();
-    } else if (!typing && e.key === 'Escape') selected = null;
+    } else if (!typing && e.key === 'Escape') {
+      selected = null;
+      imageSel = null;
+    }
   }
 
   onMount(() => {
@@ -314,6 +341,12 @@
       <button class:on={tab === 'quests'} onclick={() => (tab = 'quests')}>Квесты FTB</button>
       <button class:on={tab === 'adv'} onclick={() => (tab = 'adv')}>Достижения</button>
     </div>
+    {#if tab === 'quests' && book && decorOk}
+      <div class="seg">
+        <button class:on={view === 'quests'} onclick={() => ((view = 'quests'), (imageSel = null))}>Квесты</button>
+        <button class:on={view === 'decor'} onclick={() => ((view = 'decor'), (selected = null))}><Icon name="sparkles" size={13} />Оформление</button>
+      </div>
+    {/if}
     {#if tab === 'quests' && book}
       <span class="tag fmt">{formatText}</span>
       {#if book.langMode !== 'inline'}
@@ -369,7 +402,7 @@
       </details>
     {/if}
     {#if book.problems.length}<div class="note warn" title={book.problems.map((p) => `${p.file}: ${p.error}`).join('\n')}><Icon name="alert" size={16} /><span>Студия не трогает: {book.problems.length === 1 ? `${book.problems[0].file.split('/').pop()} — ${book.problems[0].error}` : `${book.problems.map((p) => p.file.split('/').pop()).join(', ')} (почему — при наведении)`}</span></div>{/if}
-    <div class="cols" class:wide={!!chapter && qIndex >= 0}>
+    <div class="cols" class:wide={!!chapter && (qIndex >= 0 || (view === 'decor' && decorOk))}>
       <aside class="chap scroll">
         {#each groups as g (g.id)}
           {#if g.title}<div class="lbl grp">{g.title}</div>{/if}
@@ -403,6 +436,14 @@
           {namespaces}
           defaultShape={book.defaultShape}
           readOnly={ro}
+          theme={decorOk ? theme : {}}
+          decor={view === 'decor'}
+          {imageSel}
+          onimagesel={(i) => (imageSel = i)}
+          onimage={(i, p) => {
+            const im = book?.chapters[chIndex]?.images?.[i];
+            if (im) Object.assign(im, p);
+          }}
           onselect={(id) => (selected = id)}
           onlink={link}
           onadd={addQuest}
@@ -415,7 +456,9 @@
       {/if}
 
       <aside class="side">
-        {#if chapter && qIndex >= 0}
+        {#if chapter && view === 'decor' && decorOk}
+          <DecorPanel {slug} bind:book {chIndex} bind:theme bind:imageSel place={res?.theme?.place ?? 'kubejs/assets'} names={allNames} {reg} mods={res?.mods ?? []} readOnly={ro} />
+        {:else if chapter && qIndex >= 0}
           <Inspector
             {slug}
             bind:quest={book.chapters[chIndex].quests[qIndex]}
@@ -442,7 +485,7 @@
           <div class="chform">
             <div class="hd">
               <button class="big fx" disabled={ro} onclick={() => (iconPick = true)} title="Иконка главы"><ItemIcon {slug} id={chapterIcon(chapter, reg)} size={30} fallback="quest" /></button>
-              <div><span class="lbl">Глава</span><div class="sub mono">{chapter.filename || 'новая'}{chapter.images ? ` · картинок: ${chapter.images}` : ''}</div></div>
+              <div><span class="lbl">Глава</span><div class="sub mono">{chapter.filename || 'новая'}{imagesOf(chapter).length ? ` · картинок: ${imagesOf(chapter).length}` : ''}</div></div>
             </div>
             <section>
               <span class="lbl">Название</span>

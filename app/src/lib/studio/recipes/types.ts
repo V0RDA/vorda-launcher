@@ -259,6 +259,9 @@ export interface Overview {
   fmt: Fmt;
   counts: Record<'recipes' | 'loot' | 'tags' | 'ores' | 'spawns' | 'trades' | 'items' | 'mods', number>;
   readMs: number;
+  read: ReadInfo;
+  /** Сборка ещё читается (данные — по уже прочитанным модам или пустые) */
+  loading?: Progress;
   skipped: number;
   targets: Targets;
   au: AuInfo | null;
@@ -275,7 +278,28 @@ export interface Overview {
   canUndo: boolean;
 }
 
-export type QueryWhat = 'recipes' | 'loot' | 'ores' | 'spawns' | 'trades' | 'items';
+/** Как прочиталась сборка */
+export interface ReadInfo {
+  ms: number;
+  roots: number;
+  /** Сколько модов взято из кэша разбора на диске (.vorda) */
+  cached: number;
+  extractMs: number;
+  buildMs: number;
+  threads: number;
+}
+/** Ход чтения сборки: «прочитано 34 из 120 модов · BetterEnd» */
+export interface Progress {
+  done: number;
+  total: number;
+  current: string;
+  cached: number;
+  ms: number;
+  /** Уже есть список по прочитанным модам */
+  partial: boolean;
+}
+
+export type QueryWhat = 'recipes' | 'loot' | 'ores' | 'spawns' | 'trades' | 'items' | 'stop';
 export interface Query {
   what: QueryWhat;
   text?: string;
@@ -295,6 +319,8 @@ export interface Page<T> {
   names: Record<string, string>;
   /** Русские названия остального: ключ `вид:id` — `loot:…`, `entity:…`, `feature:…`, `dimension:…`, `profession:…` */
   titles?: Record<string, string>;
+  /** Сборка ещё читается: строки — по уже прочитанным модам */
+  loading?: Progress;
 }
 
 export interface PlannedFile {

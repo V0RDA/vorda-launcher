@@ -5,7 +5,23 @@
   import { fullId, loadRecent, plainName, withRecent } from './items';
   import Slot from './Slot.svelte';
 
-  let { slug, onpick, onclose }: { slug: string; onpick: (id: string) => void; onclose: () => void } = $props();
+  let {
+    slug,
+    onpick,
+    onclose,
+    only,
+    recentKey,
+    placeholder = 'Хлеб, bread, farmersdelight…',
+  }: {
+    slug: string;
+    onpick: (id: string) => void;
+    onclose: () => void;
+    /** только такие id (блоки для редактора карты) */
+    only?: (id: string) => boolean;
+    /** свой список «недавних» (по умолчанию — предметы набора) */
+    recentKey?: string;
+    placeholder?: string;
+  } = $props();
 
   let text = $state('');
   let rows = $state<string[]>([]);
@@ -14,7 +30,7 @@
   let error = $state('');
   let active = $state(0);
   let names = $state(0); // перерисовать подписи, когда пришли названия
-  const recent = $derived(loadRecent(slug));
+  const recent = $derived(loadRecent(recentKey ?? slug).filter((id) => !only || only(id)));
   let seq = 0;
   let input = $state<HTMLInputElement>();
 
@@ -35,13 +51,13 @@
     busy = true;
     const t = setTimeout(async () => {
       try {
-        const page = await api.items(slug, q, 0, 40);
+        const page = await api.items(slug, q, 0, only ? 160 : 40);
         if (my !== seq) return;
         rememberNames(page.names);
         names++;
-        const ids = page.rows.filter((r) => !r.id.startsWith('#')).map((r) => r.id);
+        const ids = page.rows.filter((r) => !r.id.startsWith('#')).map((r) => r.id).filter((id) => !only || only(id)).slice(0, 40);
         rows = withRecent(ids, recent);
-        total = page.total;
+        total = only ? rows.length : page.total;
         error = '';
         active = 0;
       } catch (e) {
@@ -67,14 +83,15 @@
       active = Math.max(0, active - 1);
       e.preventDefault();
     } else if (e.key === 'Enter') {
-      const id = rows[active] ?? (/^[a-z0-9_.-]+(:[a-z0-9_./-]+)?$/.test(text.trim()) ? fullId(text) : '');
+      const typed = /^[a-z0-9_.-]+(:[a-z0-9_./-]+)?$/.test(text.trim()) ? fullId(text) : '';
+      const id = rows[active] ?? (typed && (!only || only(typed)) ? typed : '');
       if (id) onpick(id);
     }
   }
 </script>
 
 <div class="kp">
-  <input bind:this={input} class="input sm" placeholder="Хлеб, bread, farmersdelight…" aria-label="Найти предмет" bind:value={text} onkeydown={key} />
+  <input bind:this={input} class="input sm" {placeholder} aria-label={only ? 'Найти блок' : 'Найти предмет'} bind:value={text} onkeydown={key} />
   <div class="res" role="listbox" aria-label="Предметы">
     {#if !text.trim() && rows.length}<span class="cap">Недавние</span>{/if}
     {#each rows as id, i (id)}

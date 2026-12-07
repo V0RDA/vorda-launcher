@@ -83,38 +83,52 @@ fn score_tokens(tokens: &[String], fields: &[(String, Vec<String>)]) -> Option<u
 /// Опечатка: расстояние (замена, вставка, удаление, перестановка соседних) между словом запроса и началом слова
 /// названия той же длины (±1) — так «алмзн» найдёт «алмазная».
 fn fuzzy(t: &str, w: &str, limit: u32) -> Option<u32> {
-    let a: Vec<char> = t.chars().collect();
-    let b: Vec<char> = w.chars().collect();
-    if b.len() + 1 < a.len() {
+    const MAX: usize = 32;
+    let mut a = ['\0'; MAX];
+    let mut b = ['\0'; MAX + 1];
+    let mut n = 0;
+    for c in t.chars() {
+        if n == MAX {
+            return None; // такие длинные слова запроса опечатками не ищем
+        }
+        a[n] = c;
+        n += 1;
+    }
+    let mut m = 0;
+    for c in w.chars().take(n + 1) {
+        b[m] = c;
+        m += 1;
+    }
+    if m + 1 < n {
         return None;
     }
-    let mut best = u32::MAX;
-    for len in a.len().saturating_sub(1)..=(a.len() + 1).min(b.len()) {
-        best = best.min(osa(&a, &b[..len]));
-    }
+    // одна таблица на префикс слова: последняя строка — расстояния до начал длиной n-1, n, n+1
+    let best = osa(&a[..n], &b[..m])[n.saturating_sub(1)..=m.min(n + 1)].iter().copied().min()?;
     (best <= limit).then_some(best)
 }
 
-fn osa(a: &[char], b: &[char]) -> u32 {
+/// Расстояние OSA от `a` до каждого начала `b`: `[j]` — до `b[..j]`. Без выделения памяти (слова короткие).
+fn osa(a: &[char], b: &[char]) -> [u32; 34] {
     let (n, m) = (a.len(), b.len());
-    let mut d = vec![vec![0u32; m + 1]; n + 1];
-    for (i, row) in d.iter_mut().enumerate() {
-        row[0] = i as u32;
-    }
-    for j in 0..=m {
-        d[0][j] = j as u32;
+    // три строки таблицы: i-2, i-1, i
+    let (mut pp, mut p, mut c) = ([0u32; 34], [0u32; 34], [0u32; 34]);
+    for (j, x) in p.iter_mut().enumerate().take(m + 1) {
+        *x = j as u32;
     }
     for i in 1..=n {
+        c[0] = i as u32;
         for j in 1..=m {
             let cost = u32::from(a[i - 1] != b[j - 1]);
-            let mut v = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            let mut v = (p[j] + 1).min(c[j - 1] + 1).min(p[j - 1] + cost);
             if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                v = v.min(d[i - 2][j - 2] + 1);
+                v = v.min(pp[j - 2] + 1);
             }
-            d[i][j] = v;
+            c[j] = v;
         }
+        pp = p;
+        p = c;
     }
-    d[n][m]
+    p
 }
 
 #[cfg(test)]

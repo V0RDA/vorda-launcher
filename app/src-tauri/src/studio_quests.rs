@@ -11,6 +11,7 @@ mod json;
 mod legacy;
 mod reg;
 mod snbt;
+mod theme;
 #[cfg(test)]
 mod tests;
 
@@ -381,7 +382,8 @@ pub fn load(layout: &crate::runtime::Layout, slug: &str, lang: Option<&str>) -> 
         .b("canUndo", undo.is_some())
         .s("undoAt", undo.as_ref().map(|u| u.at.as_str()).unwrap_or(""))
         .s("bookError", &book_error)
-        .v("adv", adv_state(&dir, &mc, &ms)?);
+        .v("adv", adv_state(&dir, &mc, &ms)?)
+        .v("theme", theme_state(&dir));
     o = match book {
         Some(b) => o.v("book", b),
         None => o.null("book"),
@@ -390,6 +392,52 @@ pub fn load(layout: &crate::runtime::Layout, slug: &str, lang: Option<&str>) -> 
     v["mods"] = serde_json::to_value(ms.iter().map(|m| m.0.clone()).collect::<Vec<_>>())
         .unwrap_or_default();
     Ok(v)
+}
+
+/// Где лежит своя тема Студии: (в KubeJS?, текст). Нет файла — None.
+fn theme_file(dir: &Path) -> Option<(bool, String)> {
+    [true, false]
+        .into_iter()
+        .find_map(|k| fs::read_to_string(dir.join(theme::rel(k))).ok().map(|t| (k, t)))
+}
+
+/// Оформление книги для интерфейса: свойства своей темы и куда она пишется.
+fn theme_state(dir: &Path) -> Node {
+    let file = theme_file(dir);
+    let mut values = Node::compound();
+    if let Some((_, t)) = &file {
+        for (k, v) in theme::read(t) {
+            values.set(&k, Node::str(&v));
+        }
+    }
+    let kubejs = file.as_ref().map(|f| f.0).unwrap_or_else(|| dir.join("kubejs").is_dir());
+    json::obj()
+        .s("place", if kubejs { "kubejs/assets" } else { "resourcepacks/vorda_studio_icons" })
+        .v("values", values)
+        .done()
+}
+
+/// Что записать для темы из `model.theme.values`. Пусто — тема не менялась.
+fn theme_writes(dir: &Path, mc: &str, model: &Node) -> Res<Vec<(String, Option<String>)>> {
+    let Some(vals) = model.get("theme").and_then(|t| t.get("values")).filter(|v| v.is_compound()) else {
+        return Ok(Vec::new());
+    };
+    let mut want = BTreeMap::new();
+    for e in vals.entries() {
+        want.insert(e.key.clone(), e.node.as_str().unwrap_or("").trim().to_string());
+    }
+    let file = theme_file(dir);
+    let kubejs = file.as_ref().map(|f| f.0).unwrap_or_else(|| dir.join("kubejs").is_dir());
+    let old = file.as_ref().map(|f| f.1.as_str());
+    let new = theme::render(old, &want)?;
+    if new.as_deref() == old || (new.is_none() && old.is_none()) {
+        return Ok(Vec::new());
+    }
+    let options = fs::read_to_string(dir.join("options.txt")).ok();
+    Ok(icons::plan_asset(kubejs, mc, "ftbquests/ftb_quests_theme.txt", new.map(String::into_bytes), options.as_deref())
+        .into_iter()
+        .map(|(r, b)| (r, b.map(|b| String::from_utf8_lossy(&b).into_owned())))
+        .collect())
 }
 
 fn write_files(dir: &Path, writes: &[(String, Option<String>)], cancel: &Cancel) -> Res<String> {
@@ -443,17 +491,23 @@ pub fn save(
     let dir = library::instance_dir(layout, slug)?;
     let model = to_node(model)?;
     let mut b = Book::load(&dir)?;
-    let plan = b.apply(&model)?;
-    if plan.writes.is_empty() {
-        let mut r = book::plan_json(&plan);
-        r.set("snapshotId", Node::str(""));
-        return to_value(&r);
-    }
+    let mut plan = b.apply(&model)?;
     // те же проверки путей, что и при записи книги
     for (rel, _) in &plan.writes {
         if !rel.starts_with(&b.base) {
             return Err(format!("Недопустимый путь {rel}."));
         }
+    }
+    let (mc, _) = pack_info(&dir)?;
+    let theme = theme_writes(&dir, &mc, &model)?;
+    if !theme.is_empty() {
+        plan.changes.push("Оформление книги: фон и цвета".into());
+        plan.writes.extend(theme);
+    }
+    if plan.writes.is_empty() {
+        let mut r = book::plan_json(&plan);
+        r.set("snapshotId", Node::str(""));
+        return to_value(&r);
     }
     let snapshot = write_files(&dir, &plan.writes, cancel)?;
     let mut r = book::plan_json(&plan);
@@ -701,7 +755,7 @@ pub fn names(
     Ok(out)
 }
 
-/// Иконки предметов (и свои картинки `vorda_studio:textures/icons/…`) — data URL. Кэш на диске сборки
+/// Иконки предметов (и свои картинки `vorda_studio:textures/studio/…`) — data URL. Кэш на диске сборки
 /// (`.vorda/studio-icons/<отпечаток модов>/`): второе открытие не читает JAR. Пустой файл — «иконки нет».
 pub fn icons(
     layout: &crate::runtime::Layout,
@@ -711,7 +765,12 @@ pub fn icons(
     let dir = library::instance_dir(layout, slug)?;
     let mut out = BTreeMap::new();
     let mut need = Vec::new();
+    let mut tex = Vec::new();
     for id in ids.iter().take(400) {
+        if let Some(path) = id.strip_prefix("tex:") {
+            tex.push((id.clone(), path.to_string()));
+            continue;
+        }
         if let Some(files) = icons::files_of(id) {
             if let Some(b) = files.iter().find_map(|f| fs::read(dir.join(f)).ok()) {
                 out.insert(id.clone(), format!("data:image/png;base64,{}", crate::museum::base64(&b)));
@@ -721,6 +780,9 @@ pub fn icons(
         if !out.contains_key(id) && !need.contains(id) {
             need.push(id.clone());
         }
+    }
+    if !tex.is_empty() {
+        out.extend(textures(layout, &dir, &tex));
     }
     if need.is_empty() {
         return Ok(out);
@@ -749,6 +811,68 @@ pub fn icons(
         }
     }
     Ok(out)
+}
+
+/// Текстуры для холста (картинки глав, фигуры квестов FTB, фон темы): `ns:item/x` (спрайт) или `ns:textures/x.png`.
+/// Ищется как у игры, от сильного к слабому: KubeJS → ресурспак Студии → JAR модов с этим пространством имён → ваниль.
+fn textures(layout: &crate::runtime::Layout, dir: &Path, want: &[(String, String)]) -> BTreeMap<String, String> {
+    use std::io::Read;
+    let mut out = BTreeMap::new();
+    let mut left: Vec<(String, String, String)> = Vec::new(); // (id, ns, путь внутри assets/<ns>/)
+    for (id, path) in want {
+        if !theme::texture_ok(path) {
+            continue;
+        }
+        let (ns, p) = path.split_once(':').unwrap();
+        let rel = if p.starts_with("textures/") && p.ends_with(".png") {
+            p.to_string()
+        } else {
+            format!("textures/{p}.png")
+        };
+        let found = [
+            dir.join("kubejs/assets").join(ns).join(&rel),
+            dir.join("resourcepacks").join(icons::PACK).join("assets").join(ns).join(&rel),
+        ]
+        .into_iter()
+        .find_map(|f| fs::read(f).ok());
+        match found {
+            Some(b) => {
+                out.insert(id.clone(), format!("data:image/png;base64,{}", crate::museum::base64(&b)));
+            }
+            None => left.push((id.clone(), ns.to_string(), rel)),
+        }
+    }
+    if left.is_empty() {
+        return out;
+    }
+    let mut jars: Vec<PathBuf> = mods(dir).into_iter().map(|(_, j)| j).collect();
+    jars.reverse();
+    if let Ok((mc, _)) = pack_info(dir) {
+        jars.push(layout.minecraft.join("versions").join(&mc).join(format!("{mc}.jar")));
+    }
+    for jar in jars {
+        if left.is_empty() {
+            break;
+        }
+        let names = jar_namespaces(&jar);
+        if !left.iter().any(|(_, ns, _)| names.contains(ns)) {
+            continue;
+        }
+        let Ok(f) = fs::File::open(&jar) else { continue };
+        let Ok(mut zip) = zip::ZipArchive::new(std::io::BufReader::new(f)) else { continue };
+        left.retain(|(id, ns, rel)| {
+            let Ok(mut e) = zip.by_name(&format!("assets/{ns}/{rel}")) else { return true };
+            if e.size() > 4 << 20 {
+                return false;
+            }
+            let mut b = Vec::new();
+            if e.read_to_end(&mut b).is_ok() {
+                out.insert(id.clone(), format!("data:image/png;base64,{}", crate::museum::base64(&b)));
+            }
+            false
+        });
+    }
+    out
 }
 
 /// Отпечаток модов сборки: версия, загрузчик, JAR (имя, размер, дата), KubeJS и пак перевода.
@@ -825,6 +949,10 @@ fn feed_jar(c: &mut reg::Collector, jar: &Path) {
     for i in 0..zip.len().min(200_000) {
         let Ok(mut e) = zip.by_index(i) else { continue };
         let name = e.name().to_string();
+        if reg::Collector::marks(&name) {
+            c.mark(&name);
+            continue;
+        }
         if !reg::Collector::wants(&name) || e.size() > 16 << 20 {
             continue;
         }
@@ -853,7 +981,9 @@ fn feed_dir(c: &mut reg::Collector, base: &Path) {
                 continue;
             }
             let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-            if reg::Collector::wants(&rel) && fs::metadata(&p).is_ok_and(|m| m.len() <= 16 << 20) {
+            if reg::Collector::marks(&rel) {
+                c.mark(&rel);
+            } else if reg::Collector::wants(&rel) && fs::metadata(&p).is_ok_and(|m| m.len() <= 16 << 20) {
                 if let Ok(b) = fs::read(&p) {
                     c.add(&rel, &String::from_utf8_lossy(&b));
                 }
@@ -902,10 +1032,12 @@ pub fn registry(layout: &crate::runtime::Layout, slug: &str) -> Res<Value> {
     Ok(data)
 }
 
-/// Своя картинка (PNG) → текстура `vorda_studio:textures/icons/<имя>.png` в KubeJS или ресурспаке сборки.
-pub fn icon_put(layout: &crate::runtime::Layout, slug: &str, title: &str, png: &[u8], cancel: &Cancel) -> Res<Value> {
+/// Своя картинка (PNG) → текстура `vorda_studio:textures/studio/<имя>.png` в KubeJS или ресурспаке сборки.
+/// `kind`: icon — квадрат 16–512 (иконка), image — картинка на холсте главы (любая форма), tile — плитка фона.
+pub fn icon_put(layout: &crate::runtime::Layout, slug: &str, title: &str, png: &[u8], kind: &str, cancel: &Cancel) -> Res<Value> {
     let dir = library::instance_dir(layout, slug)?;
-    icons::check_png(png)?;
+    let kind = if matches!(kind, "image" | "tile") { kind } else { "icon" };
+    icons::check_kind(png, kind)?;
     let (mc, _) = pack_info(&dir)?;
     let kubejs = dir.join("kubejs").is_dir();
     let file = icons::file_name(title, png);
@@ -1167,10 +1299,11 @@ pub async fn studio_quests_icon_put(
     slug: String,
     title: String,
     png: Vec<u8>,
+    kind: Option<String>,
 ) -> Res<Value> {
     let core = core.inner().clone();
     not_running(&core, &slug)?;
-    crate::blocking(move || icon_put(&core.layout()?, &slug, &title, &png, &Cancel::new())).await
+    crate::blocking(move || icon_put(&core.layout()?, &slug, &title, &png, kind.as_deref().unwrap_or("icon"), &Cancel::new())).await
 }
 
 #[cfg(test)]

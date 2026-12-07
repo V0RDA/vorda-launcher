@@ -1,12 +1,16 @@
 <!-- Холст главы: квесты на координатах FTB (клетка = 1), связи стрелками. Перетаскивание — двигать (шаг 0,5; с Alt —
      без шага), Shift + протяжка от квеста к квесту — связь, колесо — зум, протяжка по пустому — сдвиг, двойной щелчок —
-     новый квест. Миникарта внизу справа. -->
+     новый квест. Миникарта внизу справа.
+     Как в игре: фон и цвета темы FTB, фигуры квестов текстурами FTB из сборки, картинки главы (ChapterImage) под квестами.
+     Режим «Оформление» (decor): картинки двигаются, тянутся за угол и крутятся, подписи квестов скрыты — вид как в книге. -->
 <script lang="ts">
   import Icon from '$lib/icons/Icon.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import { bounds, ns, questName } from './logic';
   import { questIcon, type Reg } from './registry';
-  import type { Chapter, Quest } from './types';
+  import { iconOf, texId, wantIcons } from './api';
+  import { argb, cssColor, imageBox, imagesOf, parseBg, themeValue } from './decor';
+  import type { Chapter, ChapterImage, Quest } from './types';
 
   let {
     slug,
@@ -18,6 +22,11 @@
     namespaces,
     defaultShape,
     readOnly = false,
+    theme = {},
+    decor = false,
+    imageSel = null,
+    onimagesel = () => {},
+    onimage = () => {},
     onselect,
     onlink,
     onadd,
@@ -34,6 +43,13 @@
     namespaces: Set<string> | null;
     defaultShape: string;
     readOnly?: boolean;
+    /** своя тема книги (ключ → значение), пусто — тема мода */
+    theme?: Record<string, string>;
+    /** режим «Оформление»: правятся картинки главы */
+    decor?: boolean;
+    imageSel?: number | null;
+    onimagesel?: (i: number | null) => void;
+    onimage?: (i: number, patch: Partial<ChapterImage>) => void;
     onselect: (id: string | null) => void;
     onlink: (from: string, to: string) => void;
     onadd: (x: number, y: number) => void;
@@ -52,9 +68,45 @@
   let drag: { id: string; sx: number; sy: number; qx: number; qy: number; moved: boolean } | null = null;
   let pan: { sx: number; sy: number; px: number; py: number } | null = null;
   let link = $state<{ from: string; x: number; y: number; over: string | null } | null>(null);
+  let imgDrag: { i: number; mode: 'move' | 'size' | 'turn'; sx: number; sy: number; im: ChapterImage } | null = null;
   let lastChapter = '';
 
   const u = $derived(CELL * zoom);
+
+  // ---- как в игре: текстуры сборки (фигуры FTB, фон темы, картинки главы)
+  let texTick = $state(0);
+  const tex = (path: string) => {
+    void texTick;
+    return path ? iconOf(texId(path)) : null;
+  };
+  const images = $derived(imagesOf(chapter).map((im, i) => ({ im, i })).sort((a, b) => a.im.order - b.im.order || a.i - b.i));
+  const bg = $derived(parseBg(themeValue(theme, 'background')));
+  const lineColor = $derived(cssColor(themeValue(theme, 'dependency_line_uncompleted_color')));
+  const lineWidth = $derived(Math.max(1.5, Math.min(14, (parseFloat(themeValue(theme, 'dependency_line_thickness')) || 0.17) * u * 0.6)));
+  const outlineColor = $derived(cssColor(themeValue(theme, 'quest_not_started_color')));
+  const shapes = $derived([...new Set(chapter.quests.map((q) => shapeOf(q)))]);
+  const shapeTex = (s: string, part: 'background' | 'outline') => (s === 'none' ? null : tex(`ftbquests:textures/shapes/${s}/${part}.png`));
+  $effect(() => {
+    const want = [bg.texture, ...images.map((x) => x.im.image), ...shapes.filter((s) => s !== 'none').flatMap((s) => ['background', 'outline', 'shape'].map((p) => `ftbquests:textures/shapes/${s}/${p}.png`))].filter(Boolean);
+    wantIcons(slug, want.map(texId), () => texTick++);
+  });
+  // размеры картинок: анимированная полоса (высота кратна ширине) — показываем первый кадр, как игра
+  let natural = $state<Record<string, [number, number]>>({});
+  $effect(() => {
+    for (const { im } of images) {
+      const src = tex(im.image);
+      if (!src || natural[src]) continue;
+      const img = new Image();
+      img.onload = () => (natural = { ...natural, [src]: [img.naturalWidth, img.naturalHeight] });
+      img.src = src;
+    }
+  });
+  const isStrip = (src: string) => {
+    const n = natural[src];
+    return !!n && n[1] > n[0] && n[1] % n[0] === 0;
+  };
+  const argbA = (c: string) => argb(c)?.a ?? 255;
+  const hexColor = (c: number) => `#${(c & 0xffffff).toString(16).padStart(6, '0')}`;
   const byId = $derived(new Map(chapter.quests.map((q) => [q.id, q])));
   const sx = (x: number) => panX + x * u;
   const sy = (y: number) => panY + y * u;
@@ -64,7 +116,7 @@
   const edges = $derived.by(() => {
     const out: { key: string; x1: number; y1: number; x2: number; y2: number; hot: boolean; dashed: boolean }[] = [];
     for (const q of chapter.quests) {
-      if (q.hideLines) continue;
+      if (q.hideLines || chapter.hideLines) continue;
       for (const d of q.deps) {
         const a = byId.get(d);
         if (!a) continue;
@@ -134,9 +186,58 @@
     el.setPointerCapture(e.pointerId);
   }
 
+  function imageDown(e: PointerEvent, i: number, mode: 'move' | 'size' | 'turn') {
+    if (e.button !== 0 || !decor) return;
+    e.stopPropagation();
+    onimagesel(i);
+    if (readOnly) return;
+    const im = imagesOf(chapter)[i];
+    const [x, y] = local(e);
+    imgDrag = { i, mode, sx: x, sy: y, im: { ...im } };
+    el.setPointerCapture(e.pointerId);
+  }
+
+  function imageMove(e: PointerEvent, x: number, y: number) {
+    if (!imgDrag) return;
+    const { im, i } = imgDrag;
+    const b = imageBox(im);
+    const snap = (v: number, step: number) => (e.altKey ? Math.round(v * 100) / 100 : Math.round(v / step) * step);
+    if (imgDrag.mode === 'move') {
+      onimage(i, { x: snap(im.x + (x - imgDrag.sx) / u, 0.125), y: snap(im.y + (y - imgDrag.sy) / u, 0.125) });
+    } else if (imgDrag.mode === 'size') {
+      // тянем за угол: от центра, с сохранением пропорций (Alt — свободно)
+      const cx = sx(b.cx);
+      const cy = sy(b.cy);
+      const a = (-im.rotation * Math.PI) / 180;
+      const dx = x - cx;
+      const dy = y - cy;
+      const lx = Math.abs(dx * Math.cos(a) - dy * Math.sin(a)) / u;
+      const ly = Math.abs(dx * Math.sin(a) + dy * Math.cos(a)) / u;
+      let w = Math.max(0.1, lx * 2);
+      let h = Math.max(0.1, ly * 2);
+      if (!e.altKey) {
+        const k = Math.max(w / im.width, h / im.height);
+        w = im.width * k;
+        h = im.height * k;
+      }
+      const patch: Partial<ChapterImage> = { width: snap(w, 0.05), height: snap(h, 0.05) };
+      if (im.corner) {
+        patch.x = b.cx - (patch.width ?? w) / 2;
+        patch.y = b.cy - (patch.height ?? h) / 2;
+      }
+      onimage(i, patch);
+    } else {
+      const ang = (Math.atan2(y - sy(b.cy), x - sx(b.cx)) * 180) / Math.PI + 90;
+      let r = e.altKey ? Math.round(ang) : Math.round(ang / 15) * 15;
+      if (r > 180) r -= 360;
+      onimage(i, { rotation: r });
+    }
+  }
+
   function bgDown(e: PointerEvent) {
     if (e.button !== 0 && e.button !== 1) return;
     onselect(null);
+    if (decor) onimagesel(null);
     const [x, y] = local(e);
     pan = { sx: x, sy: y, px: panX, py: panY };
     el.setPointerCapture(e.pointerId);
@@ -144,7 +245,9 @@
 
   function move(e: PointerEvent) {
     const [x, y] = local(e);
-    if (drag) {
+    if (imgDrag) {
+      imageMove(e, x, y);
+    } else if (drag) {
       const q = byId.get(drag.id);
       if (!q) return;
       const dx = (x - drag.sx) / u;
@@ -168,6 +271,7 @@
     drag = null;
     pan = null;
     link = null;
+    imgDrag = null;
   }
 
   function wheel(e: WheelEvent) {
@@ -182,7 +286,7 @@
   }
 
   function dbl(e: MouseEvent) {
-    if (readOnly) return;
+    if (readOnly || decor) return;
     const [x, y] = local(e);
     onadd((x - panX) / u, (y - panY) / u);
   }
@@ -230,15 +334,46 @@
   onpointercancel={up}
   onwheel={wheel}
   ondblclick={dbl}
+  class:decor
   style="background-size:{28 * zoom}px {28 * zoom}px;background-position:{panX}px {panY}px"
 >
+  {#if tex(bg.texture)}
+    <!-- фон книги: плитка темы FTB, стоит на месте, как в игре (tile_size — в пикселях интерфейса, ×2) -->
+    <div class="tb" style="background-image:url({tex(bg.texture)});background-size:{bg.tile * 2}px;opacity:{(argbA(bg.color) / 255).toFixed(3)};background-color:{cssColor(bg.color.replace(/^#../, '#FF'), '#fff')}"></div>
+  {/if}
+  <div class="imgs">
+    {#each images as { im, i } (i)}
+      {@const b = imageBox(im)}
+      {@const src = tex(im.image)}
+      <div
+        class="im"
+        class:sel={decor && imageSel === i}
+        class:dev={im.dev}
+        style="left:{sx(b.cx)}px;top:{sy(b.cy)}px;width:{im.width * u}px;height:{im.height * u}px;transform:translate(-50%,-50%) rotate({im.rotation}deg);opacity:{im.alpha / 255}"
+        title={im.hover.filter(Boolean).join('\n') || undefined}
+        role="presentation"
+        onpointerdown={(e) => imageDown(e, i, 'move')}
+      >
+        {#if src}
+          <div class="px" style="background-image:url({src});background-size:{isStrip(src) ? '100% auto' : '100% 100%'}"></div>
+          {#if (im.color & 0xffffff) !== 0xffffff}<div class="tint" style="background:{hexColor(im.color)};-webkit-mask-image:url({src});mask-image:url({src});mask-size:{isStrip(src) ? '100% auto' : '100% 100%'}"></div>{/if}
+        {:else}
+          <div class="nopx" title="Нет текстуры {im.image}">?</div>
+        {/if}
+        {#if decor && imageSel === i && !readOnly}
+          <span class="hd sz" role="presentation" onpointerdown={(e) => imageDown(e, i, 'size')} title="Размер (Alt — без пропорций)"></span>
+          <span class="hd rt" role="presentation" onpointerdown={(e) => imageDown(e, i, 'turn')} title="Поворот (шаг 15°, Alt — свободно)"></span>
+        {/if}
+      </div>
+    {/each}
+  </div>
   <svg class="edges" width={w} height={h}>
     <defs>
-      <marker id="qa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="rgba(255,255,255,.4)" /></marker>
+      <marker id="qa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill={lineColor} /></marker>
       <marker id="qh" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#ffc44d" /></marker>
     </defs>
     {#each edges as e (e.key)}
-      <line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} class:hot={e.hot} stroke-dasharray={e.dashed ? '5 5' : undefined} marker-end="url(#{e.hot ? 'qh' : 'qa'})" />
+      <line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} class:hot={e.hot} style={e.hot ? undefined : `stroke:${lineColor};stroke-width:${lineWidth}px`} stroke-dasharray={e.dashed ? '5 5' : undefined} marker-end="url(#{e.hot ? 'qh' : 'qa'})" />
     {/each}
     {#if link}
       {@const a = byId.get(link.from)}
@@ -251,6 +386,9 @@
     {@const mark = marks.get(q.id)}
     {@const icon = questIcon(q, reg)}
     {@const name = questName(q, names)}
+    {@const sb = shapeTex(shapeOf(q), 'background')}
+    {@const so = shapeTex(shapeOf(q), 'outline')}
+    {@const sm = shapeOf(q) === 'none' ? null : tex(`ftbquests:textures/shapes/${shapeOf(q)}/shape.png`)}
     <div
       class="q"
       class:sel={q.id === selected}
@@ -262,12 +400,18 @@
       ondblclick={(e) => e.stopPropagation()}
       title={name}
     >
-      <div class="sh {shapeOf(q)}" style="width:{size}px;height:{size}px">
+      <div class="sh {shapeOf(q)}" class:ftb={!!sb && !!so} style="width:{size}px;height:{size}px">
+        {#if sb && so}
+          <!-- как рисует FTB: фигура тёмно-серая, внутри белый градиент, контур — цветом темы -->
+          <i class="mk base" style="-webkit-mask-image:url({sm ?? sb});mask-image:url({sm ?? sb})"></i>
+          <i class="mk glow" style="-webkit-mask-image:url({sb});mask-image:url({sb})"></i>
+          <i class="mk line" style="-webkit-mask-image:url({so});mask-image:url({so});background:{q.id === selected ? '#ffc44d' : outlineColor}"></i>
+        {/if}
         <ItemIcon {slug} id={icon} size={Math.max(12, Math.round(size * 0.56))} missing={!!icon && !icon.startsWith('vorda_studio:') && !!namespaces && !namespaces.has(ns(icon))} fallback="quest" />
       </div>
       {#if mark}<span class="badge {mark}">!</span>{/if}
       {#if outside(q)}<span class="ext" title="Зависит от квестов из других глав: {outside(q)}">↪{outside(q)}</span>{/if}
-      {#if u > 26}<span class="t" class:opt={q.optional} style="width:{Math.max(64, u * 2.2)}px;font-size:{u < 44 ? 10.5 : 11.5}px">{name}</span>{/if}
+      {#if u > 26 && !decor}<span class="t" class:opt={q.optional} style="width:{Math.max(64, u * 2.2)}px;font-size:{u < 44 ? 10.5 : 11.5}px">{name}</span>{/if}
     </div>
   {/each}
 
@@ -285,7 +429,7 @@
       <button class="btn sm ghost fx" onclick={() => onadd((w / 2 - panX) / u, (h / 2 - panY) / u)}><Icon name="plus" size={14} />Квест</button>
     {/if}
   </div>
-  <div class="hint">{readOnly ? 'Только просмотр' : 'Перетаскивай квесты · Shift — связь · колесо — зум · двойной щелчок — новый квест'}</div>
+  <div class="hint">{readOnly ? 'Только просмотр' : decor ? 'Оформление: как в игре · картинку — тащи, за угол — размер, за кружок — поворот · Delete — убрать' : 'Перетаскивай квесты · Shift — связь · колесо — зум · двойной щелчок — новый квест'}</div>
 
   {#if chapter.quests.length > 1}
     <div class="mini" onpointerdown={(e) => e.stopPropagation()} onclick={miniClick} role="presentation" style="width:{MW}px;height:{MH}px">
@@ -313,6 +457,82 @@
   .edges {
     position: absolute;
     inset: 0;
+    pointer-events: none;
+  }
+  /* фон темы FTB: плитка × цвет (умножение), прозрачность — из цвета */
+  .tb {
+    position: absolute;
+    inset: 0;
+    background-repeat: repeat;
+    background-blend-mode: multiply;
+    image-rendering: pixelated;
+    pointer-events: none;
+  }
+  .imgs {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .im {
+    position: absolute;
+    pointer-events: none;
+  }
+  .cv.decor .im {
+    pointer-events: auto;
+    cursor: move;
+  }
+  .cv.decor .im:hover {
+    outline: 1px dashed rgba(255, 196, 77, 0.55);
+  }
+  .im.sel {
+    outline: 1.5px solid #ffc44d;
+    outline-offset: 1px;
+  }
+  .im.dev {
+    filter: saturate(0.4);
+  }
+  .im .px,
+  .im .tint {
+    position: absolute;
+    inset: 0;
+    background-repeat: no-repeat;
+    background-position: top center;
+    image-rendering: pixelated;
+  }
+  .im .tint {
+    mix-blend-mode: multiply;
+    mask-repeat: no-repeat;
+    -webkit-mask-repeat: no-repeat;
+    mask-position: top center;
+  }
+  .nopx {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #ff9b9b;
+    font: 700 12px var(--f-mono);
+    box-shadow: inset 0 0 0 1px rgba(255, 120, 120, 0.5);
+  }
+  .hd {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+    background: #ffc44d;
+    box-shadow: 0 0 0 2px #07080c;
+  }
+  .hd.sz {
+    right: -6px;
+    bottom: -6px;
+    cursor: nwse-resize;
+  }
+  .hd.rt {
+    left: calc(50% - 6px);
+    top: -22px;
+    border-radius: 50%;
+    cursor: grab;
+  }
+  .cv.decor .q {
     pointer-events: none;
   }
   line {
@@ -370,6 +590,40 @@
   }
   .q:hover .sh {
     box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.4);
+  }
+  /* фигура текстурами FTB: без своих рамок и обрезки */
+  .sh.ftb,
+  .q:hover .sh.ftb,
+  .q.sel .sh.ftb,
+  .q.target .sh.ftb {
+    position: relative;
+    background: none;
+    box-shadow: none;
+    clip-path: none;
+    border-radius: 0;
+  }
+  .sh.ftb > :global(*) {
+    position: relative;
+  }
+  .mk {
+    position: absolute !important;
+    inset: 0;
+    -webkit-mask-size: 100% 100%;
+    mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+  }
+  .mk.base {
+    background: #212121;
+  }
+  .mk.glow {
+    background: rgba(255, 255, 255, 0.59);
+  }
+  .q.sel .sh.ftb {
+    filter: drop-shadow(0 0 8px rgba(255, 196, 77, 0.55));
+  }
+  .q.target .mk.line {
+    background: var(--ok) !important;
   }
   .q.sel .sh {
     box-shadow:

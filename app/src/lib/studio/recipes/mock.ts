@@ -573,6 +573,10 @@ function page<T>(all: T[], q: Query, ids: (t: T) => string[], titles: (t: T) => 
 }
 
 let iconCalls = 0;
+/** Как в ядре на большой сборке: первые опросы обзора — ход чтения (с частичным списком), потом всё */
+const READ_TOTAL = 213;
+const READ_NAMES = ['Minecraft', 'Create', 'Thermal Expansion', 'Mekanism', 'BetterEnd', "Farmer's Delight", 'Immersive Engineering', 'KubeJS'];
+let readPolls = 0;
 
 const has = (text: string, ...xs: string[]) => !text || xs.some((x) => x.toLowerCase().includes(text));
 
@@ -585,35 +589,43 @@ export function createMock() {
   const target = (s: Spec) => (s.target === 'auto' ? 'kubejs' : s.target);
 
   return {
-    overview: async (_slug: string): Promise<Overview> =>
-      wait(
+    overview: async (_slug: string): Promise<Overview> => {
+      const done = Math.min(READ_TOTAL, readPolls++ * 27);
+      const loading = done < READ_TOTAL ? { done, total: READ_TOTAL, current: READ_NAMES[readPolls % READ_NAMES.length], cached: 0, ms: readPolls * 350, partial: done >= 54 } : undefined;
+      const part = (n: number) => (loading ? (loading.partial ? Math.round((n * done) / READ_TOTAL) : 0) : n);
+      return wait(
         {
           minecraft: '1.20.1',
           loader: 'forge',
           fmt: { minecraft: '1.20.1', recipeDir: 'recipes', lootDir: 'loot_tables', itemTagsDir: 'tags/items', datapacks: true, resultId: false, plainIngredients: false, ores: true, spawns: true, trades: false },
-          counts: { recipes: 8214, loot: 1902, tags: 3381, ores: 46, spawns: 61, trades: 0, items: 6420, mods: 212 },
+          counts: { recipes: part(8214), loot: part(1902), tags: part(3381), ores: part(46), spawns: part(61), trades: 0, items: part(6420), mods: 212 },
           readMs: 3140,
+          read: { ms: 3140, roots: READ_TOTAL, cached: 0, extractMs: 2650, buildMs: 490, threads: 3 },
+          loading,
           skipped: 2,
           targets: { worlds: ['Новый мир', 'Испытания'], global: null, kubejs: 'kubejs-forge 2001.6.5', recommended: 'kubejs' },
           au: { file: 'config/almostunified/unify.json', modPriorities: ['minecraft', 'create', 'thermal', 'mekanism', 'immersiveengineering'], priorityOverrides: {} },
           create: true,
-          conflicts: CONFLICTS,
-          materials: MATERIALS,
+          conflicts: loading ? [] : CONFLICTS,
+          materials: loading ? [] : MATERIALS,
           names: NAMES,
           mods: Object.keys(JAR).map((k) => [k, k === 'immersiveengineering' ? 'Immersive Engineering' : k === 'almostunified' ? 'Almost Unified' : k === 'kubejs' ? 'KubeJS' : k.charAt(0).toUpperCase() + k.slice(1)] as [string, string]),
           applied,
           appliedTarget: applied.target === 'auto' ? '' : applied.target,
           appliedAt,
           draft,
-          changes: changes(draft),
+          changes: loading ? [] : changes(draft),
           canUndo,
         },
-        420,
-      ),
+        loading ? 60 : 420,
+      );
+    },
     query: async (_slug: string, q: Query): Promise<Page<unknown>> => {
       const text = (q.text ?? '').trim().toLowerCase();
       const f = q.filter ?? '';
       switch (q.what) {
+        case 'stop':
+          return wait(page([], q, () => []));
         case 'recipes':
           return wait(page(RECIPES.filter((r) => (!f || r.id.split(':')[0] === f || r.group === f) && has(text, r.id, ...r.outputs.map((o) => o.item), ...r.outputs.map((o) => nm(o.item)))), q, (r) => [...r.outputs.map((o) => o.item), ...r.inputs.flatMap((i) => i.options), r.station ?? '']));
         case 'loot':

@@ -6,6 +6,7 @@
 mod analyze;
 mod data;
 mod img;
+mod jarcache;
 mod names;
 mod read;
 mod scan;
@@ -24,8 +25,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tauri::State;
 use write::{Ctx, Mode};
 
@@ -191,18 +193,323 @@ fn au_info(dir: &Path) -> Option<AuInfo> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Чтение сборки с кэшем (пока не поменялись моды и датапаки)
+// Чтение сборки: в фоне, параллельно, с кэшем разбора по модам на диске (`jarcache`), прогрессом и остановкой.
+// В памяти — одна прочитанная сборка, пока не поменялись моды и датапаки.
 // ---------------------------------------------------------------------------------------------
 
 struct Loaded {
     key: String,
     pack: Arc<Pack>,
-    ms: u64,
+    info: ReadInfo,
+    /// Конфликты и материалы для черновика (ключ — хэш черновика и приоритетов): опрос обзора не пересчитывает их
+    analysis: Option<(u64, Arc<(Vec<Conflict>, Vec<Material>)>)>,
+}
+
+/// Как прочиталась сборка — видно автору под заголовком и в отчётах о скорости.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadInfo {
+    pub ms: u64,
+    /// Корней всего (клиент игры, моды, датапаки, kubejs) и сколько взято из кэша на диске
+    pub roots: usize,
+    pub cached: usize,
+    /// Разбор JAR (параллельно) и сборка данных (теги, рецепты, добыча, генерация мира)
+    pub extract_ms: u64,
+    pub build_ms: u64,
+    pub threads: usize,
+}
+
+/// Ход чтения для интерфейса: «прочитано 34 из 120 модов · BetterEnd».
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+    /// Что читается сейчас
+    pub current: String,
+    pub cached: usize,
+    pub ms: u64,
+    /// Есть частичный список (по уже прочитанным модам)
+    pub partial: bool,
 }
 
 fn cache() -> &'static Mutex<HashMap<PathBuf, Loaded>> {
     static C: OnceLock<Mutex<HashMap<PathBuf, Loaded>>> = OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+const STOPPED: &str = "Чтение сборки остановлено.";
+/// Никто не спрашивал о чтении дольше этого (панель закрыта) — остановить; прочитанное уже лежит в кэше на диске.
+const STALE: Duration = Duration::from_secs(8);
+/// Как часто (мс) во время долгого чтения обновлять частичный список (тесты ставят 0)
+static SNAPSHOT_MS: AtomicU64 = AtomicU64::new(1500);
+
+struct Job {
+    key: String,
+    stop: AtomicBool,
+    seen: Mutex<Instant>,
+    /// Кто ждёт результат (иконки, квесты, запись) — такое чтение не останавливаем
+    waiters: AtomicUsize,
+    st: Mutex<JobState>,
+    cv: Condvar,
+}
+
+#[derive(Default)]
+struct JobState {
+    progress: Progress,
+    partial: Option<Arc<Pack>>,
+    result: Option<Res<(Arc<Pack>, ReadInfo)>>,
+}
+
+impl Job {
+    fn stale(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || self.waiters.load(Ordering::SeqCst) == 0 && lock(&self.seen).elapsed() > STALE
+    }
+}
+
+fn jobs() -> &'static Mutex<HashMap<PathBuf, Arc<Job>>> {
+    static J: OnceLock<Mutex<HashMap<PathBuf, Arc<Job>>>> = OnceLock::new();
+    J.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+enum Got {
+    Ready(Arc<Pack>, ReadInfo),
+    /// Ещё читается: ход и частичный список, если уже есть
+    Loading(Progress, Option<Arc<Pack>>),
+}
+
+fn cached_pack(dir: &Path, key: &str) -> Option<(Arc<Pack>, ReadInfo)> {
+    lock(cache()).get(dir).filter(|l| l.key == key).map(|l| (l.pack.clone(), l.info.clone()))
+}
+
+/// Чтение этой сборки: уже идущее (те же моды) или новое в фоне.
+fn job_for(dir: &Path, e: &Env, key: &str) -> Arc<Job> {
+    let mut map = lock(jobs());
+    if let Some(j) = map.get(dir) {
+        let failed = lock(&j.st).result.as_ref().is_some_and(|r| r.is_err());
+        if j.key == key && !failed && !j.stop.load(Ordering::Relaxed) {
+            return j.clone();
+        }
+        j.stop.store(true, Ordering::Relaxed); // моды поменялись — старое чтение бросить
+    }
+    let job = Arc::new(Job { key: key.to_string(), stop: AtomicBool::new(false), seen: Mutex::new(Instant::now()), waiters: AtomicUsize::new(0), st: Mutex::default(), cv: Condvar::new() });
+    map.insert(dir.to_path_buf(), job.clone());
+    drop(map);
+    let (d, env, j) = (dir.to_path_buf(), e.clone(), job.clone());
+    let spawned = std::thread::Builder::new().name("studio-recipes-read".into()).spawn(move || {
+        let r = read_pack(&d, &env, &j);
+        if let Ok((pack, info)) = &r {
+            let mut c = lock(cache());
+            c.retain(|k, _| k == &d); // одна сборка в памяти
+            c.insert(d.clone(), Loaded { key: j.key.clone(), pack: pack.clone(), info: info.clone(), analysis: None });
+        }
+        {
+            let mut st = lock(&j.st);
+            st.result = Some(r);
+            st.partial = None;
+        }
+        j.cv.notify_all();
+        let mut map = lock(jobs());
+        if map.get(&d).is_some_and(|x| Arc::ptr_eq(x, &j)) {
+            map.remove(&d);
+        }
+    });
+    if spawned.is_err() {
+        lock(&job.st).result = Some(Err("Не получилось начать чтение сборки.".into()));
+        lock(jobs()).remove(dir);
+    }
+    job
+}
+
+/// Для интерфейса: прочитанная сборка или ход чтения (не ждёт). Каждый вызов — «панель ещё открыта».
+fn peek(dir: &Path, e: &Env) -> Res<Got> {
+    let key = fingerprint(dir, e);
+    if let Some((p, info)) = cached_pack(dir, &key) {
+        return Ok(Got::Ready(p, info));
+    }
+    let job = job_for(dir, e, &key);
+    *lock(&job.seen) = Instant::now();
+    let st = lock(&job.st);
+    match &st.result {
+        Some(Ok((p, info))) => Ok(Got::Ready(p.clone(), info.clone())),
+        Some(Err(m)) if m != STOPPED => Err(m.clone()),
+        _ => Ok(Got::Loading(st.progress.clone(), st.partial.clone())),
+    }
+}
+
+/// Прочитанная сборка целиком (ждёт чтение): иконки, названия для квестов, черновик, запись.
+fn load(dir: &Path, e: &Env) -> Res<(Arc<Pack>, u64)> {
+    let key = fingerprint(dir, e);
+    for _ in 0..3 {
+        if let Some((p, info)) = cached_pack(dir, &key) {
+            return Ok((p, info.ms));
+        }
+        let job = job_for(dir, e, &key);
+        job.waiters.fetch_add(1, Ordering::SeqCst);
+        let r = {
+            let mut st = lock(&job.st);
+            while st.result.is_none() {
+                st = job.cv.wait(st).unwrap_or_else(|p| p.into_inner());
+            }
+            st.result.clone().unwrap_or_else(|| Err(STOPPED.into()))
+        };
+        job.waiters.fetch_sub(1, Ordering::SeqCst);
+        match r {
+            Err(m) if m == STOPPED => continue, // остановили, пока ждали (поменялись моды) — читаем заново
+            r => return r.map(|(p, info)| (p, info.ms)),
+        }
+    }
+    Err(STOPPED.into())
+}
+
+/// Остановить чтение сборки (автор ушёл из «Рецептов»). Если результат кто-то ждёт — не трогаем.
+fn stop(dir: &Path) {
+    if let Some(j) = lock(jobs()).get(dir) {
+        if j.waiters.load(Ordering::SeqCst) == 0 {
+            j.stop.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Корень сборки в порядке чтения (позже — главнее): клиент игры, моды, глобальные датапаки, kubejs/data.
+struct Part {
+    label: String,
+    kind: &'static str,
+    path: PathBuf,
+    jar: bool,
+    /// JAR (клиент, моды): разбор кэшируется на диске
+    cached: bool,
+}
+
+fn parts(dir: &Path, e: &Env) -> Vec<Part> {
+    let mut out = Vec::new();
+    if let Some(jar) = &e.client_jar {
+        out.push(Part { label: "Minecraft".into(), kind: "vanilla", path: jar.clone(), jar: true, cached: true });
+    }
+    let mut jars = e.mods.clone();
+    jars.sort_by(|a, b| a.2.cmp(&b.2));
+    for (id, name, jar) in jars {
+        out.push(Part { label: if name.is_empty() { id } else { name }, kind: "mod", path: jar, jar: true, cached: true });
+    }
+    // глобальные датапаки (кроме своего)
+    if let Some(g) = &e.targets.global {
+        if let Ok(rd) = fs::read_dir(dir.join(&g.folder)) {
+            let mut list: Vec<PathBuf> = rd.flatten().map(|x| x.path()).filter(|p| p.file_name().is_some_and(|n| n != PACK_DIR)).collect();
+            list.sort();
+            for p in list {
+                let zip = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"));
+                if !zip && !p.join("data").is_dir() {
+                    continue;
+                }
+                let label = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                out.push(Part { label, kind: "datapack", path: p, jar: zip, cached: false });
+            }
+        }
+    }
+    let kj = dir.join("kubejs");
+    if kj.join("data").is_dir() {
+        out.push(Part { label: "KubeJS".into(), kind: "kubejs", path: kj, jar: false, cached: false });
+    }
+    out
+}
+
+/// Сборка данных из разобранных корней (`None` — ещё не прочитан: частичный список).
+fn build(e: &Env, ru: Option<&str>, parts: &[Part], got: &[Option<scan::Extract>]) -> Pack {
+    let ids: HashSet<String> = e.mods.iter().map(|m| m.0.clone()).chain(["minecraft".to_string(), "forge".into(), "neoforge".into(), "fabric".into(), "c".into()]).collect();
+    let mut r = read::Reader::new(&e.minecraft, Some(ids));
+    if let Some(text) = ru {
+        r.lang(text, true);
+    }
+    for (p, x) in parts.iter().zip(got) {
+        let root = r.add_root(&p.label, p.kind, p.path.clone(), p.jar);
+        if let Some(x) = x {
+            if x.failed && p.kind == "mod" {
+                r.pack.skipped += 1;
+            }
+            scan::replay(&mut r, root, x);
+        }
+    }
+    r.finish()
+}
+
+fn read_pack(dir: &Path, e: &Env, job: &Job) -> Res<(Arc<Pack>, ReadInfo)> {
+    let started = Instant::now();
+    let legacy = Fmt::of(&e.minecraft).legacy();
+    let written: HashSet<String> = ledger(dir).files.into_iter().collect();
+    let parts = parts(dir, e);
+    let total = parts.len();
+    let ru = vanilla_russian(e);
+    lock(&job.st).progress = Progress { total, ..Progress::default() };
+    // 4 ядра — 3 потока разбора: интерфейс и игра не замирают; память — по одному JAR на поток
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).saturating_sub(1).clamp(1, 3).min(total.max(1));
+    let next = AtomicUsize::new(0);
+    let mut got: Vec<Option<scan::Extract>> = (0..total).map(|_| None).collect();
+    let mut cached = 0;
+    std::thread::scope(|s| {
+        let (tx, rx) = mpsc::channel::<(usize, scan::Extract, bool)>();
+        for _ in 0..threads {
+            let (tx, parts, next, written) = (tx.clone(), &parts, &next, &written);
+            s.spawn(move || loop {
+                if job.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(p) = parts.get(i) else { break };
+                lock(&job.st).progress.current = p.label.clone();
+                let (x, hit) = if p.cached {
+                    jarcache::load(dir, &p.path, legacy)
+                } else if p.kind == "kubejs" {
+                    (scan::extract(&p.path, false, legacy, &|q| written.contains(&format!("kubejs/{q}"))), false)
+                } else {
+                    (scan::extract(&p.path, p.jar, legacy, &|_| false), false)
+                };
+                if tx.send((i, x, hit)).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx);
+        let mut done = 0;
+        let mut snap = Instant::now();
+        for (i, x, hit) in rx {
+            got[i] = Some(x);
+            done += 1;
+            cached += hit as usize;
+            {
+                let mut st = lock(&job.st);
+                st.progress.done = done;
+                st.progress.cached = cached;
+                st.progress.ms = started.elapsed().as_millis() as u64;
+            }
+            if job.stale() {
+                job.stop.store(true, Ordering::Relaxed);
+                break;
+            }
+            // долгое чтение — список и поиск по уже прочитанному
+            if done < total && snap.elapsed() >= Duration::from_millis(SNAPSHOT_MS.load(Ordering::Relaxed)) {
+                let partial = Arc::new(build(e, ru.as_deref(), &parts, &got));
+                let mut st = lock(&job.st);
+                st.partial = Some(partial);
+                st.progress.partial = true;
+                snap = Instant::now();
+            }
+        }
+    });
+    if job.stop.load(Ordering::Relaxed) {
+        return Err(STOPPED.into());
+    }
+    let extract_ms = started.elapsed().as_millis() as u64;
+    lock(&job.st).progress.current = "теги, рецепты, добыча, генерация мира".into();
+    let t = Instant::now();
+    let pack = Arc::new(build(e, ru.as_deref(), &parts, &got));
+    let build_ms = t.elapsed().as_millis() as u64;
+    drop(got);
+    jarcache::prune(dir, &parts.iter().filter(|p| p.cached).map(|p| jarcache::file_of(dir, &p.path)).collect());
+    Ok((pack, ReadInfo { ms: started.elapsed().as_millis() as u64, roots: total, cached, extract_ms, build_ms, threads }))
 }
 
 fn ledger(dir: &Path) -> Ledger {
@@ -242,61 +549,6 @@ fn vanilla_russian(e: &Env) -> Option<String> {
     fs::read_to_string(file).ok()
 }
 
-fn load(dir: &Path, e: &Env) -> Res<(Arc<Pack>, u64)> {
-    let key = fingerprint(dir, e);
-    if let Some(l) = cache().lock().ok().and_then(|c| c.get(dir).filter(|l| l.key == key).map(|l| (l.pack.clone(), l.ms))) {
-        return Ok(l);
-    }
-    let started = Instant::now();
-    let ids: HashSet<String> = e.mods.iter().map(|m| m.0.clone()).chain(["minecraft".to_string(), "forge".into(), "neoforge".into(), "fabric".into(), "c".into()]).collect();
-    let mut r = read::Reader::new(&e.minecraft, Some(ids));
-    let written: HashSet<String> = ledger(dir).files.into_iter().collect();
-    if let Some(text) = vanilla_russian(e) {
-        r.lang(&text, true);
-    }
-    if let Some(jar) = &e.client_jar {
-        let root = r.add_root("Minecraft", "vanilla", jar.clone(), true);
-        let _ = scan::read_root(&mut r, root, jar, true, &|_| false);
-    }
-    let mut jars = e.mods.clone();
-    jars.sort_by(|a, b| a.2.cmp(&b.2));
-    for (id, name, jar) in &jars {
-        let label = if name.is_empty() { id.clone() } else { name.clone() };
-        let root = r.add_root(&label, "mod", jar.clone(), true);
-        if scan::read_root(&mut r, root, jar, true, &|_| false).is_err() {
-            r.pack.skipped += 1;
-        }
-    }
-    // глобальные датапаки (кроме своего)
-    if let Some(g) = &e.targets.global {
-        if let Ok(rd) = fs::read_dir(dir.join(&g.folder)) {
-            let mut list: Vec<PathBuf> = rd.flatten().map(|x| x.path()).filter(|p| p.file_name().is_some_and(|n| n != PACK_DIR)).collect();
-            list.sort();
-            for p in list {
-                let jar = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"));
-                if !jar && !p.join("data").is_dir() {
-                    continue;
-                }
-                let label = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let root = r.add_root(&label, "datapack", p.clone(), jar);
-                let _ = scan::read_root(&mut r, root, &p, jar, &|_| false);
-            }
-        }
-    }
-    let kj = dir.join("kubejs");
-    if kj.join("data").is_dir() {
-        let root = r.add_root("KubeJS", "kubejs", kj.clone(), false);
-        let _ = scan::read_root(&mut r, root, &kj, false, &|p| written.contains(&format!("kubejs/{p}")));
-    }
-    let pack = Arc::new(r.finish());
-    let ms = started.elapsed().as_millis() as u64;
-    if let Ok(mut c) = cache().lock() {
-        c.retain(|k, _| k == dir); // одна сборка в памяти
-        c.insert(dir.to_path_buf(), Loaded { key, pack: pack.clone(), ms });
-    }
-    Ok((pack, ms))
-}
-
 // ---------------------------------------------------------------------------------------------
 // Обзор и запросы
 // ---------------------------------------------------------------------------------------------
@@ -309,6 +561,10 @@ pub struct Overview {
     pub fmt: Fmt,
     pub counts: BTreeMap<String, usize>,
     pub read_ms: u64,
+    pub read: ReadInfo,
+    /// Сборка ещё читается: ход чтения; данные выше — по уже прочитанным модам (или пустые)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loading: Option<Progress>,
     pub skipped: usize,
     pub targets: Targets,
     pub au: Option<AuInfo>,
@@ -333,16 +589,42 @@ fn priority(e: &Env) -> Vec<String> {
     e.au.as_ref().map(|a| a.mod_priorities.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| analyze::DEFAULT_PRIORITY.iter().map(|s| s.to_string()).collect())
 }
 
+/// Конфликты и одинаковые материалы для черновика: считаются один раз на сборку и черновик (опрос обзора, черновик).
+fn analysis(dir: &Path, pack: &Arc<Pack>, spec: &Spec, e: &Env) -> Arc<(Vec<Conflict>, Vec<Material>)> {
+    use std::hash::{Hash, Hasher};
+    let prio = priority(e);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(spec).unwrap_or_default().hash(&mut h);
+    prio.hash(&mut h);
+    let h = h.finish();
+    if let Some(a) = lock(cache()).get(dir).filter(|l| Arc::ptr_eq(&l.pack, pack)).and_then(|l| l.analysis.as_ref().filter(|a| a.0 == h).map(|a| a.1.clone())) {
+        return a;
+    }
+    let extra: Vec<Recipe> = spec.recipes.iter().map(analyze::spec_recipe).collect();
+    let removed: BTreeSet<String> = spec.removed.iter().cloned().chain(spec.recipes.iter().filter_map(|r| r.replaces.clone())).collect();
+    let a = Arc::new((analyze::conflicts(pack, &extra, &removed), analyze::materials(pack, &prio)));
+    if let Some(l) = lock(cache()).get_mut(dir).filter(|l| Arc::ptr_eq(&l.pack, pack)) {
+        l.analysis = Some((h, a.clone()));
+    }
+    a
+}
+
+/// Обзор сборки. Пока сборка читается — сразу ответ с ходом чтения (и данными по уже прочитанным модам):
+/// интерфейс спрашивает снова, пока `loading` не пропадёт.
 pub fn overview(layout: &Layout, slug: &str) -> Res<Overview> {
     let dir = library::instance_dir(layout, slug)?;
     let e = env(layout, &dir)?;
-    let (pack, ms) = load(&dir, &e)?;
-    warm_icons(dir.clone(), e.clone(), pack.clone());
+    let (pack, info, loading) = match peek(&dir, &e)? {
+        Got::Ready(p, info) => (p, info, None),
+        Got::Loading(prog, partial) => (partial.unwrap_or_else(|| Arc::new(Pack { fmt: Some(Fmt::of(&e.minecraft)), ..Pack::default() })), ReadInfo::default(), Some(prog)),
+    };
+    if loading.is_none() {
+        warm_icons(dir.clone(), e.clone(), pack.clone());
+    }
     let spec = draft(&dir);
-    let extra: Vec<Recipe> = spec.recipes.iter().map(analyze::spec_recipe).collect();
-    let removed: BTreeSet<String> = spec.removed.iter().cloned().chain(spec.recipes.iter().filter_map(|r| r.replaces.clone())).collect();
-    let conflicts = analyze::conflicts(&pack, &extra, &removed);
-    let materials = analyze::materials(&pack, &priority(&e));
+    // конфликты и материалы — только по всей сборке (по части модов они врут)
+    let a = if loading.is_none() { analysis(&dir, &pack, &spec, &e) } else { Arc::new((Vec::new(), Vec::new())) };
+    let (conflicts, materials) = (a.0.clone(), a.1.clone());
     let mut names = BTreeMap::new();
     for id in conflicts.iter().flat_map(|c| &c.outputs).chain(materials.iter().flat_map(|m| m.forms.iter().flat_map(|f| &f.items))) {
         names.insert(id.clone(), pack.name(id));
@@ -363,12 +645,14 @@ pub fn overview(layout: &Layout, slug: &str) -> Res<Overview> {
         minecraft: e.minecraft.clone(),
         loader: e.loader.clone(),
         counts,
-        read_ms: ms,
+        read_ms: info.ms,
+        read: info,
         skipped: pack.skipped,
         targets: e.targets.clone(),
         au: e.au.clone(),
         create: e.create,
-        changes: write::preview(&pack, &spec),
+        changes: if loading.is_none() { write::preview(&pack, &spec) } else { Vec::new() },
+        loading,
         conflicts,
         materials,
         names,
@@ -406,6 +690,9 @@ pub struct Page {
     pub names: BTreeMap<String, String>,
     /// Русские названия остального: ключ `вид:id` — `loot:…`, `entity:…`, `feature:…`, `profession:…`
     pub titles: BTreeMap<String, String>,
+    /// Сборка ещё читается: строки — по уже прочитанным модам
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loading: Option<Progress>,
 }
 
 /// Мод по пространству имён: название из списка модов сборки.
@@ -433,10 +720,26 @@ where
     hits.into_iter().map(|h| h.2).collect()
 }
 
+/// Строки по всей сборке (ждёт, пока сборка дочитается) — для других модулей Студии (квесты).
 pub fn query(layout: &Layout, slug: &str, q: &Query) -> Res<Page> {
+    query_with(layout, slug, q, false)
+}
+
+/// Строки. `live` (панель «Рецептов») — не ждать: пока сборка читается, строки по уже прочитанным модам и `loading`.
+/// `what: "stop"` — автор ушёл из «Рецептов»: остановить чтение сборки (кэш на диске остаётся).
+fn query_with(layout: &Layout, slug: &str, q: &Query, live: bool) -> Res<Page> {
     let dir = library::instance_dir(layout, slug)?;
+    let empty = |loading| Page { total: 0, rows: Vec::new(), names: BTreeMap::new(), titles: BTreeMap::new(), loading };
+    if q.what == "stop" {
+        stop(&dir);
+        return Ok(empty(None));
+    }
     let e = env(layout, &dir)?;
-    let (pack, _) = load(&dir, &e)?;
+    let (pack, loading) = match if live { peek(&dir, &e)? } else { load(&dir, &e).map(|(p, _)| Got::Ready(p, ReadInfo::default()))? } {
+        Got::Ready(p, _) => (p, None),
+        Got::Loading(prog, Some(p)) => (p, Some(prog)),
+        Got::Loading(prog, None) => return Ok(empty(Some(prog))),
+    };
     let p = &*pack;
     let n = search::needle(&q.text);
     let limit = if q.limit == 0 { 60 } else { q.limit.min(300) };
@@ -544,7 +847,7 @@ pub fn query(layout: &Layout, slug: &str, q: &Query) -> Res<Page> {
         let n = if i.starts_with('#') { names::tag(p, &i) } else { p.name(&i) };
         (i, n)
     }).collect();
-    Ok(Page { total, rows, names, titles })
+    Ok(Page { total, rows, names, titles, loading })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -568,7 +871,13 @@ struct IconFile {
 struct IconMem {
     key: String,
     icons: HashMap<String, String>,
+    /// Есть не записанное на диск; когда записывали (файл большой — пишем не после каждой пачки)
+    dirty: bool,
+    saved: Option<Instant>,
 }
+
+/// Чаще этого файл иконок не переписываем (на большой сборке он — десятки МБ)
+const ICONS_SAVE_EVERY: Duration = Duration::from_secs(5);
 
 fn icon_mem() -> &'static Mutex<HashMap<PathBuf, IconMem>> {
     static C: OnceLock<Mutex<HashMap<PathBuf, IconMem>>> = OnceLock::new();
@@ -589,7 +898,7 @@ fn icons_known(dir: &Path, key: &str, ids: &[String]) -> (BTreeMap<String, Strin
     if mem.get(dir).map(|m| m.key != key).unwrap_or(true) {
         let disk = util::read_json::<IconFile>(&dir.join(ICONS), 64 << 20).ok().flatten().filter(|f| f.schema == ICONS_SCHEMA && f.key == key);
         mem.retain(|k, _| k == dir); // одна сборка в памяти
-        mem.insert(dir.to_path_buf(), IconMem { key: key.to_string(), icons: disk.map(|f| f.icons.into_iter().collect()).unwrap_or_default() });
+        mem.insert(dir.to_path_buf(), IconMem { key: key.to_string(), icons: disk.map(|f| f.icons.into_iter().collect()).unwrap_or_default(), dirty: false, saved: None });
     }
     let m = &mem[dir];
     let mut known = BTreeMap::new();
@@ -605,7 +914,7 @@ fn icons_known(dir: &Path, key: &str, ids: &[String]) -> (BTreeMap<String, Strin
     (known, todo)
 }
 
-/// Посчитать иконки (JAR открываются один раз на пачку) и сохранить в кэш.
+/// Посчитать иконки (JAR открываются один раз на пачку) и положить в кэш; на диск — `icons_save`.
 fn icons_compute(dir: &Path, key: &str, pack: &Pack, ids: &[String]) -> BTreeMap<String, String> {
     let zips = scan::Zips::default();
     let mut out = BTreeMap::new();
@@ -625,11 +934,21 @@ fn icons_compute(dir: &Path, key: &str, pack: &Pack, ids: &[String]) -> BTreeMap
         out.insert(id.clone(), png.map(|p| format!("data:image/png;base64,{}", crate::museum::base64(&p))).unwrap_or_default());
     }
     drop(zips);
+    if let Some(m) = lock(icon_mem()).get_mut(dir).filter(|m| m.key == key) {
+        m.icons.extend(out.iter().map(|(k, v)| (k.clone(), v.clone())));
+        m.dirty = true;
+    }
+    out
+}
+
+/// Записать кэш иконок на диск: `force` — сейчас (конец прогрева), иначе не чаще `ICONS_SAVE_EVERY`.
+fn icons_save(dir: &Path, key: &str, force: bool) {
     let snapshot = {
-        let mut mem = icon_mem().lock().unwrap_or_else(|p| p.into_inner());
-        match mem.get_mut(dir).filter(|m| m.key == key) {
+        let mut mem = lock(icon_mem());
+        match mem.get_mut(dir).filter(|m| m.key == key && m.dirty && (force || m.saved.is_none_or(|t| t.elapsed() >= ICONS_SAVE_EVERY))) {
             Some(m) => {
-                m.icons.extend(out.iter().map(|(k, v)| (k.clone(), v.clone())));
+                m.dirty = false;
+                m.saved = Some(Instant::now());
                 Some(IconFile { schema: ICONS_SCHEMA, key: key.to_string(), icons: m.icons.iter().map(|(k, v)| (k.clone(), v.clone())).collect() })
             }
             None => None,
@@ -640,7 +959,11 @@ fn icons_compute(dir: &Path, key: &str, pack: &Pack, ids: &[String]) -> BTreeMap
             let _ = util::atomic_write(&dir.join(ICONS), &bytes);
         }
     }
-    out
+}
+
+fn warming() -> &'static Mutex<HashSet<PathBuf>> {
+    static W: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    W.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 /// Иконки `data:image/png;base64,…` для предметов и `#тегов` (нет иконки — нет ключа). До 400 за раз.
@@ -653,6 +976,9 @@ pub fn icons(layout: &Layout, slug: &str, ids: &[String]) -> Res<BTreeMap<String
     if !todo.is_empty() {
         let (pack, _) = load(&dir, &e)?;
         known.extend(icons_compute(&dir, &key, &pack, &todo));
+        // идёт прогрев — запишет в конце; нет — сейчас
+        let warm = lock(warming()).contains(&dir);
+        icons_save(&dir, &key, !warm);
     }
     known.retain(|_, v| !v.is_empty());
     Ok(known)
@@ -661,9 +987,7 @@ pub fn icons(layout: &Layout, slug: &str, ids: &[String]) -> Res<BTreeMap<String
 /// После первого чтения сборки — посчитать иконки всех предметов в фоне, чтобы список и выбор предмета открывались
 /// сразу. Один прогрев на сборку за раз; уже посчитанное не трогаем.
 fn warm_icons(dir: PathBuf, e: Env, pack: Arc<Pack>) {
-    static BUSY: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-    let busy = BUSY.get_or_init(|| Mutex::new(HashSet::new()));
-    if !busy.lock().map(|mut b| b.insert(dir.clone())).unwrap_or(false) {
+    if !lock(warming()).insert(dir.clone()) {
         return;
     }
     std::thread::spawn(move || {
@@ -672,10 +996,10 @@ fn warm_icons(dir: PathBuf, e: Env, pack: Arc<Pack>) {
         let (_, todo) = icons_known(&dir, &key, &all);
         for chunk in todo.chunks(300) {
             icons_compute(&dir, &key, &pack, chunk);
+            icons_save(&dir, &key, false);
         }
-        if let Ok(mut b) = busy.lock() {
-            b.remove(&dir);
-        }
+        icons_save(&dir, &key, true);
+        lock(warming()).remove(&dir);
     });
 }
 
@@ -817,9 +1141,8 @@ pub fn save_draft(layout: &Layout, slug: &str, spec: Spec) -> Res<DraftReport> {
     let e = env(layout, &dir)?;
     let (pack, _) = load(&dir, &e)?;
     util::write_json(&dir.join(DRAFT), &spec)?;
-    let extra: Vec<Recipe> = spec.recipes.iter().map(analyze::spec_recipe).collect();
-    let removed: BTreeSet<String> = spec.removed.iter().cloned().chain(spec.recipes.iter().filter_map(|r| r.replaces.clone())).collect();
-    let conflicts = analyze::conflicts(&pack, &extra, &removed).into_iter().filter(|c| c.recipes.iter().any(|r| r.starts_with("vorda_studio:"))).collect();
+    // те же конфликты, что покажет обзор с этим черновиком (считаются один раз)
+    let conflicts = analysis(&dir, &pack, &spec, &e).0.iter().filter(|c| c.recipes.iter().any(|r| r.starts_with("vorda_studio:"))).cloned().collect();
     let changes = write::preview(&pack, &spec);
     let (error, warnings, files, target) = match plan(&dir, &e, &pack, &spec) {
         Ok(p) => {
@@ -996,7 +1319,7 @@ pub async fn studio_recipes_overview(core: CoreState<'_>, slug: String) -> Res<O
 #[tauri::command]
 pub async fn studio_recipes_query(core: CoreState<'_>, slug: String, query: Query) -> Res<Page> {
     let core = core.inner().clone();
-    crate::blocking(move || self::query(&core.layout()?, &slug, &query)).await
+    crate::blocking(move || query_with(&core.layout()?, &slug, &query, true)).await
 }
 
 #[tauri::command]
@@ -1118,6 +1441,158 @@ mod integration {
         assert!(dir.join("saves/Мир 1/datapacks/vorda_studio/data/thermal/recipes/tools/copper_pickaxe.json").is_file());
         assert_eq!(ledger(&dir).spec.removed.len(), 1);
         assert!(undo(&layout, "test-pack").is_err(), "второй откат — нечего");
+    }
+
+    /// Сборка с модами-JAR: в каждом рецепт и тег, у первого — перевод.
+    fn pack_with_jars(n: usize) -> (tempfile::TempDir, PathBuf, Env) {
+        use std::io::Write;
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("instances/p");
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        let mut e = fake_pack(&dir, false);
+        for i in 0..n {
+            let jar = dir.join(format!("mods/m{i:02}.jar"));
+            let mut z = zip::ZipWriter::new(fs::File::create(&jar).unwrap());
+            let opt = zip::write::SimpleFileOptions::default();
+            z.start_file(format!("data/m{i}/recipes/thing.json"), opt).unwrap();
+            z.write_all(format!(r#"{{"type":"minecraft:crafting_shapeless","ingredients":[{{"item":"minecraft:stick"}}],"result":{{"item":"m{i}:thing"}}}}"#).as_bytes()).unwrap();
+            z.start_file(format!("data/m{i}/tags/items/things.json"), opt).unwrap();
+            z.write_all(format!(r#"{{"values":["m{i}:thing"]}}"#).as_bytes()).unwrap();
+            z.start_file(format!("assets/m{i}/models/item/thing.json"), opt).unwrap();
+            z.write_all(b"{}").unwrap();
+            z.start_file(format!("assets/m{i}/lang/ru_ru.json"), opt).unwrap();
+            z.write_all(format!(r#"{{"item.m{i}.thing":"Штука {i}"}}"#).as_bytes()).unwrap();
+            z.finish().unwrap();
+            e.mods.push((format!("m{i}"), format!("Мод {i}"), jar));
+        }
+        (t, dir, e)
+    }
+
+    fn job() -> Job {
+        Job { key: "k".into(), stop: AtomicBool::new(false), seen: Mutex::new(Instant::now()), waiters: AtomicUsize::new(0), st: Mutex::default(), cv: Condvar::new() }
+    }
+
+    #[test]
+    fn parallel_read_with_disk_cache_matches_and_shows_progress() {
+        let (_t, dir, e) = pack_with_jars(12);
+        SNAPSHOT_MS.store(0, Ordering::Relaxed);
+        let j = job();
+        let (p, info) = read_pack(&dir, &e, &j).unwrap();
+        SNAPSHOT_MS.store(1500, Ordering::Relaxed);
+        assert_eq!((info.roots, info.cached), (12, 0), "первое чтение — без кэша");
+        assert_eq!(p.recipes.len(), 12);
+        assert_eq!(p.name("m3:thing"), "Штука 3");
+        assert!(p.items.contains("m11:thing"));
+        let st = lock(&j.st);
+        assert_eq!((st.progress.done, st.progress.total), (12, 12));
+        assert!(st.progress.partial, "по ходу был частичный список");
+        drop(st);
+        // второе открытие — все JAR из кэша на диске, данные те же
+        assert_eq!(fs::read_dir(dir.join(jarcache::DIR)).unwrap().count(), 12);
+        let (p2, info2) = read_pack(&dir, &e, &job()).unwrap();
+        assert_eq!(info2.cached, 12);
+        assert_eq!(p2.recipes.iter().map(|r| &r.id).collect::<Vec<_>>(), p.recipes.iter().map(|r| &r.id).collect::<Vec<_>>());
+        assert_eq!(p2.tags, p.tags);
+        assert_eq!(p2.russian, p.russian);
+        // поменялся один мод — перечитан только он; удалённый мод — файл кэша убран
+        let mut e2 = e.clone();
+        let gone = e2.mods.pop().unwrap();
+        fs::remove_file(&gone.2).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&e2.mods[0].2, fs::read(&e2.mods[1].2).unwrap()).unwrap();
+        let (_, info3) = read_pack(&dir, &e2, &job()).unwrap();
+        assert_eq!((info3.roots, info3.cached), (11, 10));
+        assert_eq!(fs::read_dir(dir.join(jarcache::DIR)).unwrap().count(), 11);
+    }
+
+    #[test]
+    fn stopped_or_abandoned_read_ends() {
+        let (_t, dir, e) = pack_with_jars(3);
+        let j = job();
+        j.stop.store(true, Ordering::Relaxed);
+        assert_eq!(read_pack(&dir, &e, &j).err().as_deref(), Some(STOPPED));
+        // панель давно не спрашивала и никто не ждёт — бросаем; ждут (иконки, квесты) — читаем дальше
+        let j = job();
+        *lock(&j.seen) = Instant::now() - STALE - Duration::from_secs(1);
+        assert!(j.stale());
+        j.waiters.store(1, Ordering::SeqCst);
+        assert!(!j.stale());
+    }
+
+    #[test]
+    fn overview_does_not_wait_and_load_does() {
+        let (t, dir, _) = pack_with_jars(4);
+        fs::write(dir.join(library::MANIFEST), r#"{"name":"Тест","minecraft":"1.20.1","loader":"forge-47.3.0"}"#).unwrap();
+        let layout = Layout::new(t.path());
+        // обзор отвечает сразу: либо уже готово, либо ход чтения; потом — готово
+        let mut ready = false;
+        for _ in 0..200 {
+            let o = overview(&layout, "p").unwrap();
+            if o.loading.is_none() {
+                assert_eq!(o.read.roots, 4);
+                ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(ready);
+        let e = env(&layout, &dir).unwrap();
+        assert_eq!(load(&dir, &e).unwrap().0.recipes.len(), 4);
+        // остановка без чтения — ничего не ломает
+        assert_eq!(query_with(&layout, "p", &serde_json::from_value(json!({"what": "stop"})).unwrap(), true).unwrap().total, 0);
+        // для квестов запрос ждёт чтения и отдаёт всё
+        assert_eq!(query(&layout, "p", &serde_json::from_value(json!({"what": "recipes"})).unwrap()).unwrap().total, 4);
+    }
+
+    /// Порог скорости: 120 модов по ~250 файлов данных; повторное открытие (кэш на диске) — меньше секунды.
+    #[test]
+    fn big_pack_reopens_under_a_second() {
+        use std::io::Write;
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("instances/big");
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        let mut e = fake_pack(&dir, false);
+        for i in 0..120 {
+            let jar = dir.join(format!("mods/mod{i:03}.jar"));
+            let mut z = zip::ZipWriter::new(std::io::BufWriter::new(fs::File::create(&jar).unwrap()));
+            let opt = zip::write::SimpleFileOptions::default();
+            for k in 0..120 {
+                z.start_file(format!("data/mod{i}/recipes/r{k}.json"), opt).unwrap();
+                z.write_all(format!(r#"{{"type":"minecraft:crafting_shaped","pattern":["AA","B "],"key":{{"A":{{"item":"mod{i}:a{k}"}},"B":{{"tag":"c:rods"}}}},"result":{{"item":"mod{i}:item{k}","count":2}}}}"#).as_bytes()).unwrap();
+                z.start_file(format!("data/mod{i}/loot_tables/blocks/b{k}.json"), opt).unwrap();
+                z.write_all(format!(r#"{{"type":"minecraft:block","pools":[{{"rolls":1,"entries":[{{"type":"minecraft:item","name":"mod{i}:item{k}"}}]}}]}}"#).as_bytes()).unwrap();
+                z.start_file(format!("assets/mod{i}/models/item/item{k}.json"), opt).unwrap();
+                z.write_all(b"{}").unwrap();
+                z.start_file(format!("assets/mod{i}/textures/item/item{k}.png"), opt).unwrap();
+                z.write_all(&[0u8; 300]).unwrap();
+            }
+            for k in 0..10 {
+                z.start_file(format!("data/c/tags/items/t{k}.json"), opt).unwrap();
+                z.write_all(format!(r#"{{"values":["mod{i}:item{k}"]}}"#).as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+            e.mods.push((format!("mod{i}"), format!("Мод {i}"), jar));
+        }
+        let started = Instant::now();
+        let (p, cold) = read_pack(&dir, &e, &job()).unwrap();
+        let cold_wall = started.elapsed();
+        assert_eq!(p.recipes.len(), 120 * 120);
+        let started = Instant::now();
+        let (p2, warm) = read_pack(&dir, &e, &job()).unwrap();
+        let warm_wall = started.elapsed();
+        assert_eq!(p2.recipes.len(), p.recipes.len());
+        assert_eq!(warm.cached, 120);
+        eprintln!("СКОРОСТЬ: первое чтение {cold_wall:?} ({cold:?}), повторное {warm_wall:?} ({warm:?})");
+        assert!(warm_wall < Duration::from_secs(1), "повторное открытие 120 модов: {warm_wall:?}");
+    }
+
+    #[test]
+    fn jar_cache_round_trip_and_wrong_key() {
+        let x = scan::Extract { notes: vec!["assets/a/models/item/b.json".into()], files: vec![("data/a/recipes/b.json".into(), "{\"x\":\"ё\"}".into())], failed: false };
+        let bytes = jarcache::encode("k1", &x);
+        assert_eq!(jarcache::decode(&bytes, "k1"), Some(x));
+        assert_eq!(jarcache::decode(&bytes, "k2"), None, "другой JAR — не наш кэш");
+        assert_eq!(jarcache::decode(&bytes[..bytes.len() / 2], "k1"), None, "обрезанный файл");
     }
 
     #[test]

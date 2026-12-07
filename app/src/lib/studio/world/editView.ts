@@ -1,0 +1,457 @@
+// 3D-предпросмотр постройки с правками: тот же меш Музея (mesh.ts) и нейтральные цвета (colorLook), но сцена
+// разбита на куски 32³ — правка перестраивает только задетые куски, а не всю постройку (слабым ПК это важно).
+// Выбор блока под курсором — луч по сетке (DDA), без чтения пикселей с видеокарты. Рисуем по запросу, без цикла.
+import { buildMesh, FLOATS, type Mesh } from '$lib/museum/mesh';
+import { colorLook } from '$lib/museum/demo';
+import { daylight } from '$lib/museum/renderer';
+import type { BlockLook, Look } from '$lib/museum/api';
+import { unify, type WorldPreview } from '$lib/museum/world';
+import { paint, rotState, touchedChunks, type EditGroup, type V3 } from './edits';
+
+export const CHUNK = 32;
+const AIR = /^minecraft:(air|cave_air|void_air)$/;
+
+const VS = `
+attribute vec3 a_pos; attribute vec2 a_loc; attribute vec4 a_rect; attribute vec3 a_col; attribute vec3 a_nrm; attribute float a_flag;
+uniform mat4 u_mvp;
+varying vec3 v_col; varying vec3 v_nrm; varying float v_flag;
+void main(){ v_col=a_col; v_nrm=a_nrm; v_flag=a_flag; gl_Position=u_mvp*vec4(a_pos,1.0); }`;
+const FS = `
+precision mediump float;
+uniform vec3 u_sun; uniform vec3 u_sunCol; uniform vec3 u_amb; uniform float u_glow; uniform float u_alpha;
+varying vec3 v_col; varying vec3 v_nrm; varying float v_flag;
+void main(){
+  float shade=abs(v_nrm.y)>0.5?(v_nrm.y>0.0?1.0:0.55):(abs(v_nrm.z)>0.5?0.86:0.72);
+  vec3 lit=v_col*(u_amb+u_sunCol*max(dot(v_nrm,u_sun),0.0))*shade;
+  if(v_flag>1.5) lit=mix(lit,v_col*1.15,u_glow);
+  if(v_flag>3.5) lit=v_col;
+  gl_FragColor=vec4(lit,u_alpha);
+}`;
+
+type M4 = Float32Array;
+function persp(fov: number, aspect: number, near: number, far: number): M4 {
+  const f = 1 / Math.tan(fov / 2),
+    nf = 1 / (near - far);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+}
+function lookAt(e: number[], c: number[]): M4 {
+  let [zx, zy, zz] = [e[0] - c[0], e[1] - c[1], e[2] - c[2]];
+  let l = Math.hypot(zx, zy, zz) || 1;
+  [zx, zy, zz] = [zx / l, zy / l, zz / l];
+  let [xx, xy, xz] = [zz, 0, -zx];
+  l = Math.hypot(xx, xy, xz) || 1;
+  [xx, xy, xz] = [xx / l, xy / l, xz / l];
+  const [yx, yy, yz] = [zy * xz - zz * xy, zz * xx - zx * xz, zx * xy - zy * xx];
+  return new Float32Array([xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0, -(xx * e[0] + xy * e[1] + xz * e[2]), -(yx * e[0] + yy * e[1] + yz * e[2]), -(zx * e[0] + zy * e[1] + zz * e[2]), 1]);
+}
+function mul(a: M4, b: M4): M4 {
+  const o = new Float32Array(16);
+  for (let i = 0; i < 4; i++)
+    for (let j = 0; j < 4; j++) {
+      let s = 0;
+      for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k];
+      o[i * 4 + j] = s;
+    }
+  return o;
+}
+
+interface Gpu {
+  solid: WebGLBuffer | null;
+  glass: WebGLBuffer | null;
+  nSolid: number;
+  nGlass: number;
+}
+export interface Hit {
+  /** блок под курсором (y = −1 — земля под постройкой) */
+  cell: V3;
+  /** нормаль грани, в которую попали */
+  normal: V3;
+}
+
+/** Сетка постройки в системе вида. Только LOD 1: у крупной постройки превью грубее, и править по нему нельзя. */
+export function gridOf(w: WorldPreview): { palette: string[]; grid: Uint16Array; size: V3 } | null {
+  const u = unify(w);
+  if (u.tiles.some((t) => t.lod !== 1)) return null;
+  const size: V3 = [w.ax, w.ay, w.az];
+  const grid = new Uint16Array(size[0] * size[1] * size[2]);
+  for (const t of u.tiles) {
+    const b = t.build;
+    for (let y = 0; y < b.sy; y++)
+      for (let z = 0; z < b.sz; z++) {
+        const src = (y * b.sz + z) * b.sx;
+        const dst = ((t.oy + y) * size[2] + t.oz + z) * size[0] + t.ox;
+        for (let x = 0; x < b.sx; x++) {
+          const v = b.indices[src + x];
+          if (v) grid[dst + x] = v;
+        }
+      }
+  }
+  return { palette: u.palette, grid, size };
+}
+
+export class EditView {
+  gl: WebGLRenderingContext;
+  private prog: WebGLProgram;
+  private chunks = new Map<string, Gpu>();
+  private hi: Gpu | null = null;
+  size: V3 = [1, 1, 1];
+  cam = { yaw: 0.75, pitch: 0.6, dist: 60, pan: [0, 0, 0] as V3 };
+  hour = 15;
+  /** состояния в системе вида (повёрнутые) — индекс в сетке */
+  palette: string[] = [];
+  private ids = new Map<string, number>();
+  private looks: BlockLook[] = [];
+  private base: Uint16Array = new Uint16Array(0);
+  grid: Uint16Array = new Uint16Array(0);
+  private shown: EditGroup[] = [];
+  private q = 0;
+  /** сколько миллисекунд ушло на последнюю перестройку (для отчёта о скорости) */
+  lastRebuild = { chunks: 0, ms: 0 };
+
+  static create(canvas: HTMLCanvasElement): EditView | null {
+    const gl = canvas.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true }) as WebGLRenderingContext | null;
+    if (!gl) return null;
+    try {
+      return new EditView(gl);
+    } catch {
+      return null;
+    }
+  }
+
+  private constructor(gl: WebGLRenderingContext) {
+    this.gl = gl;
+    const sh = (type: number, src: string) => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader');
+      return s;
+    };
+    const p = gl.createProgram()!;
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link');
+    this.prog = p;
+  }
+
+  /** Постройка из превью (уже повёрнутая на q) и слой правок. false — постройка слишком велика для правки. */
+  load(w: WorldPreview, q: number, groups: EditGroup[], on: boolean): boolean {
+    const g = gridOf(w);
+    if (!g) return false;
+    this.q = q;
+    this.size = g.size;
+    // превью ядра поворачивает места, но не состояния — доворачиваем, чтобы ступени и лестницы смотрели верно
+    this.palette = g.palette.map((s) => rotState(s, q));
+    this.ids = new Map(this.palette.map((s, i) => [s, i]));
+    this.looks = colorLook(this.palette).blocks;
+    this.base = g.grid;
+    this.grid = g.grid.slice();
+    this.shown = [];
+    for (const c of this.chunks.values()) this.free(c);
+    this.chunks.clear();
+    this.applyEdits(groups, on, true);
+    const m = Math.max(...this.size);
+    this.cam = { yaw: 0.75, pitch: 0.6, dist: m * 1.5 + 8, pan: [0, 0, 0] };
+    return true;
+  }
+
+  private idOf(state: string): number {
+    if (!state || AIR.test(state.replace(/\[.*$/, ''))) return 0;
+    let i = this.ids.get(state);
+    if (i === undefined) {
+      i = this.palette.length;
+      this.palette.push(state);
+      this.ids.set(state, i);
+      this.looks.push(colorLook([state]).blocks[0]);
+    }
+    return i;
+  }
+
+  /** Новый слой правок: пересчитать клетки и перестроить только задетые куски (all — все куски). */
+  applyEdits(groups: EditGroup[], on: boolean, all = false) {
+    const t0 = performance.now();
+    const [sx, sy, sz] = this.size;
+    const dirty = all ? null : new Set([...touchedChunks(this.shown, this.q, this.size, CHUNK), ...touchedChunks(groups, this.q, this.size, CHUNK)]);
+    // вернуть исходные клетки там, где были прежние правки, и нарисовать новые
+    const reset = (p: V3) => {
+      const i = (p[1] * sz + p[2]) * sx + p[0];
+      this.grid[i] = this.base[i];
+    };
+    paint(this.shown, true, this.q, this.size, (p) => inside(p, this.size) && reset(p));
+    paint(groups, on, this.q, this.size, (p, s) => {
+      if (inside(p, this.size)) this.grid[(p[1] * sz + p[2]) * sx + p[0]] = this.idOf(s);
+    });
+    this.shown = on ? structuredClone(groups.filter((g) => g.on)) : [];
+    const keys = dirty ?? allChunks(this.size);
+    for (const k of keys) {
+      const [cx, cy, cz] = k.split(',').map(Number);
+      if (cx < 0 || cy < 0 || cz < 0 || cx * CHUNK >= sx || cy * CHUNK >= sy || cz * CHUNK >= sz) continue;
+      this.rebuild(cx, cy, cz);
+    }
+    this.lastRebuild = { chunks: keys.size, ms: Math.round(performance.now() - t0) };
+  }
+
+  private rebuild(cx: number, cy: number, cz: number) {
+    const [sx, sy, sz] = this.size;
+    const o: V3 = [cx * CHUNK, cy * CHUNK, cz * CHUNK];
+    const d: V3 = [Math.min(CHUNK, sx - o[0]), Math.min(CHUNK, sy - o[1]), Math.min(CHUNK, sz - o[2])];
+    const indices = new Uint16Array(d[0] * d[1] * d[2]);
+    let blocks = 0;
+    for (let y = 0; y < d[1]; y++)
+      for (let z = 0; z < d[2]; z++) {
+        const src = ((o[1] + y) * sz + o[2] + z) * sx + o[0];
+        const dst = (y * d[2] + z) * d[0];
+        for (let x = 0; x < d[0]; x++) {
+          const v = this.grid[src + x];
+          indices[dst + x] = v;
+          if (v) blocks++;
+        }
+      }
+    const key = `${cx},${cy},${cz}`;
+    const old = this.chunks.get(key);
+    if (old) this.free(old);
+    this.chunks.delete(key);
+    if (!blocks) return;
+    const look: Look = { textures: [], blocks: this.looks, source: '', missing: 0 };
+    const m = buildMesh({ sx: d[0], sy: d[1], sz: d[2], title: '', mc: '', palette: this.palette, indices, blocks }, look, []);
+    shift(m, o);
+    this.chunks.set(key, this.upload(m.solid, m.glass));
+  }
+
+  private upload(solid: Float32Array, glass: Float32Array): Gpu {
+    const gl = this.gl;
+    const buf = (a: Float32Array) => {
+      if (!a.length) return null;
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
+      return b;
+    };
+    return { solid: buf(solid), glass: buf(glass), nSolid: solid.length / FLOATS, nGlass: glass.length / FLOATS };
+  }
+  private free(g: Gpu | null) {
+    if (!g) return;
+    this.gl.deleteBuffer(g.solid);
+    this.gl.deleteBuffer(g.glass);
+  }
+
+  /** Подсветка: коробка от a до b включительно (null — убрать). danger — красная (убрать блок). */
+  highlight(a: V3 | null, b: V3 | null = a, danger = false) {
+    this.free(this.hi);
+    this.hi = a && b ? this.upload(new Float32Array(0), boxMesh(a, b, danger ? [1, 0.35, 0.3] : [1, 0.82, 0.35])) : null;
+  }
+
+  private eyeTarget() {
+    const [sx, sy, sz] = this.size;
+    const { yaw, pitch, dist, pan } = this.cam;
+    const target = [sx / 2 + pan[0], sy / 3 + pan[1], sz / 2 + pan[2]];
+    const eye = [target[0] + Math.cos(yaw) * Math.cos(pitch) * dist, target[1] + Math.sin(pitch) * dist, target[2] + Math.sin(yaw) * Math.cos(pitch) * dist];
+    return { eye, target };
+  }
+  /** Направление взгляда камеры (для «как ставить»: ступени, двери). */
+  forward(): V3 {
+    const { eye, target } = this.eyeTarget();
+    const f = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+    const l = Math.hypot(f[0], f[1], f[2]) || 1;
+    return [f[0] / l, f[1] / l, f[2] / l];
+  }
+  /** Сдвиг камеры (правая кнопка): dx, dy — пиксели. */
+  panBy(dx: number, dy: number) {
+    const f = this.forward();
+    const right = norm([-f[2], 0, f[0]]);
+    const up = cross(right, f);
+    const k = this.cam.dist * 0.0016;
+    for (let i = 0; i < 3; i++) this.cam.pan[i] += (-right[i] * dx + up[i] * dy) * k;
+  }
+
+  /** Луч из точки canvas (CSS-пиксели) — первый непустой блок или земля под постройкой. */
+  pick(px: number, py: number): Hit | null {
+    const c = this.gl.canvas as HTMLCanvasElement;
+    const w = c.clientWidth || 1,
+      h = c.clientHeight || 1;
+    const nx = (px / w) * 2 - 1,
+      ny = 1 - (py / h) * 2;
+    const { eye } = this.eyeTarget();
+    const f = this.forward();
+    const right = norm([-f[2], 0, f[0]]);
+    const up = cross(right, f);
+    const t = Math.tan(0.4);
+    const dir = norm([0, 1, 2].map((i) => f[i] + right[i] * nx * t * (w / h) + up[i] * ny * t) as V3);
+    return raycast(eye as V3, dir, this.size, (x, y, z) => {
+      const v = this.grid[(y * this.size[2] + z) * this.size[0] + x];
+      return v !== 0 && this.looks[v]?.kind !== 'air';
+    });
+  }
+  /** Состояние блока в клетке вида ('' — пусто). */
+  stateAt(p: V3): string {
+    if (!inside(p, this.size)) return '';
+    const v = this.grid[(p[1] * this.size[2] + p[2]) * this.size[0] + p[0]];
+    return v ? this.palette[v] : '';
+  }
+
+  get maxDist() {
+    return Math.max(...this.size) * 4 + 20;
+  }
+
+  draw() {
+    const gl = this.gl,
+      c = gl.canvas as HTMLCanvasElement;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(c.clientWidth * dpr)),
+      h = Math.max(1, Math.round(c.clientHeight * dpr));
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    }
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const { eye, target } = this.eyeTarget();
+    const dist = this.cam.dist;
+    const mvp = mul(persp(0.8, w / h, Math.max(0.1, dist / 300), dist * 4 + Math.max(...this.size) * 2), lookAt(eye, target));
+    const L = daylight(this.hour);
+    gl.useProgram(this.prog);
+    const u = (n: string) => gl.getUniformLocation(this.prog, n);
+    gl.uniformMatrix4fv(u('u_mvp'), false, mvp);
+    gl.uniform3fv(u('u_sun'), L.sun);
+    gl.uniform3fv(u('u_sunCol'), L.sunCol);
+    gl.uniform3fv(u('u_amb'), L.amb);
+    gl.uniform1f(u('u_glow'), L.glow);
+    gl.enable(gl.DEPTH_TEST);
+    const bind = (b: WebGLBuffer) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      let off = 0;
+      for (const [name, n] of [['a_pos', 3], ['a_loc', 2], ['a_rect', 4], ['a_col', 3], ['a_nrm', 3], ['a_flag', 1]] as const) {
+        const loc = gl.getAttribLocation(this.prog, name);
+        if (loc >= 0) {
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, n, gl.FLOAT, false, FLOATS * 4, off * 4);
+        }
+        off += n;
+      }
+    };
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.uniform1f(u('u_alpha'), 1);
+    for (const g of this.chunks.values())
+      if (g.solid) {
+        bind(g.solid);
+        gl.drawArrays(gl.TRIANGLES, 0, g.nSolid);
+      }
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.uniform1f(u('u_alpha'), 0.82);
+    for (const g of this.chunks.values())
+      if (g.glass) {
+        bind(g.glass);
+        gl.drawArrays(gl.TRIANGLES, 0, g.nGlass);
+      }
+    if (this.hi?.glass) {
+      gl.uniform1f(u('u_alpha'), 0.42);
+      gl.disable(gl.DEPTH_TEST);
+      bind(this.hi.glass);
+      gl.drawArrays(gl.TRIANGLES, 0, this.hi.nGlass);
+      gl.enable(gl.DEPTH_TEST);
+    }
+    gl.depthMask(true);
+  }
+
+  dispose() {
+    for (const c of this.chunks.values()) this.free(c);
+    this.chunks.clear();
+    this.free(this.hi);
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+
+const inside = (p: V3, s: V3) => p[0] >= 0 && p[1] >= 0 && p[2] >= 0 && p[0] < s[0] && p[1] < s[1] && p[2] < s[2];
+const norm = (v: V3): V3 => {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+};
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+function allChunks(s: V3): Set<string> {
+  const out = new Set<string>();
+  for (let y = 0; y * CHUNK < s[1]; y++) for (let z = 0; z * CHUNK < s[2]; z++) for (let x = 0; x * CHUNK < s[0]; x++) out.add(`${x},${y},${z}`);
+  return out;
+}
+
+function shift(m: Mesh, o: V3) {
+  for (const a of [m.solid, m.glass])
+    for (let v = 0; v < a.length; v += FLOATS) {
+      a[v] += o[0];
+      a[v + 1] += o[1];
+      a[v + 2] += o[2];
+    }
+}
+
+/** Полупрозрачная коробка подсветки (формат вершин меша Музея, flag 4 — цвет без света). */
+export function boxMesh(a: V3, b: V3, col: [number, number, number]): Float32Array {
+  const lo = [0, 1, 2].map((i) => Math.min(a[i], b[i]) - 0.02);
+  const hi = [0, 1, 2].map((i) => Math.max(a[i], b[i]) + 1.02);
+  const faces: [V3, V3[]][] = [
+    [[0, 1, 0], [[lo[0], hi[1], hi[2]], [hi[0], hi[1], hi[2]], [hi[0], hi[1], lo[2]], [lo[0], hi[1], lo[2]]]],
+    [[0, -1, 0], [[lo[0], lo[1], lo[2]], [hi[0], lo[1], lo[2]], [hi[0], lo[1], hi[2]], [lo[0], lo[1], hi[2]]]],
+    [[0, 0, -1], [[hi[0], lo[1], lo[2]], [lo[0], lo[1], lo[2]], [lo[0], hi[1], lo[2]], [hi[0], hi[1], lo[2]]]],
+    [[0, 0, 1], [[lo[0], lo[1], hi[2]], [hi[0], lo[1], hi[2]], [hi[0], hi[1], hi[2]], [lo[0], hi[1], hi[2]]]],
+    [[1, 0, 0], [[hi[0], lo[1], hi[2]], [hi[0], lo[1], lo[2]], [hi[0], hi[1], lo[2]], [hi[0], hi[1], hi[2]]]],
+    [[-1, 0, 0], [[lo[0], lo[1], lo[2]], [lo[0], lo[1], hi[2]], [lo[0], hi[1], hi[2]], [lo[0], hi[1], lo[2]]]],
+  ];
+  const out = new Float32Array(6 * 6 * FLOATS);
+  let o = 0;
+  for (const [n, q] of faces)
+    for (const k of [0, 1, 2, 0, 2, 3]) {
+      out.set([...q[k], 0, 0, 0, 0, 0, 0, ...col, ...n, 4], o);
+      o += FLOATS;
+    }
+  return out;
+}
+
+/** Луч по сетке (Amanatides–Woo). Промах по блокам — попадание в землю y = 0 внутри постройки. */
+export function raycast(o: V3, d: V3, s: V3, solid: (x: number, y: number, z: number) => boolean): Hit | null {
+  // вход в коробку сетки
+  let t0 = 0,
+    t1 = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-9) {
+      if (o[i] < 0 || o[i] > s[i]) return ground(o, d, s);
+      continue;
+    }
+    const a = (0 - o[i]) / d[i],
+      b = (s[i] - o[i]) / d[i];
+    t0 = Math.max(t0, Math.min(a, b));
+    t1 = Math.min(t1, Math.max(a, b));
+  }
+  if (t0 > t1) return ground(o, d, s);
+  const p = [0, 1, 2].map((i) => o[i] + d[i] * (t0 + 1e-6));
+  const cell = p.map((v, i) => Math.min(s[i] - 1, Math.max(0, Math.floor(v)))) as V3;
+  const step = d.map((v) => (v > 0 ? 1 : -1));
+  const tMax = [0, 1, 2].map((i) => (Math.abs(d[i]) < 1e-9 ? Infinity : ((d[i] > 0 ? cell[i] + 1 : cell[i]) - o[i]) / d[i]));
+  const tDelta = d.map((v) => (Math.abs(v) < 1e-9 ? Infinity : Math.abs(1 / v)));
+  // нормаль входа: ось, по которой вошли
+  let axis = [0, 1, 2].reduce((best, i) => (Math.abs(d[i]) > 1e-9 && Math.abs(((d[i] > 0 ? 0 : s[i]) - o[i]) / d[i] - t0) < 1e-6 ? i : best), 1);
+  for (let n = 0; n < 4 * (s[0] + s[1] + s[2]); n++) {
+    if (solid(cell[0], cell[1], cell[2])) {
+      const normal: V3 = [0, 0, 0];
+      normal[axis] = -step[axis];
+      return { cell: [...cell] as V3, normal };
+    }
+    axis = tMax[0] < tMax[1] ? (tMax[0] < tMax[2] ? 0 : 2) : tMax[1] < tMax[2] ? 1 : 2;
+    cell[axis] += step[axis];
+    if (cell[axis] < 0 || cell[axis] >= s[axis]) return ground(o, d, s);
+    tMax[axis] += tDelta[axis];
+  }
+  return ground(o, d, s);
+}
+
+function ground(o: V3, d: V3, s: V3): Hit | null {
+  if (d[1] >= -1e-6 || o[1] <= 0) return null;
+  const t = -o[1] / d[1];
+  const x = Math.floor(o[0] + d[0] * t),
+    z = Math.floor(o[2] + d[2] * t);
+  if (x < 0 || z < 0 || x >= s[0] || z >= s[2]) return null;
+  return { cell: [x, -1, z], normal: [0, 1, 0] };
+}

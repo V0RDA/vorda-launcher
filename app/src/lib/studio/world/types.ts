@@ -1,5 +1,7 @@
 // Студия: world — «Мир и спавн». Типы = ядро src-tauri/src/studio_world.rs (serde camelCase).
 
+import type { EditGroup } from './edits';
+
 export type SourceKind = '' | 'world' | 'museum' | 'file' | 'ai';
 export type Mode = 'template' | 'structure';
 export type Generator = 'normal' | 'flat' | 'void';
@@ -47,6 +49,10 @@ export interface WorldConfig {
   /** Стартовой книги здесь нет: она одна на сборку, в «Проверке и выпуске». */
   kit: KitItem[];
   autostart: boolean;
+  /** Правки поверх постройки (3D-редактор): отдельный слой, исходник не меняется. Места — в системе исходника. */
+  edits: EditGroup[];
+  /** Слой правок включён (выключенный не запекается) */
+  editsOn: boolean;
 }
 
 export interface SaveInfo {
@@ -104,6 +110,8 @@ export interface Picked {
 
 export interface PreviewRaw {
   vmuw: string;
+  /** kind 'blocks': блоки ванили и модов сборки, которые можно ставить */
+  blocks?: string[];
   origin: [number, number, number];
   size: [number, number, number];
 }
@@ -150,6 +158,8 @@ export const DEFAULT_CONFIG: WorldConfig = {
   rules: {},
   kit: [],
   autostart: true,
+  edits: [],
+  editsOn: true,
 };
 
 /** Правила мира, которые показываем переключателями (остальные — в «Все правила»). Значения по умолчанию — как в игре. */

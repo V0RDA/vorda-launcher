@@ -575,7 +575,20 @@ impl Book {
                 "defaultShape",
                 r.str_at("default_quest_shape").unwrap_or(""),
             )
-            .n("images", r.list_at("images").len() as f64)
+            .b(
+                "hideLines",
+                r.bool_at("default_hide_dependency_lines").unwrap_or(false),
+            )
+            .v(
+                "images",
+                Node::list(
+                    r.list_at("images")
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| image_model(i, n))
+                        .collect(),
+                ),
+            )
             .v("links", Node::list(links))
             .v("quests", Node::list(quests))
             .done()
@@ -1638,6 +1651,14 @@ impl Book {
                 changes.push(format!("Название книги: «{title}»"));
             }
         }
+        // фигура квестов по умолчанию для всей книги (data.snbt default_quest_shape)
+        if let (Some(s), Some(data)) = (model.str_at("defaultShape").filter(|s| valid_shape(s)), self.data.as_mut()) {
+            let root = &mut data.doc.root;
+            if root.str_at("default_quest_shape").unwrap_or("") != s && !(s.is_empty() && root.get("default_quest_shape").is_none()) {
+                root.set("default_quest_shape", Node::str(s));
+                changes.push(format!("Фигура квестов в книге: {}", if s.is_empty() { "круг" } else { s }));
+            }
+        }
 
         // группы глав
         let model_groups = model.list_at("groups");
@@ -1836,6 +1857,14 @@ impl Book {
                     root.set("default_quest_shape", Node::str(s));
                 }
             }
+            if let Some(h) = mc.bool_at("hideLines") {
+                field(
+                    root,
+                    "default_hide_dependency_lines",
+                    Node::bool(h),
+                    Node::bool(false),
+                );
+            }
             // квесты
             let model_quests = mc.list_at("quests");
             let list = ensure_list(root, "quests");
@@ -1845,6 +1874,29 @@ impl Book {
                 apply_quest(q, m, cx, fresh, lang_mode, &mut quest_texts, &filename)
             })?;
             texts.items.extend(quest_texts);
+            // картинки на холсте главы: после квестов — «показать после квеста» может ссылаться на новый квест
+            if let Some(list) = mc.get("images").filter(|n| matches!(n.val, Val::List { .. })) {
+                let old: Vec<Node> = root.list_at("images").into_iter().cloned().collect();
+                let mut out = Vec::new();
+                for m in list.items().into_iter().take(500) {
+                    let mut n = m
+                        .i64_at("k")
+                        .and_then(|k| usize::try_from(k).ok())
+                        .and_then(|k| old.get(k).cloned())
+                        .unwrap_or_else(Node::compound);
+                    apply_image(&mut n, m, &mut cx)?;
+                    out.push(n);
+                }
+                let same = old.len() == out.len() && old.iter().zip(&out).all(|(a, b)| a.same(b));
+                if !same {
+                    if out.is_empty() {
+                        root.remove("images");
+                    } else {
+                        root.set("images", Node::list(out));
+                    }
+                    cx.changes.push(format!("Глава «{title}»: картинки на холсте ({})", list.items().len()));
+                }
+            }
         }
         // удалённые главы
         let mut removed_chapters = Vec::new();
@@ -2237,6 +2289,95 @@ fn apply_quest(
 
 /// Ключ названия книги в lang/ (FTB 1.21+: `file.0000000000000001.title`).
 const BOOK_TITLE_KEY: &str = "file.0000000000000001.title";
+
+/// FTB 2001 показывает подсказку картинки игроку, только если у неё есть `click` (ChapterImageButton.checkMouseOver,
+/// проверено в игре). Этот щелчок ничего не делает: `custom:` уходит в CustomClickEvent, а слушателя у него нет.
+const HOVER_CLICK: &str = "custom:vorda_studio:hover";
+
+/// Картинка на холсте главы (`ChapterImage` FTB Quests 2001): позиция, размер, поворот, текстура и необязательное.
+/// `k` — номер в файле: по нему при сохранении берётся старый узел, и чужие поля остаются.
+fn image_model(i: usize, n: &Node) -> Node {
+    obj()
+        .n("k", i as f64)
+        .n("x", n.f64_at("x").unwrap_or(0.0))
+        .n("y", n.f64_at("y").unwrap_or(0.0))
+        .n("width", n.f64_at("width").unwrap_or(1.0))
+        .n("height", n.f64_at("height").unwrap_or(1.0))
+        .n("rotation", n.f64_at("rotation").unwrap_or(0.0))
+        .s("image", n.str_at("image").unwrap_or(""))
+        .strs("hover", &n.strings_at("hover").unwrap_or_default())
+        .s("click", n.str_at("click").filter(|c| *c != HOVER_CLICK).unwrap_or(""))
+        .n("color", n.i64_at("color").unwrap_or(0xFFFFFF) as f64)
+        .n("alpha", n.i64_at("alpha").unwrap_or(255) as f64)
+        .n("order", n.i64_at("order").unwrap_or(0) as f64)
+        .s("dependency", n.str_at("dependency").and_then(norm_id).as_deref().unwrap_or(""))
+        .b("corner", n.bool_at("corner").unwrap_or(false))
+        .b("dev", n.bool_at("dev").unwrap_or(false))
+        .done()
+}
+
+/// Ставит ключ, только если значение по смыслу другое (чтобы не менять `1.0d` на `1d` зря).
+fn set_same(n: &mut Node, key: &str, v: Node) {
+    if !n.get(key).is_some_and(|c| c.same(&v)) {
+        n.set(key, v);
+    }
+}
+
+fn apply_image(n: &mut Node, m: &Node, cx: &mut Ctx) -> Result<(), String> {
+    let num = |k: &str, def: f64, lo: f64, hi: f64| m.f64_at(k).filter(|v| v.is_finite()).unwrap_or(def).clamp(lo, hi);
+    let image = m.str_at("image").unwrap_or("").trim();
+    if !super::theme::texture_ok(image) {
+        return Err(format!("Картинка на холсте: неверный путь «{}».", image.chars().take(60).collect::<String>()));
+    }
+    // как пишет FTB: x, y, размер, поворот и картинка — всегда; остальное — только если не по умолчанию
+    set_same(n, "x", Node::double(num("x", 0.0, -1e5, 1e5), cx.d));
+    set_same(n, "y", Node::double(num("y", 0.0, -1e5, 1e5), cx.d));
+    set_same(n, "width", Node::double(num("width", 1.0, 0.05, 64.0), cx.d));
+    set_same(n, "height", Node::double(num("height", 1.0, 0.05, 64.0), cx.d));
+    set_same(n, "rotation", Node::double(num("rotation", 0.0, -360.0, 360.0), cx.d));
+    set_same(n, "image", Node::str(image));
+    let hover: Vec<String> = m
+        .list_at("hover")
+        .iter()
+        .filter_map(|l| l.as_str())
+        .map(|l| clean_line(l, 300))
+        .take(10)
+        .collect();
+    let hover_old = n.strings_at("hover").unwrap_or_default();
+    if hover != hover_old {
+        put(n, "hover", (!hover.iter().all(String::is_empty)).then(|| Node::list(hover.iter().map(|l| Node::str(l)).collect())));
+    }
+    let mut click = clean_line(m.str_at("click").unwrap_or(""), 300);
+    let has_hover = !hover.iter().all(String::is_empty);
+    let fresh = m.f64_at("k").unwrap_or(-1.0) < 0.0;
+    if click.is_empty() && has_hover && (fresh || hover != hover_old || n.str_at("click") == Some(HOVER_CLICK)) {
+        click = HOVER_CLICK.into();
+    }
+    field(n, "click", Node::str(&click), Node::str(""));
+    if click.is_empty() {
+        n.remove("click");
+    }
+    let int = |k: &str, def: i64, lo: i64, hi: i64| m.i64_at(k).unwrap_or(def).clamp(lo, hi);
+    for (k, def, lo, hi) in [("color", 0xFFFFFF, 0, 0xFFFFFF), ("alpha", 255, 0, 255), ("order", 0, -1000, 1000)] {
+        let v = int(k, def, lo, hi);
+        if v == def {
+            n.remove(k);
+        } else {
+            set_same(n, k, Node::int(v));
+        }
+    }
+    for k in ["corner", "dev"] {
+        field(n, k, Node::bool(m.bool_at(k).unwrap_or(false)), Node::bool(false));
+    }
+    let dep = m.str_at("dependency").unwrap_or("").trim();
+    if dep.is_empty() {
+        n.remove("dependency");
+    } else {
+        let id = cx.id(dep)?;
+        set_same(n, "dependency", Node::str(&id));
+    }
+    Ok(())
+}
 
 /// Подпись квеста для сводки: название, иначе то, что показывает интерфейс (`label`), иначе по первой задаче.
 fn quest_label(m: &Node) -> String {

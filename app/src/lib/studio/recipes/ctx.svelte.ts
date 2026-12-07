@@ -2,7 +2,11 @@
 import { getContext, setContext } from 'svelte';
 import { api } from './api';
 import { normalize } from './logic';
-import type { DraftReport, Overview, Page, Query, Spec } from './types';
+import type { DraftReport, Overview, Page, Progress, Query, Spec } from './types';
+
+/** Как часто спрашивать ядро о ходе чтения сборки: первые 2 с чаще (повторное открытие — доли секунды) */
+export const POLL_MS = 350;
+const POLL_FAST_MS = 150;
 
 const KEY = Symbol('studio-recipes');
 
@@ -18,6 +22,13 @@ export class RecipesCtx {
   /** Иконки, которых правда нет (ядро ответило без них) — тогда буква */
   missing = $state<Record<string, true>>({});
   saving = $state(false);
+  /** Сборка ещё читается — ход чтения (null — прочитана) */
+  progress = $state<Progress | null>(null);
+  /** Меняется, когда данных стало больше (частичный список пополнился, сборка дочитана): вкладки спрашивают заново */
+  rev = $state(0);
+  private alive = true;
+  /** Автор правил черновик, пока читалась сборка: черновик с диска его правки не затирает */
+  private touched = false;
   private asked = new Set<string>();
   private urgent: string[] = [];
   private later: string[] = [];
@@ -31,17 +42,52 @@ export class RecipesCtx {
     this.slug = slug;
   }
 
-  async load() {
-    const o = await api.overview(this.slug);
-    this.o = o;
-    this.spec = normalize(o.draft);
-    this.names = { ...this.names, ...o.names };
+  /** Обзор сборки. Пока ядро читает моды — спрашиваем снова, показывая ход и уже прочитанное. true — ждали чтения. */
+  async load(): Promise<boolean> {
+    this.alive = true;
+    this.touched = false;
+    let waited = false;
+    let seen = '';
+    const started = Date.now();
+    for (;;) {
+      const o = await api.overview(this.slug);
+      if (!this.alive) return waited;
+      this.names = { ...this.names, ...o.names };
+      if (!o.loading) {
+        this.o = o;
+        this.progress = null;
+        if (!this.touched) this.spec = normalize(o.draft);
+        this.rev++;
+        break;
+      }
+      waited = true;
+      if (!this.o || this.o.loading) this.o = o; // до конца чтения — частичные числа; прочитанное ранее не затираем
+      this.progress = o.loading;
+      if (!this.touched) this.spec = normalize(o.draft);
+      // частичный список пополнился — вкладки перечитают
+      const mark = o.loading.partial ? `${o.counts.recipes}:${o.counts.items}` : '';
+      if (mark !== seen) {
+        seen = mark;
+        if (mark) this.rev++;
+      }
+      await new Promise((r) => setTimeout(r, Date.now() - started < 2000 ? POLL_FAST_MS : POLL_MS));
+      if (!this.alive) return waited;
+    }
     await this.plan();
+    return waited;
+  }
+
+  /** Автор ушёл из «Рецептов»: перестать спрашивать и остановить чтение (прочитанное останется в кэше на диске). */
+  stop() {
+    this.alive = false;
+    if (this.progress) void api.query(this.slug, { what: 'stop' }).catch(() => {});
+    this.seen?.disconnect();
   }
 
   /** Любая правка черновика: сразу в интерфейс, в ядро — с задержкой (черновик сохраняется на диск). */
   set(next: Spec) {
     this.spec = next;
+    this.touched = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.plan(), 350);
   }

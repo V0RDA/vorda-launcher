@@ -53,7 +53,7 @@ export function index(book: Book): Map<string, [Chapter, Quest]> {
 // Проверка книги
 // ---------------------------------------------------------------------------------------------
 
-export type IssueKind = 'cycle' | 'missing-dep' | 'missing-mod' | 'bad-item' | 'no-rewards' | 'no-tasks' | 'dup-id';
+export type IssueKind = 'cycle' | 'missing-dep' | 'missing-mod' | 'missing-item' | 'bad-item' | 'no-rewards' | 'no-tasks' | 'dup-id';
 
 export interface Issue {
   level: 'error' | 'warn';
@@ -63,6 +63,8 @@ export interface Issue {
   quests: string[];
   /** Для «предметов без мода»: каких модов нет */
   mods?: string[];
+  /** Для «предмет не найден»: какие id */
+  items?: string[];
 }
 
 /** Сильно связанные компоненты (Тарьян, без рекурсии): циклы зависимостей */
@@ -117,7 +119,12 @@ function cycles(book: Book): string[][] {
   return out;
 }
 
-export function checkBook(book: Book, namespaces: string[] | null, names: Record<string, string> = {}): Issue[] {
+/**
+ * Проверка книги. `known` — предметы, которые правда есть в сборке (справочник: у предмета есть модель и состояние блока
+ * в JAR включённых модов). Предмет мода, который в сборке есть, но такого предмета у него нет, — FTB покажет
+ * «Отсутствует предмет».
+ */
+export function checkBook(book: Book, namespaces: string[] | null, names: Record<string, string> = {}, known: Set<string> | null = null): Issue[] {
   const issues: Issue[] = [];
   const all = index(book);
   const nm = (id: string) => {
@@ -156,6 +163,9 @@ export function checkBook(book: Book, namespaces: string[] | null, names: Record
     const have = new Set(namespaces);
     const byMod = new Map<string, Set<string>>();
     const bad: string[] = [];
+    // пространства имён, по которым справочник что-то знает: только их и можно так проверять
+    const knownNs = known ? new Set([...known].map(ns)) : null;
+    const lost = new Map<string, Set<string>>();
     for (const q of book.chapters.flatMap((c) => c.quests)) {
       const id = q.id;
       const items: ItemRef[] = [...q.tasks.map((t) => t.item), ...q.rewards.map((r) => r.item), q.icon].filter((x): x is ItemRef => !!x);
@@ -168,6 +178,9 @@ export function checkBook(book: Book, namespaces: string[] | null, names: Record
         if (!have.has(n)) {
           if (!byMod.has(n)) byMod.set(n, new Set());
           byMod.get(n)!.add(id);
+        } else if (known && knownNs?.has(n) && !it.id.startsWith('#') && !it.texture && !known.has(it.id)) {
+          if (!lost.has(it.id)) lost.set(it.id, new Set());
+          lost.get(it.id)!.add(id);
         }
       }
     }
@@ -180,6 +193,17 @@ export function checkBook(book: Book, namespaces: string[] | null, names: Record
         text: `Предметы из модов, которых нет в сборке (${mods.join(', ')}): ${count(qs.length, 'квест', 'квеста', 'квестов')}. В игре вместо них будет пустой предмет.`,
         quests: qs,
         mods,
+      });
+    }
+    if (lost.size) {
+      const ids = [...lost.keys()].sort();
+      const qs = [...new Set([...lost.values()].flatMap((s) => [...s]))];
+      issues.push({
+        level: 'warn',
+        kind: 'missing-item',
+        text: `${ids.length === 1 ? `Предмет ${ids[0]} не найден в сборке` : `Предметы не найдены в сборке: ${ids.slice(0, 4).join(', ')}${ids.length > 4 ? ` и ещё ${ids.length - 4}` : ''}`} — ${count(qs.length, 'квест', 'квеста', 'квестов')}. В игре будет «Отсутствует предмет»: выбери другой.`,
+        quests: qs,
+        items: ids,
       });
     }
     if (bad.length) issues.push({ level: 'error', kind: 'bad-item', text: `Непонятный id предмета: ${count(bad.length, 'квест', 'квеста', 'квестов')}`, quests: [...new Set(bad)] });

@@ -31,6 +31,11 @@ const tauri = {
     const r = await invoke<PreviewRaw>('studio_world_preview', { slug, kind, world, rotation });
     return { world: await decodeVmuw(b64(r.vmuw)), origin: r.origin, size: r.size };
   },
+  /** Блоки ванили и модов сборки (только существующие) — для выбора в 3D-редакторе */
+  async blocks(slug: string): Promise<string[]> {
+    const r = await invoke<PreviewRaw>('studio_world_preview', { slug, kind: 'blocks', world: null, rotation: 0 });
+    return r.blocks ?? [];
+  },
   save: (slug: string, config: WorldConfig) => invoke<SaveReport>('studio_world_save', { slug, config }),
   play: (slug: string, choice: 'keep' | 'new' | null) => invoke<PlayPrep>('studio_world_play', { slug, choice }),
   undo: (slug: string) => invoke<string>('studio_world_undo', { slug }),

@@ -152,17 +152,17 @@ function seed(): Book {
     icon: { id: 'minecraft:iron_ingot', count: 1 },
     order: 1,
     defaultShape: '',
-    images: 0,
+    images: [],
     links: [],
     quests: [wood, table, pick, cobble, stonePick, furnace, ore, ingot, ironPick, bucket, diamonds, obsidian, gear, bread],
   };
   const w1 = q(0, 0, 'minecraft:book', { title: 'Добро пожаловать', shape: 'hexagon', size: 1.5, description: ['Это книга квестов сборки «Железный путь».', 'Открой главу слева и иди по стрелкам.'], tasks: [{ id: hex(), type: 'checkmark', known: true, item: null, count: 1, target: '', title: 'Прочитано' }] });
-  const welcome: Chapter = { id: hex(), file: 'config/ftbquests/quests/chapters/welcome.snbt', filename: 'welcome', title: 'Добро пожаловать', shown: null, subtitle: [], group: 'A1B2C3D4E5F60718', icon: { id: 'minecraft:book', count: 1 }, order: 0, defaultShape: '', images: 1, links: [], quests: [w1] };
+  const welcome: Chapter = { id: hex(), file: 'config/ftbquests/quests/chapters/welcome.snbt', filename: 'welcome', title: 'Добро пожаловать', shown: null, subtitle: [], group: 'A1B2C3D4E5F60718', icon: { id: 'minecraft:book', count: 1 }, order: 0, defaultShape: '', images: [], links: [], quests: [w1] };
   const a = q(0, 0, 'create:andesite_alloy', {}, 16);
   const s = q(2, -1, 'create:shaft', { deps: [a.id] });
   const c = q(2, 1, 'create:andesite_casing', { deps: [a.id] });
   const p = q(4, 0, 'create:mechanical_press', { deps: [s.id, c.id], shape: 'hexagon', size: 1.25 });
-  const create: Chapter = { id: hex(), file: 'config/ftbquests/quests/chapters/create.snbt', filename: 'create', title: 'Create: механизмы', shown: null, subtitle: [], group: 'B1B2C3D4E5F60718', icon: { id: 'create:cogwheel', count: 1 }, order: 2, defaultShape: '', images: 0, links: [], quests: [a, s, c, p] };
+  const create: Chapter = { id: hex(), file: 'config/ftbquests/quests/chapters/create.snbt', filename: 'create', title: 'Create: механизмы', shown: null, subtitle: [], group: 'B1B2C3D4E5F60718', icon: { id: 'create:cogwheel', count: 1 }, order: 2, defaultShape: '', images: [], links: [], quests: [a, s, c, p] };
   return {
     format: 'snbt',
     readOnly: null,
@@ -213,6 +213,7 @@ export function createMock() {
   let adv = advSeed();
   let undo: { book: Book; adv: AdvModel } | null = null;
   const uploads: Record<string, string> = {};
+  let theme: Record<string, string> = {};
   const wait = (ms = 220) => new Promise((r) => setTimeout(r, ms));
   let next = 0;
   const realId = () => (0x3a000000000000n + BigInt(++next)).toString(16).toUpperCase().padStart(16, '0');
@@ -234,6 +235,7 @@ export function createMock() {
         canUndo: !!undo,
         undoAt: undo ? new Date().toISOString() : '',
         book: { ...clone(book), lang: lang ?? book.lang },
+        theme: { place: 'kubejs/assets', values: { ...theme } },
         bookError: '',
         adv: { model: clone(adv), target: 'kubejs', folder: 'advancements', supported: true, kubejs: true, global: null, worlds: ['Новый мир'], files: [] },
       };
@@ -244,6 +246,8 @@ export function createMock() {
       const ids: Record<string, string> = {};
       const fix = (id: string) => (id.startsWith('new:') ? (ids[id] ??= realId()) : id);
       const m = clone(model);
+      if (m.theme) theme = Object.fromEntries(Object.entries(m.theme.values).filter(([, v]) => v));
+      delete m.theme;
       for (const c of m.chapters) {
         c.id = fix(c.id);
         if (!c.filename) c.filename = c.title.toLowerCase().replace(/[^a-z0-9а-яё]+/gi, '_');
@@ -284,7 +288,8 @@ export function createMock() {
     },
     async icons(_slug: string, ids: string[]): Promise<Record<string, string>> {
       await wait(200);
-      return Object.fromEntries(ids.filter((i) => uploads[i]).map((i) => [i, uploads[i]]));
+      const up = (i: string) => uploads[i] ?? uploads[i.replace(/^tex:/, '')];
+      return Object.fromEntries(ids.filter((i) => up(i)).map((i) => [i, up(i)]));
     },
     async registry(_slug: string): Promise<Registry> {
       await wait(250);
@@ -293,7 +298,7 @@ export function createMock() {
     async iconPut(_slug: string, title: string, png: Uint8Array): Promise<{ texture: string; place: string }> {
       await wait(150);
       const name = title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24) || 'icon';
-      const texture = `vorda_studio:textures/icons/${name}_${png.length.toString(16)}.png`;
+      const texture = `vorda_studio:textures/studio/${name}_${png.length.toString(16)}.png`;
       let bin = '';
       png.forEach((b) => (bin += String.fromCharCode(b)));
       uploads[texture] = `data:image/png;base64,${btoa(bin)}`;

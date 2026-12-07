@@ -1,7 +1,7 @@
 <script lang="ts">
   // Студия: recipes — «Рецепты и баланс» (концепт docs/concepts-07-12/studio-recipes.html: вкладки и конструктор из A,
   // постоянная корзина изменений из B, таблицы с «было → стало» из C). Ядро — src-tauri/src/studio_recipes.rs.
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import type { StudioPanelProps } from '../modules';
@@ -29,14 +29,20 @@
 
   async function load() {
     try {
-      await c.load();
+      const waited = await c.load();
       loadError = '';
-      if ((c.o?.conflicts.length ?? 0) > 0 && !c.spec.removed.length && !c.spec.recipes.length) tab = 'conflicts';
+      // сразу открыть конфликты — только если автор не успел начать смотреть рецепты, пока читалась сборка
+      if (!waited && (c.o?.conflicts.length ?? 0) > 0 && !c.spec.removed.length && !c.spec.recipes.length) tab = 'conflicts';
     } catch (e) {
       loadError = (e as Error).message;
     }
   }
   onMount(() => void load());
+  onDestroy(() => c.stop());
+
+  const prog = $derived(c.progress);
+  const pct = $derived(prog && prog.total ? Math.round((prog.done / prog.total) * 100) : 0);
+  const sec = (ms: number) => (ms / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 });
 
   const o = $derived(c.o);
   const openConflicts = $derived([...(c.report?.conflicts ?? []), ...(o?.conflicts ?? [])].filter((x) => !keptOf(c.spec, x)).length);
@@ -95,13 +101,23 @@
       <span>Читаю рецепты, добычу и генерацию мира из модов {pack.name}…</span>
     </div>
   {:else}
+    {#if prog}
+      <div class="reading" role="status" aria-live="polite">
+        <div class="line">
+          <b>Читаю моды: {prog.done} из {prog.total}</b>
+          {#if prog.current}<span class="cur">{prog.current}</span>{/if}
+          <span class="muted">{prog.partial ? 'список и поиск — по уже прочитанным' : prog.cached ? `из кэша ${prog.cached}` : 'первое открытие — дальше быстрее'}</span>
+        </div>
+        <div class="bar" aria-hidden="true"><i style:width="{pct}%"></i></div>
+      </div>
+    {/if}
     <div class="sum">
       <span><b>{loaderName(o.loader)} {o.minecraft}</b></span>
       <span>{num(o.counts.mods)} модов</span>
       <span>{num(o.counts.recipes)} рецептов</span>
       <span>{num(o.counts.items)} предметов</span>
       <span>{num(o.counts.tags)} тегов</span>
-      <span class="muted">прочитано за {(o.readMs / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} с{o.skipped ? ` · ${o.skipped} файлов не прочитались` : ''}</span>
+      {#if !prog}<span class="muted">прочитано за {sec(o.readMs)} с{o.read?.cached ? ` · из кэша ${o.read.cached} из ${o.read.roots}` : ''}{o.skipped ? ` · ${o.skipped} файлов не прочитались` : ''}</span>{/if}
       {#if !o.fmt.datapacks}<span class="old">{o.minecraft}: датапаков нет — только посмотреть</span>{/if}
     </div>
 
@@ -142,6 +158,50 @@
     align-items: center;
     padding: 24px;
     color: var(--ink-3);
+  }
+  .reading {
+    display: grid;
+    gap: 7px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--fill);
+    font-size: 13px;
+  }
+  .reading .line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    align-items: baseline;
+    min-width: 0;
+  }
+  .reading .cur {
+    min-width: 0;
+    max-width: 40ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink-2);
+  }
+  .reading .muted {
+    color: var(--ink-3);
+  }
+  .bar {
+    height: 4px;
+    border-radius: 99px;
+    background: var(--fill-2);
+    overflow: hidden;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--ac);
+    transition: width 0.3s ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bar i {
+      transition: none;
+    }
   }
   .fail {
     padding: 16px;

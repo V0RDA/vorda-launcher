@@ -44,6 +44,43 @@ const RECIPE_DIRS: [&str; 2] = ["recipes/", "recipe/"];
 const LOOT_DIRS: [&str; 2] = ["loot_tables/", "loot_table/"];
 const ITEM_TAG_DIRS: [&str; 2] = ["tags/items/", "tags/item/"];
 
+/// Нужно ли читать содержимое файла (зависит только от пути и того, старая ли версия — 1.12.2).
+pub fn wants(path: &str, legacy: bool) -> bool {
+    let Some((top, _, rest)) = split(path) else { return false };
+    if top == "assets" {
+        if matches!(rest, "lang/en_us.json" | "lang/ru_ru.json") {
+            return true;
+        }
+        // 1.12.2: рецепты и таблицы добычи лежали в assets
+        return legacy && rest.ends_with(".json") && (rest.starts_with("recipes/") || rest.starts_with("loot_tables/"));
+    }
+    if top != "data" || !rest.ends_with(".json") {
+        return false;
+    }
+    RECIPE_DIRS.iter().chain(&LOOT_DIRS).chain(&ITEM_TAG_DIRS).any(|d| rest.starts_with(d))
+        || [
+            "tags/worldgen/biome/",
+            "worldgen/placed_feature/",
+            "worldgen/configured_feature/",
+            "worldgen/feature/",
+            "worldgen/biome/",
+            "dimension/",
+            "dimension_type/",
+            "forge/biome_modifier/",
+            "neoforge/biome_modifier/",
+            "villager_trade/",
+            "tags/villager_trade/",
+        ]
+        .iter()
+        .any(|d| rest.starts_with(d))
+}
+
+/// Имена, которые запоминает `Reader::note` (модели, определения предметов, текстуры): остальное в кэш не кладём.
+pub fn noteworthy(path: &str) -> bool {
+    let Some((top, _, rest)) = split(path) else { return false };
+    top == "assets" && ((rest.starts_with("models/") || rest.starts_with("items/")) && rest.ends_with(".json") || rest.starts_with("textures/") && rest.ends_with(".png"))
+}
+
 impl Reader {
     /// `mods` — id включённых модов (для условий `mod_loaded`); None — любое условие проходит.
     pub fn new(minecraft: &str, mods: Option<HashSet<String>>) -> Self {
@@ -75,6 +112,10 @@ impl Reader {
         (self.pack.roots.len() - 1) as u16
     }
 
+    pub fn legacy(&self) -> bool {
+        self.legacy
+    }
+
     /// Имя файла без чтения: модели и текстуры (иконки, список предметов).
     pub fn note(&mut self, root: u16, path: &str) {
         let Some((top, ns, rest)) = split(path) else { return };
@@ -102,33 +143,7 @@ impl Reader {
 
     /// Нужно ли читать содержимое файла.
     pub fn wants(&self, path: &str) -> bool {
-        let Some((top, _, rest)) = split(path) else { return false };
-        if top == "assets" {
-            if matches!(rest, "lang/en_us.json" | "lang/ru_ru.json") {
-                return true;
-            }
-            // 1.12.2: рецепты и таблицы добычи лежали в assets
-            return self.legacy && rest.ends_with(".json") && (rest.starts_with("recipes/") || rest.starts_with("loot_tables/"));
-        }
-        if top != "data" || !rest.ends_with(".json") {
-            return false;
-        }
-        RECIPE_DIRS.iter().chain(&LOOT_DIRS).chain(&ITEM_TAG_DIRS).any(|d| rest.starts_with(d))
-            || [
-                "tags/worldgen/biome/",
-                "worldgen/placed_feature/",
-                "worldgen/configured_feature/",
-                "worldgen/feature/",
-                "worldgen/biome/",
-                "dimension/",
-                "dimension_type/",
-                "forge/biome_modifier/",
-                "neoforge/biome_modifier/",
-                "villager_trade/",
-                "tags/villager_trade/",
-            ]
-            .iter()
-            .any(|d| rest.starts_with(d))
+        wants(path, self.legacy)
     }
 
     /// Один текстовый файл.

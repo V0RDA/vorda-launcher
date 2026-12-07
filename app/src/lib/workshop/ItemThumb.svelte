@@ -9,6 +9,7 @@
   import { skinUrl } from './skins';
   // живая карточка движения — WebGL2-манекен (одна на экран: под курсором или выбранная)
   import GlMannequin from './gl/GlMannequin.svelte';
+  import GlThumb from './gl/GlThumb.svelte';
   import Aura from './Aura.svelte';
   import { inView } from './inView';
   import { type Clip } from './clip';
@@ -161,8 +162,11 @@
   {:else if boxes}
     <!-- пока картинка рисуется в простое — пусто (доли секунды), без 3D-граней -->
     {#if boxImg}<img class="model" src={boxImg} alt="" width={size} height={size} />{/if}
+  {:else if item.slot === 'skin' && webgl2()}
+    <!-- скин — объёмной фигурой общим рендером миниатюр в 2–3× (07.12: плоское лицо 8×8 выглядело мылом) -->
+    <span class="skin3d">{#if seen}<GlThumb skin={skinUrl(item)} {slim} px={size / 29} yaw={-24} label={item.name} />{/if}</span>
   {:else if item.slot === 'skin'}
-    <span class="skin" style:background-image="url({skinUrl(item)})" style:--s="{size / 8 / 1.6}px"></span>
+    <span class="skin" style:background-image="url({skinUrl(item)})" style:--s="{Math.max(1, Math.round(size / 8 / 1.6))}px"></span>
   {:else if item.slot === 'cape'}
     <span class="cape" style:background-image="url({item.tex ?? capeTexture(item.m, item.p)})" style:--s="{size / 18}px"></span>
   {:else if wing}
@@ -212,6 +216,11 @@
     inset: 0;
     width: 100%;
     height: 100%;
+  }
+  .skin3d {
+    display: grid;
+    place-items: center;
+    filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.45));
   }
   .skin {
     width: calc(var(--s) * 8);

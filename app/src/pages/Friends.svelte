@@ -408,7 +408,7 @@
                   {#each lobbies.slice(0, 3) as l (l.id)}
                     {@const cover = packCovers.of(l.packId)}
                     <div class="lob">
-                      <div class="lcv">{#if cover}<img src={cover} alt="" loading="lazy" />{:else}<GenCover name={l.packName} loader="" compact />{/if}<span class="mono">{l.members}/{l.slots}</span></div>
+                      <div class="lcv">{#if cover}<img src={cover} alt="" loading="lazy" onerror={() => packCovers.failed(cover)} />{:else}<GenCover name={l.packName} loader="" compact />{/if}<span class="mono">{l.members}/{l.slots}</span></div>
                       <div class="lb2"><b>{l.title}</b><small>{l.packName}{l.voice ? ' · с голосом' : ''}</small><button class="btn xs glass fx tight" disabled={l.members >= l.slots || l.id === party.lobbyId} onclick={() => joinLobby(l).then(() => setTab('party'))}>{l.members >= l.slots ? 'Мест нет' : 'Вступить'}</button></div>
                     </div>
                   {/each}
@@ -452,7 +452,7 @@
                 {@const full = l.members >= l.slots}
                 <article class="lb" class:full>
                   <div class="lbb">
-                    {#if cover}<img src={cover} srcset={coverSrcset(cover) ?? undefined} sizes="auto" alt="" loading="lazy" />{:else}<GenCover name={l.packName} loader="" compact />{/if}
+                    {#if cover}<img src={cover} srcset={coverSrcset(cover) ?? undefined} sizes="auto" alt="" loading="lazy" onerror={() => packCovers.failed(cover)} />{:else}<GenCover name={l.packName} loader="" compact />{/if}
                     <span class="lbp">{l.packName}</span>
                     <span class="lbs mono">{l.members}/{l.slots}</span>
                   </div>

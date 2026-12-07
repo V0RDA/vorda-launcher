@@ -253,7 +253,8 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   return p;
 }
 
-const dpr = () => Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+// 2–3×: чётко на любом экране, на обычном — ещё и сглажено сжатием (07.12)
+const dpr = () => Math.min(3, Math.max(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1));
 
 /* Поза CSS-хореографии (движения без клипа мода): один скрытый «щуп» с теми же классами, что у манекена,
    анимации на паузе в нужном кадре — матрицы читаются из вычисленного стиля. Одна поза — одна перерисовка стиля. */

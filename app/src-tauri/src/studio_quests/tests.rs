@@ -785,3 +785,79 @@ fn chapter_subtitle_book_title_and_summary() {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn chapter_images_shapes_and_lines() {
+    for name in ["atm9-1.20", "atm10-1.21"] {
+        let mut old_images = 0;
+        let mut first_quest = String::new();
+        let (dir, plan, m2) = edit_book(name, |m| {
+            m.set("defaultShape", Node::str("hexagon"));
+            let mut chs = m.get_mut("chapters").unwrap().items_mut();
+            let ch = &mut chs[0];
+            ch.set("hideLines", Node::bool(true));
+            first_quest = ch.list_at("quests")[0].str_at("id").unwrap().to_string();
+            let mut qs = ch.get_mut("quests").unwrap().items_mut();
+            qs[0].set("shape", Node::str("gear"));
+            qs[0].set("size", json::num(1.5));
+            let imgs = ch.get_mut("images").unwrap();
+            old_images = imgs.items().len();
+            if let Some(i) = imgs.items_mut().into_iter().next() {
+                let x = i.f64_at("x").unwrap() + 2.0;
+                i.set("x", json::num(x));
+            }
+            let mut add = Node::compound();
+            for (k, v) in [("k", -1.0), ("x", 1.5), ("y", -2.0), ("width", 2.0), ("height", 1.0), ("rotation", 15.0), ("alpha", 200.0), ("order", 2.0), ("color", 16777215.0)] {
+                add.set(k, json::num(v));
+            }
+            add.set("image", Node::str("vorda_studio:textures/icons/spark_1234abcd.png"));
+            add.set("hover", Node::list(vec![Node::str("Искра")]));
+            add.set("dependency", Node::str(&first_quest));
+            add.set("click", Node::str(""));
+            imgs.push(add);
+        });
+        let ch = &m2.list_at("chapters")[0];
+        let imgs = ch.list_at("images");
+        assert_eq!(imgs.len(), old_images + 1, "{name}");
+        let n = imgs.last().unwrap();
+        assert_eq!(n.str_at("image"), Some("vorda_studio:textures/icons/spark_1234abcd.png"));
+        assert_eq!((n.f64_at("x"), n.f64_at("width"), n.f64_at("rotation")), (Some(1.5), Some(2.0), Some(15.0)));
+        assert_eq!((n.i64_at("alpha"), n.i64_at("order"), n.i64_at("color")), (Some(200), Some(2), Some(0xFFFFFF)));
+        assert_eq!(n.strings_at("hover").unwrap(), ["Искра"]);
+        // служебный щелчок (без него FTB не покажет подсказку) в модели не виден
+        assert_eq!(n.str_at("click"), Some(""));
+        assert_eq!(n.str_at("dependency"), Some(first_quest.as_str()));
+        assert_eq!(ch.bool_at("hideLines"), Some(true));
+        assert_eq!(m2.str_at("defaultShape"), Some("hexagon"));
+        let q = &ch.list_at("quests")[0];
+        assert_eq!((q.str_at("shape"), q.f64_at("size")), (Some("gear"), Some(1.5)));
+        // в файле — как пишет FTB: белый цвет по умолчанию не пишется; click — служебный, ради подсказки
+        let file = ch.str_at("file").unwrap();
+        let text = fs::read_to_string(dir.join(file)).unwrap();
+        let at = text.find("spark_1234abcd").unwrap();
+        let block = &text[text[..at].rfind('{').unwrap()..at + text[at..].find('}').unwrap()];
+        assert!(!block.contains("color:") && block.contains("click: \"custom:vorda_studio:hover\""), "{name}: {block}");
+        let c = plan.changes.join("\n");
+        assert!(c.contains("картинки на холсте") && c.contains("Фигура квестов в книге: hexagon"), "{name}: {c}");
+        // повторно — ничего
+        let mut b = Book::load(&dir).unwrap();
+        let again = b.apply(&b.model("en_us")).unwrap();
+        assert!(again.writes.is_empty(), "{name}: {:?}", again.changes);
+        // плохой путь картинки — отказ
+        let mut m = b.model("en_us");
+        let mut chs = m.get_mut("chapters").unwrap().items_mut();
+        let imgs = chs[0].get_mut("images").unwrap();
+        imgs.items_mut().last_mut().unwrap().set("image", Node::str("x:../../evil"));
+        assert!(b.apply(&m).err().unwrap_or_default().contains("неверный путь"));
+        // подсказку убрали — служебный щелчок уходит; своя ссылка остаётся как есть
+        let mut m = b.model("en_us");
+        let mut chs = m.get_mut("chapters").unwrap().items_mut();
+        let imgs = chs[0].get_mut("images").unwrap();
+        imgs.items_mut().last_mut().unwrap().set("hover", Node::list(vec![]));
+        let p = b.apply(&m).unwrap();
+        book::write_plan(&dir, &b.base, &p).unwrap();
+        let text = fs::read_to_string(dir.join(file)).unwrap();
+        assert!(!text.contains("custom:vorda_studio:hover"), "{name}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

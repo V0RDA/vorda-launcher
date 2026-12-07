@@ -2,6 +2,8 @@
 //   node tools/lab-shot.mjs <url> <out.png|jpg> [ширина=1260] [высота=760] [ожидание мс=9000] [js — выражение, после
 //   которого снимать: ждём, пока вернёт true, до 60 с]
 // Последней строкой печатает JSON из window.__shot (если страница его выставила) — так проверки витрины отдают числа.
+// Окружение: SHOT_DPR — масштаб экрана (1,5 = «150 %»), SHOT_INIT — JS до загрузки страницы (например, состояние мока в
+// localStorage), SHOT_CLICK — CSS-селекторы через «;», по которым щёлкнуть по очереди после загрузки (по 2,5 с на каждый).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,9 +47,15 @@ const evalJs = async (c, expr) => (await c.send('Runtime.evaluate', { expression
 
 try {
   const c = await client(await target());
-  await c.send('Emulation.setDeviceMetricsOverride', { width: +W, height: +H, deviceScaleFactor: 1, mobile: false });
+  await c.send('Emulation.setDeviceMetricsOverride', { width: +W, height: +H, deviceScaleFactor: +(process.env.SHOT_DPR || 1), mobile: false });
+  await c.send('Page.enable');
+  if (process.env.SHOT_INIT) await c.send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.SHOT_INIT });
   await c.send('Page.navigate', { url });
   await sleep(+waitMs);
+  for (const sel of (process.env.SHOT_CLICK || '').split(';').filter(Boolean)) {
+    await evalJs(c, `document.querySelector(${JSON.stringify(sel)})?.click()`);
+    await sleep(2500);
+  }
   if (ready) {
     for (let i = 0; i < 120 && !(await evalJs(c, ready)); i++) await sleep(500);
     await sleep(3000); // готово — ещё кадры WebGL и подгрузка текстур

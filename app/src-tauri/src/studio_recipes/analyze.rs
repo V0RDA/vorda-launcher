@@ -119,6 +119,34 @@ fn first_output(r: &Recipe) -> String {
     r.outputs.first().map(|o| o.item.clone()).unwrap_or_default()
 }
 
+/// Предмет → номера рецептов (в корзине), где он есть хоть в одной клетке.
+fn index_of<'a, I, S>(list: I) -> HashMap<&'a str, Vec<usize>>
+where
+    I: Iterator<Item = S>,
+    S: Iterator<Item = &'a BTreeSet<String>>,
+{
+    let mut index: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (k, sets) in list.enumerate() {
+        for s in sets {
+            for it in s {
+                let v = index.entry(it.as_str()).or_default();
+                if v.last() != Some(&k) {
+                    v.push(k);
+                }
+            }
+        }
+    }
+    index
+}
+
+/// Рецепты после `a`, у которых есть предмет из `first` (по возрастанию, без повторов).
+fn candidates(index: &HashMap<&str, Vec<usize>>, first: &BTreeSet<String>, a: usize) -> Vec<usize> {
+    let mut out: Vec<usize> = first.iter().filter_map(|it| index.get(it.as_str())).flat_map(|v| v.iter().copied().filter(|&b| b > a)).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Подбор пар ингредиентов бесформенных рецептов: каждому из A — свой из B, пересекающийся по предметам.
 fn match_all(a: &[BTreeSet<String>], b: &[BTreeSet<String>], used: &mut Vec<bool>, i: usize) -> bool {
     if i == a.len() {
@@ -151,9 +179,12 @@ pub fn conflicts(pack: &Pack, extra: &[Recipe], removed: &BTreeSet<String>) -> V
         }
     }
     for ((w, _, _), list) in &buckets {
+        // кандидаты — только рецепты с общим предметом (раньше — все со всеми в корзине)
+        let index = index_of(list.iter().map(|(_, cells)| cells.iter().flatten()));
         for a in 0..list.len() {
             let ma = mirror(*w, &list[a].1);
-            for b in a + 1..list.len() {
+            let Some(first) = list[a].1.iter().flatten().next() else { continue };
+            for b in candidates(&index, first, a) {
                 let (ra, rb) = (all[list[a].0], all[list[b].0]);
                 if first_output(ra) == first_output(rb) {
                     continue;
@@ -181,8 +212,10 @@ pub fn conflicts(pack: &Pack, extra: &[Recipe], removed: &BTreeSet<String>) -> V
         }
     }
     for list in shapeless.values() {
+        let index = index_of(list.iter().map(|(_, slots)| slots.iter()));
         for a in 0..list.len() {
-            for b in a + 1..list.len() {
+            // каждому ингредиенту A нужен свой из B — значит, у B есть предмет первого ингредиента A
+            for b in candidates(&index, &list[a].1[0], a) {
                 let (ra, rb) = (all[list[a].0], all[list[b].0]);
                 if first_output(ra) == first_output(rb) {
                     continue;

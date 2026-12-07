@@ -2,7 +2,7 @@
 // Мастерской, витрины) не держат по своему контексту — браузер даёт их всего ~16, и каждый ест память. Один скрытый
 // холст рисует миниатюру за миниатюрой и копирует кадр в 2D-холст карточки; перерисовка — только когда образ меняется.
 // Очередь разбирается по нескольку штук за кадр, чтобы список из десятков образов не подвешивал интерфейс.
-import { GlRenderer, type TexSlot } from './renderer';
+import { GlRenderer, type TexSlot, thumbScale } from './renderer';
 import { Scene, newFrame, type LookInput } from './scene';
 import { writeShadow } from './sprites';
 
@@ -111,7 +111,7 @@ async function pump() {
     const world = s.update(f);
     const { f: vf, u } = gl.fxBuffer(0);
     writeShadow(vf, u, 0, s.defs.length);
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const dpr = thumbScale();
     gl.render(j.w, j.h, dpr, j.px, world, s.defs.length, 1, { normal: 0, add: 0, trail: 0, shadow: 0 });
     // кадр WebGL живёт до конца задачи — копируем сразу
     const t = j.target, W = Math.round(j.w * dpr), H = Math.round(j.h * dpr);

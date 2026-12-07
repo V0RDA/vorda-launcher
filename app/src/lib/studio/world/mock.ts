@@ -40,7 +40,24 @@ const ITEMS: [string, string, string][] = [
   ['farmersdelight:cooking_pot', 'Кастрюля', 'Cooking Pot'],
   ['farmersdelight:straw', 'Солома', 'Straw'],
   ['tallcrops:tall_wheat', '', 'Tall Wheat'],
+  ['minecraft:chest', 'Сундук', 'Chest'],
+  ['minecraft:barrel', 'Бочка', 'Barrel'],
+  ['minecraft:furnace', 'Печь', 'Furnace'],
+  ['minecraft:ladder', 'Лестница', 'Ladder'],
+  ['minecraft:oak_planks', 'Дубовые доски', 'Oak Planks'],
+  ['minecraft:spruce_planks', 'Еловые доски', 'Spruce Planks'],
+  ['minecraft:oak_stairs', 'Дубовые ступени', 'Oak Stairs'],
+  ['minecraft:oak_slab', 'Дубовая плита', 'Oak Slab'],
+  ['minecraft:spruce_door', 'Еловая дверь', 'Spruce Door'],
+  ['minecraft:glass', 'Стекло', 'Glass'],
+  ['minecraft:stone_bricks', 'Каменные кирпичи', 'Stone Bricks'],
+  ['minecraft:cobblestone', 'Булыжник', 'Cobblestone'],
+  ['minecraft:hay_block', 'Сноп сена', 'Hay Bale'],
+  ['minecraft:white_wool', 'Белая шерсть', 'White Wool'],
+  ['farmersdelight:rice_bale', 'Тюк риса', 'Rice Bale'],
 ];
+/** Блоки сборки (ядро: kind blocks — blockstates игры и модов) */
+const BLOCKS = ['minecraft:chest', 'minecraft:barrel', 'minecraft:furnace', 'minecraft:ladder', 'minecraft:oak_planks', 'minecraft:spruce_planks', 'minecraft:oak_stairs', 'minecraft:oak_slab', 'minecraft:spruce_door', 'minecraft:glass', 'minecraft:stone_bricks', 'minecraft:cobblestone', 'minecraft:hay_block', 'minecraft:white_wool', 'minecraft:torch', 'minecraft:wall_torch', 'minecraft:lantern', 'minecraft:oak_log', 'minecraft:stone', 'minecraft:dirt', 'minecraft:grass_block', 'minecraft:spruce_log', 'minecraft:dark_oak_planks', 'farmersdelight:rice_bale', 'farmersdelight:cooking_pot'];
 const NAMES = Object.fromEntries(ITEMS.filter((i) => i[1]).map(([id, ru]) => [id, ru]));
 
 function rng(seed: number) {
@@ -179,6 +196,8 @@ export function createMock() {
     ],
   };
   let played = { folder: 'melnitsa-v-tumane', version: 2, exists: true };
+  // пустая карта сборки (первый вход): localStorage vorda.mock.world.empty = 1
+  if (globalThis.localStorage?.getItem('vorda.mock.world.empty')) config = null;
   let cache: { mill?: WorldPreview; island?: WorldPreview } = {};
   return {
     async get(): Promise<WorldState> {
@@ -202,6 +221,10 @@ export function createMock() {
       const world = (cache.mill ??= millScene());
       const [w, l] = footprint([world.ax, world.ay, world.az], rotation);
       return { world, origin: [0, 0, 0] as [number, number, number], size: [w, world.ay, l] as [number, number, number] };
+    },
+    async blocks(): Promise<string[]> {
+      await wait(150);
+      return BLOCKS;
     },
     async save(_slug: string, cfg: WorldConfig): Promise<SaveReport> {
       await wait(700);
