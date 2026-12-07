@@ -6,6 +6,7 @@
   import EntryPicker from './EntryPicker.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
+  import RichText from './RichText.svelte';
   import { isTemp, ns, plain, prettyId, questName, tempId } from './logic';
   import { nameIn, questIcon, rewardTypeName, statUnit, taskTypeName, type Reg } from './registry';
   import { REWARD_NAMES, SHAPE_NAMES, SHAPES, TASK_KINDS, type Book, type ItemRef, type ModInfo, type Quest, type RegEntry, type RegKind, type Reward, type Task } from './types';
@@ -46,7 +47,6 @@
   let adding = $state(false);
 
   const all = $derived(new Map(book.chapters.flatMap((c) => c.quests.map((q) => [q.id, [c, q]] as const))));
-  const desc = $derived(quest.description.join('\n'));
   const itemName = (id: string) => reg?.itemNames.get(id) ?? names[id] ?? prettyId(id);
   const missing = (id: string) => !!namespaces && !namespaces.has(ns(id));
 
@@ -140,10 +140,10 @@
   </div>
 
   <section>
-    <div class="row"><span class="lbl">Название</span><span class="lbl hintc" title="&6 — цвет, &l — жирный, как в игре">&amp;6 цвет</span></div>
-    <input class="input" disabled={readOnly} bind:value={quest.title} placeholder={questName({ ...quest, title: '', shown: null }, names)} />
-    <input class="input" disabled={readOnly} bind:value={quest.subtitle} placeholder="Подзаголовок" />
-    <textarea class="input area" disabled={readOnly} value={desc} oninput={(e) => (quest.description = e.currentTarget.value.split('\n'))} placeholder="Описание (каждая строка — абзац)"></textarea>
+    <div class="row"><span class="lbl">Название</span><span class="lbl hintc" title="Выдели слово — появится панель: цвет, жирный, шрифт, готовые стили">выдели — оформи</span></div>
+    <RichText label="Название" disabled={readOnly} value={[quest.title]} onchange={(v) => (quest.title = v[0])} placeholder={questName({ ...quest, title: '', shown: null }, names)} />
+    <RichText label="Подзаголовок" disabled={readOnly} value={[quest.subtitle]} onchange={(v) => (quest.subtitle = v[0])} placeholder="Подзаголовок" />
+    <RichText label="Описание" multiline links disabled={readOnly} value={quest.description} onchange={(v) => (quest.description = v)} placeholder="Описание (каждая строка — абзац)" />
     {#if quest.shown && quest.shown !== quest.title}<p class="small muted">В игре: «{plain(quest.shown)}» (ключ перевода)</p>{/if}
   </section>
 

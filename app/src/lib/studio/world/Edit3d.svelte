@@ -70,6 +70,7 @@
   let blocks = $state<Set<string> | null>(null);
   let tick = $state(0);
   let rebuild = $state({ chunks: 0, ms: 0 });
+  let looks = $state<'wait' | 'tex' | 'color'>('wait'); // текстуры игры пришли / их нет на этом ПК
   let confirmReset = $state(false);
   let clip = $state(0); // 0 — без среза; иначе высота среза + 1
   let height = $state(1);
@@ -125,6 +126,8 @@
     if (import.meta.env.DEV) (globalThis as { __vordaEdit?: unknown }).__vordaEdit = { view: v, redraw };
     rebuild = v.lastRebuild;
     redraw();
+    looks = 'wait';
+    wantLook();
     const ro = new ResizeObserver(redraw);
     ro.observe(c);
     return () => {
@@ -144,7 +147,37 @@
     view.applyEdits(snap, on);
     rebuild = view.lastRebuild;
     redraw();
+    wantLook();
   });
+
+  // Текстуры блоков из игры и модов сборки: сразу после загрузки и когда правка добавила новый вид блока
+  // (до ответа он нарисован цветом). Ответ для старой сцены не применяется — setLook сверяет палитру.
+  let lookBusy = false;
+  let lookTimer = 0;
+  function wantLook() {
+    const v = view;
+    if (!v || looks === 'color' || lookBusy || v.textured >= v.palette.length) return;
+    clearTimeout(lookTimer);
+    lookTimer = window.setTimeout(async () => {
+      if (v !== view) return;
+      const pal = v.palette.slice();
+      lookBusy = true;
+      try {
+        const l = await api.look(slug, pal);
+        if (!l || !l.textures.length) looks = 'color';
+        else if (v === view && (await v.setLook(l, pal))) {
+          looks = 'tex';
+          rebuild = v.lastRebuild;
+          redraw();
+        }
+      } catch {
+        looks = 'color';
+      } finally {
+        lookBusy = false;
+      }
+      if (v === view && v.palette.length > pal.length) wantLook();
+    }, 200);
+  }
 
   let raf = 0;
   function redraw() {
@@ -445,6 +478,7 @@
     <label class="clip" title="Срез по высоте: спрятать всё выше, чтобы править внутри"><span>Срез</span><input type="range" min="1" max={height} value={clip || height} oninput={(e) => setClip(+e.currentTarget.value)} aria-label="Срез по высоте" /><b class="mono">{clip ? clip - 1 : 'нет'}</b></label>
     {#if hoverName}<span class="tag">{hoverName}</span>{/if}
     {#if !editsOn && edits.length}<span class="tag warn">Слой правок выключен</span>{/if}
+    {#if looks === 'color'}<span class="tag" title="Текстуры берутся из Minecraft этой сборки на ПК — запусти её один раз">Блоки цветом: игра ещё не скачана</span>{/if}
     {#if note}<span class="tag warn">{note}</span>{/if}
   </div>
 

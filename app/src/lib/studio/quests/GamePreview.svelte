@@ -6,6 +6,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { parseTheme } from './game/ftb';
   import { McFont } from './game/font';
+  import { parseLine } from './text';
   import { GameStore } from './game/load';
   import { Frame } from './game/raster';
   import { type Assets, type Hit, type View, drawTooltip, render, wanted } from './game/screen';
@@ -123,6 +124,25 @@
     };
   }
 
+  /** id шрифтов в тексте главы (названия, подзаголовки, описания) и названиях глав */
+  function fontsIn(b: Book, ch: Book['chapters'][number] | undefined): string[] {
+    const out = new Set<string>();
+    const scan = (s: string) => {
+      if (!s.includes('"font"')) return;
+      for (const sp of parseLine(s)) if (sp.font) out.add(sp.font);
+    };
+    for (const c of b.chapters) scan(c.title);
+    if (ch) {
+      ch.subtitle.forEach(scan);
+      for (const q of ch.quests) {
+        scan(q.title);
+        scan(q.subtitle);
+        q.description.forEach(scan);
+      }
+    }
+    return [...out];
+  }
+
   // полный кадр: книга, тема, масштаб, окно, состояние игрока, наведение (без подсказки)
   function draw() {
     if (!canvas || loading) return;
@@ -136,6 +156,14 @@
     const a = assets($state.snapshot(theme) as Record<string, string>);
     const ch = snap.chapters[chIndex];
     const want = wanted(snap, ch, a.theme, isKnown);
+    // шрифты из текста (JSON-строки с font): что уже есть — подключить, остальное догрузить
+    const fids = fontsIn(snap, ch);
+    for (const id of fids) {
+      const fo = store.fontOf(id);
+      if (fo) a.font.fonts.set(id, fo);
+    }
+    const noFont = fids.filter((id) => store.fontOf(id) === null).map((id) => `шрифт ${id}`);
+    void store.fonts(fids).then((got) => got && tick++);
     const v: View = { chapter: chIndex, quest, mouse, chapters, done, zoom, pan, deferTooltip: true };
     frame.clear(0xff15171c); // мир за книгой не рисуем
     const d = render(frame, snap, v, a);
@@ -147,7 +175,7 @@
     // чего не хватило — догрузить и перерисовать; заметки — только про то, чего точно нет
     store.need(want.tex, want.items).then((got) => {
       if (got) tick++;
-      else if (!store.busy) notes = d.notes;
+      else if (!store.busy) notes = [...d.notes, ...noFont];
     });
   }
 

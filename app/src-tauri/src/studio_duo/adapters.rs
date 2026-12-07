@@ -38,7 +38,14 @@ pub fn save(layout: &Layout, slug: &str, dir: &Path, m: Module, before: &Value, 
             crate::studio_quests::save(layout, slug, &model, cancel).map(|_| ())
         }
         Module::World => {
-            let cfg = serde_json::from_value(doc.clone()).map_err(|e| format!("Конфиг мира не подошёл: {e}"))?;
+            let mut cfg: crate::studio_world::WorldConfig = serde_json::from_value(doc.clone()).map_err(|e| format!("Конфиг мира не подошёл: {e}"))?;
+            // тот же конфиг не пишем: save_with поднимает версию карты, и у игроков всплыло бы «Карта обновилась»
+            if let Some(now) = crate::studio_world::read_config(dir) {
+                cfg.version = now.version;
+                if cfg == now {
+                    return Ok(());
+                }
+            }
             let root = Some(layout.minecraft.as_path());
             crate::studio_world::save_with(dir, cfg, root).map(|_| ())
         }
@@ -47,7 +54,8 @@ pub fn save(layout: &Layout, slug: &str, dir: &Path, m: Module, before: &Value, 
             crate::studio_recipes::save_draft(layout, slug, spec).map(|_| ())
         }
         Module::Translate => {
-            let edits = translate_edits(before, doc);
+            let ids: BTreeMap<String, String> = translate_work(dir).items.into_keys().map(|k| (line_key(&k), k)).collect();
+            let edits = translate_edits(before, doc, &ids);
             if edits.is_empty() {
                 return Ok(());
             }
@@ -80,14 +88,29 @@ struct Work {
     items: BTreeMap<String, WorkLine>,
 }
 
-/// Перевод как документ: `{lines: {id: {ru, ok}}}` — только то, что правит человек (хеш английского у каждого свой).
+/// Ключ строки перевода в пути правки. id строки — `<sourceId><key>`; обычно годится как есть. Если в нём
+/// `[`, `]`, `..` или он длиннее 200 — `~` + sha256 (32 hex): у обоих одна сборка, id восстанавливается по своему work.json.
+pub(crate) fn line_key(id: &str) -> String {
+    if super::path::key_ok(id) && !id.starts_with('~') {
+        return id.to_string();
+    }
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(id.as_bytes());
+    format!("~{}", h.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>())
+}
+
+fn translate_work(dir: &Path) -> Work {
+    crate::util::read_json(&dir.join(".vorda/studio-translate/work.json"), 64 << 20).ok().flatten().unwrap_or_default()
+}
+
+/// Перевод как документ: `{lines: {ключ: {ru, ok}}}` — только то, что правит человек (хеш английского у каждого свой).
 fn translate_lines(dir: &Path) -> Value {
-    let w: Work = crate::util::read_json(&dir.join(".vorda/studio-translate/work.json"), 64 << 20).ok().flatten().unwrap_or_default();
-    let lines: Map<String, Value> = w.items.into_iter().map(|(k, v)| (k, json!({"ru": v.ru, "ok": v.ok}))).collect();
+    let lines: Map<String, Value> = translate_work(dir).items.into_iter().map(|(k, v)| (line_key(&k), json!({"ru": v.ru, "ok": v.ok}))).collect();
     json!({ "lines": lines })
 }
 
-pub(crate) fn translate_edits(before: &Value, doc: &Value) -> Vec<crate::studio_translate::Edit> {
+/// `ids`: ключ → настоящий id строки (по своему work.json); ключи, которых у меня нет, отбрасываются.
+pub(crate) fn translate_edits(before: &Value, doc: &Value, ids: &BTreeMap<String, String>) -> Vec<crate::studio_translate::Edit> {
     let empty = Map::new();
     let b = before.get("lines").and_then(|l| l.as_object()).unwrap_or(&empty);
     let a = doc.get("lines").and_then(|l| l.as_object()).unwrap_or(&empty);
@@ -96,12 +119,14 @@ pub(crate) fn translate_edits(before: &Value, doc: &Value) -> Vec<crate::studio_
         if b.get(id) == Some(v) {
             continue;
         }
+        let Some(real) = ids.get(id) else { continue };
         let ru = v.get("ru").and_then(|x| x.as_str()).map(str::to_string);
         let ok = v.get("ok").and_then(|x| x.as_bool());
-        out.push(crate::studio_translate::Edit { id: id.clone(), ru, ok });
+        out.push(crate::studio_translate::Edit { id: real.clone(), ru, ok });
     }
     for id in b.keys().filter(|k| !a.contains_key(*k)) {
-        out.push(crate::studio_translate::Edit { id: id.clone(), ru: Some(String::new()), ok: Some(false) });
+        let Some(real) = ids.get(id) else { continue };
+        out.push(crate::studio_translate::Edit { id: real.clone(), ru: Some(String::new()), ok: Some(false) });
     }
     out
 }

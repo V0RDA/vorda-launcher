@@ -228,6 +228,11 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         ["watch", "prefs" | "friends" | "inbox" | "sessions"] => any,
         ["watch", "sessions", id] => any && seg_ok(id, 60),
         ["watch", "sessions", id, "answer" | "signal" | "poll" | "live"] => write && seg_ok(id, 60),
+        // Студия вдвоём (site/lib/studio-duo.mjs): встреча двух лаунчеров и запасной ретранслятор зашифрованных кусков
+        ["studio-duo", "inbox"] => read,
+        ["studio-duo", "sessions"] => method == "POST",
+        ["studio-duo", "sessions", id] => matches!(method, "GET" | "DELETE") && uuid_ok(id),
+        ["studio-duo", "sessions", id, "answer" | "poll" | "signal" | "live"] => method == "POST" && uuid_ok(id),
         // Голосовой (site/lib/voice.mjs): комнаты и сигналинг WebRTC; звук через сайт не идёт. Закрыто без VORDA_VOICE.
         // VORDA Genesis (site/lib/genesis.mjs, docs/genesis/SPEC.md): архитектор, проекты, каталог, модерация.
         ["genesis", "quota" | "catalog" | "admin"] => read,
@@ -335,6 +340,9 @@ fn body_limit(route: &str) -> usize {
         // Часть мира с ПК — 256 КБ в base64; файл настроек сервера — до 64 КБ текста.
         r if r.starts_with("hosting/servers/") && r.split('/').nth(3) == Some("world") && r.split('/').count() == 5 => 400 * 1024,
         r if r.starts_with("hosting/servers/") && r.ends_with("/files") => 96 * 1024,
+        // Студия вдвоём: зашифрованный кусок ретранслятора — до 256 КБ base64url; приглашение — рецепт сборки до 64 КБ
+        r if r.starts_with("studio-duo/sessions/") && r.ends_with("/signal") => 290 * 1024,
+        "studio-duo/sessions" => 96 * 1024,
         _ => 24 * 1024,
     }
 }
@@ -882,6 +890,15 @@ mod tests {
         assert!(route_allowed("POST", "studio/translate") && route_allowed("POST", "studio/translate/lookup") && route_allowed("GET", "studio/translate/quota"));
         assert!(!route_allowed("GET", "studio/translate") && !route_allowed("POST", "studio/translate/quota") && !route_allowed("POST", "studio/translate/all"));
         assert_eq!(body_limit("studio/translate"), 96 * 1024);
+        // Студия вдвоём
+        let duo = "9b2f6c1e-1d2a-4c55-9a0e-0d6f1f8b2a11";
+        assert!(route_allowed("GET", "studio-duo/inbox") && route_allowed("POST", "studio-duo/sessions"));
+        assert!(route_allowed("GET", &format!("studio-duo/sessions/{duo}")) && route_allowed("DELETE", &format!("studio-duo/sessions/{duo}")));
+        assert!(route_allowed("POST", &format!("studio-duo/sessions/{duo}/signal")) && route_allowed("POST", &format!("studio-duo/sessions/{duo}/poll")));
+        assert!(!route_allowed("POST", "studio-duo/inbox") && !route_allowed("GET", "studio-duo/sessions") && !route_allowed("POST", "studio-duo/sessions/short/poll"));
+        assert!(!route_allowed("GET", &format!("studio-duo/sessions/{duo}/poll")) && !route_allowed("POST", &format!("studio-duo/sessions/{duo}/other")));
+        assert_eq!(body_limit(&format!("studio-duo/sessions/{duo}/signal")), 290 * 1024);
+        assert_eq!(body_limit(&format!("studio-duo/sessions/{duo}/poll")), 24 * 1024);
         assert!(route_allowed("POST", "link/join") && !route_allowed("GET", "link/join"));
         assert!(route_allowed("GET", "feed?kind=clip&limit=20&before=2026-12-04T10%3A00%3A00.000Z") && route_allowed("POST", "feed/react"));
         assert!(route_allowed("POST", "invites/ask") && route_allowed("DELETE", "invites/ask") && !route_allowed("GET", "invites/ask"));

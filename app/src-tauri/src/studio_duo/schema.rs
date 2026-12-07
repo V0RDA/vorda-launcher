@@ -57,7 +57,13 @@ impl Module {
                 "trades" => Some("id"),
                 _ => None,
             },
-            Module::World | Module::Translate | Module::Publish => |_| None,
+            // мир: группы правок и предметы набора с ключом `key` (studio_world, 07.12); в старых конфигах ключей нет —
+            // такой список diff меняет целиком, пока панель не выдаст ключи при следующем сохранении
+            Module::World => |list| match list {
+                "edits" | "kit" => Some("key"),
+                _ => None,
+            },
+            Module::Translate | Module::Publish => |_| None,
         }
     }
 

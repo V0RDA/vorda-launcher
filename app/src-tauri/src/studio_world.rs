@@ -712,13 +712,16 @@ pub struct Preview {
     /// kind = "blocks": блоки игры и модов сборки для 3D-правок (пусто — JAR игры не найден)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<String>,
+    /// kind = "look": вид блоков палитры (museum::Look — текстуры игры и модов сборки на этом ПК) для 3D-правок
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<Value>,
 }
 
 pub fn preview(dir: &Path, minecraft_root: Option<&Path>, kind: &str, world: Option<&str>, rotation: u16) -> Res<Preview> {
     let (mc, _) = pack_mc(dir)?;
     if kind == "blocks" {
         let blocks = minecraft_root.and_then(|r| known_blocks(dir, r, &mc)).map(|b| b.into_iter().collect()).unwrap_or_default();
-        return Ok(Preview { vmuw: String::new(), origin: [0; 3], size: [0; 3], blocks });
+        return Ok(Preview { vmuw: String::new(), origin: [0; 3], size: [0; 3], blocks, look: None });
     }
     if kind == "world" {
         let p = save_dir(dir, world.unwrap_or_default())?;
@@ -728,13 +731,13 @@ pub fn preview(dir: &Path, minecraft_root: Option<&Path>, kind: &str, world: Opt
         // VMUW: [6..12) — размер области, [12..18) — спавн внутри неё
         let (ax, ay, az) = (u16at(6), u16at(8), u16at(10));
         let origin = [x - u16at(12), y - u16at(14), z - u16at(16)];
-        return Ok(Preview { vmuw: library::base64(&bytes), origin, size: [ax as usize, ay as usize, az as usize], blocks: Vec::new() });
+        return Ok(Preview { vmuw: library::base64(&bytes), origin, size: [ax as usize, ay as usize, az as usize], blocks: Vec::new(), look: None });
     }
     let staged = dir.join(STAGED);
     let st = read_structure(&if staged.is_file() { staged } else { root(dir).join(SOURCE) })?;
     let st = formats::rotated(&st, ((rotation / 90) % 4) as u8);
     let bytes = formats::preview(&st, &mc)?;
-    Ok(Preview { vmuw: library::base64(&bytes), origin: [0; 3], size: [st.sx, st.sy, st.sz], blocks: Vec::new() })
+    Ok(Preview { vmuw: library::base64(&bytes), origin: [0; 3], size: [st.sx, st.sy, st.sz], blocks: Vec::new(), look: None })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1103,6 +1106,15 @@ pub async fn studio_world_preview(core: CoreState<'_>, slug: String, kind: Strin
     let core = core.inner().clone();
     blocking(move || {
         let (dir, layout) = dir_of(&core, &slug)?;
+        if kind == "look" {
+            // Текстуры блоков для 3D-правки — та же сборка вида, что у Музея (client.jar + моды сборки), но без флага
+            // Музея: редактор Студии работает всегда. Палитра — состояния блоков по строке на состояние.
+            let palette: Vec<String> = world.as_deref().unwrap_or_default().lines().map(str::to_string).collect();
+            let (mc, _) = pack_mc(&dir)?;
+            let look = museum::textures(&layout, &palette, &mc, Some(&slug))?;
+            let look = serde_json::to_value(look).map_err(|_| "Не удалось прочитать текстуры блоков.".to_string())?;
+            return Ok(Preview { vmuw: String::new(), origin: [0; 3], size: [0; 3], blocks: Vec::new(), look: Some(look) });
+        }
         preview(&dir, Some(&layout.minecraft), &kind, world.as_deref(), rotation.unwrap_or(0))
     })
     .await

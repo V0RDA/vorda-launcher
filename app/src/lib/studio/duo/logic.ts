@@ -99,11 +99,13 @@ export function colorOf(nick: string): string {
 }
 
 /** «Миша правит главу «Приезд»», «Миша в Рецептах», «Миша смотрит». */
+export function doingWhat(m: Member): string {
+  if (m.doing) return m.doing;
+  if (m.m) return `в разделе «${MODULE_TITLE[m.m]}»`;
+  return 'в Студии';
+}
 export function doingText(m: Member, me: string): string {
-  const who = m.nick === me ? 'Ты' : m.nick;
-  if (m.doing) return `${who} ${m.doing}`;
-  if (m.m) return `${who} в разделе «${MODULE_TITLE[m.m]}»`;
-  return `${who} в Студии`;
+  return `${m.nick === me ? 'Ты' : m.nick} ${doingWhat(m)}`;
 }
 
 /** Ушёл ли участник «в тень»: нет сигналов дольше 20 с (вкладку свернули, сеть пропала). */
@@ -160,7 +162,8 @@ export function mergeJournal(have: Op[], fresh: Op[], limit = 5000): Op[] {
 /** Текст карточки конфликта: «Вы оба меняли …», что у тебя и что у друга. */
 export function conflictText(c: ConflictView): { title: string; mine: string; theirs: string; who: string } {
   const who = c.nowBy ?? 'друг';
-  const what = c.label.replace(/\s.+?→.*$/, '') || MODULE_TITLE[c.op.m];
+  // «Квест «Хлеб»: название «…» → «…»» → «Квест «Хлеб»»; без подписи — раздел
+  const what = c.label.replace(/^Отмена: /, '').split(/:\s/)[0] || MODULE_TITLE[c.op.m];
   const title = c.now === null || c.now === undefined ? `${who} удалил то, что ты меняешь: ${what}` : `Вы оба меняли: ${what}`;
   return { title, mine: valueText(c.op.after), theirs: valueText(c.now), who };
 }

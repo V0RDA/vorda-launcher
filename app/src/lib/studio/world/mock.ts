@@ -1,6 +1,8 @@
 // Студия: world — мок для браузерного превью (скриншоты владельцу). Сборка «Мельница в тумане», Fabric 1.21.1.
 // Рельеф и мельница — процедурные (без картинок): тот же VMUW-вид, что даёт ядро, только собранный здесь.
 import { decodeVmuw, type WorldPreview, type WorldTile } from '$lib/museum/world';
+import { colorLook } from '$lib/museum/demo';
+import type { BlockLook, Look } from '$lib/museum/api';
 import type { ItemPage, MuseumItem, Picked, PlayPrep, SaveReport, SaveInfo, WorldConfig, WorldState } from './types';
 import { DEFAULT_CONFIG } from './types';
 import { footprint } from './map';
@@ -232,6 +234,17 @@ export function createMock() {
       const world = (cache.mill ??= millScene());
       const [w, l] = footprint([world.ax, world.ay, world.az], rotation);
       return { world, origin: [0, 0, 0] as [number, number, number], size: [w, world.ay, l] as [number, number, number] };
+    },
+    /** Вид блоков: в браузере игры нет — цвета; для кадров разработки — public/mock/studio-look.json
+     *  (снят с client.jar 1.20.1 скриптом из docs/reports/studio-world, в сборку не идёт). */
+    async look(_slug: string, palette: string[]): Promise<Look> {
+      await wait(120);
+      const r = await fetch('/mock/studio-look.json').catch(() => null);
+      const ct = r?.headers.get('content-type') ?? '';
+      if (!r?.ok || !ct.includes('json')) return colorLook(palette) as Look;
+      const d = (await r.json()) as { textures: string[]; looks: Record<string, BlockLook> };
+      const colors = colorLook(palette).blocks;
+      return { textures: d.textures, blocks: palette.map((s, i) => d.looks[s] ?? colors[i]), source: '1.20.1', missing: 0 };
     },
     async blocks(): Promise<string[]> {
       await wait(150);

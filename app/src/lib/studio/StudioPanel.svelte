@@ -3,6 +3,7 @@
   // Панели модулей — lib/studio/<id>/Panel.svelte, грузятся лениво (modules.ts). Чего ещё нет — «в работе».
   import Icon from '$lib/icons/Icon.svelte';
   import { STUDIO_MODULES, panelOf, type StudioModuleId, type StudioPanelProps } from './modules';
+  import DuoBar from './duo/DuoBar.svelte';
 
   let { slug, pack }: StudioPanelProps = $props();
   let current = $state<StudioModuleId>('translate');
@@ -25,6 +26,8 @@
   </nav>
 
   <section class="main">
+    <!-- Студия вдвоём: кто здесь, «Позвать в Студию», журнал, конфликты (lib/studio/duo, docs/handoff/studio-duo.md) -->
+    <DuoBar {slug} {pack} />
     {#if load}
       {#key current}
         {#await load()}

@@ -1,9 +1,10 @@
-// 3D-предпросмотр постройки с правками: тот же меш Музея (mesh.ts) и нейтральные цвета (colorLook), но сцена
+// 3D-предпросмотр постройки с правками: тот же меш Музея (mesh.ts) с текстурами игры и модов сборки на этом ПК
+// (ядро: studio_world_preview kind "look" → museum::textures); пока текстуры не пришли или их нет — цвета (colorLook). Сцена
 // разбита на куски 32³ — правка перестраивает только задетые куски, а не всю постройку (слабым ПК это важно).
 // Выбор блока под курсором — луч по сетке (DDA), без чтения пикселей с видеокарты. Рисуем по запросу, без цикла.
-import { buildMesh, FLOATS, type Mesh } from '$lib/museum/mesh';
+import { buildMesh, FLOATS, type Mesh, type Tile } from '$lib/museum/mesh';
 import { colorLook } from '$lib/museum/demo';
-import { daylight } from '$lib/museum/renderer';
+import { buildAtlas, daylight } from '$lib/museum/renderer';
 import type { BlockLook, Look } from '$lib/museum/api';
 import { unify, type WorldPreview } from '$lib/museum/world';
 import { paint, rotState, touchedChunks, type EditGroup, type V3 } from './edits';
@@ -26,11 +27,18 @@ const TONES: [RegExp, number][] = [
   [/(^|:)(furnace|smoker|blast_furnace|dispenser|dropper)$/, 0x6e6e6e],
   [/(^|:)hopper$/, 0x4a4a4e],
 ];
+// Что висит на стене — тонкой формой у той стены, к которой прикреплено (facing — от стены)
+const WALL: Record<string, [V3, V3]> = { east: [[0, 0, 0], [1, 16, 16]], west: [[15, 0, 0], [16, 16, 16]], south: [[0, 0, 0], [16, 16, 1]], north: [[0, 0, 15], [16, 16, 16]] };
+const TORCH: Record<string, [V3, V3]> = { east: [[0, 3, 6], [5, 13, 10]], west: [[11, 3, 6], [16, 13, 10]], south: [[6, 3, 0], [10, 13, 5]], north: [[6, 3, 11], [10, 13, 16]] };
 function looksOf(palette: string[]): BlockLook[] {
   const out = colorLook(palette).blocks;
   palette.forEach((s, i) => {
-    const t = TONES.find(([re]) => re.test(s.replace(/\[.*$/, '')));
+    const name = s.replace(/\[.*$/, '');
+    const t = TONES.find(([re]) => re.test(name));
     if (t && out[i].kind === 'color') out[i] = { ...out[i], color: t[1] };
+    const facing = /facing=(\w+)/.exec(s)?.[1] ?? '';
+    const box = /(^|:)ladder$/.test(name) ? WALL[facing] : /wall_torch$/.test(name) ? TORCH[facing] : undefined;
+    if (box && out[i].kind === 'color') out[i] = { ...out[i], parts: [{ from: box[0], to: box[1], faces: [] }] };
   });
   return out;
 }
@@ -39,18 +47,20 @@ const AIR = /^minecraft:(air|cave_air|void_air)$/;
 const VS = `
 attribute vec3 a_pos; attribute vec2 a_loc; attribute vec4 a_rect; attribute vec3 a_col; attribute vec3 a_nrm; attribute float a_flag;
 uniform mat4 u_mvp;
-varying vec3 v_col; varying vec3 v_nrm; varying float v_flag;
-void main(){ v_col=a_col; v_nrm=a_nrm; v_flag=a_flag; gl_Position=u_mvp*vec4(a_pos,1.0); }`;
+varying vec2 v_loc; varying vec4 v_rect; varying vec3 v_col; varying vec3 v_nrm; varying float v_flag;
+void main(){ v_loc=a_loc; v_rect=a_rect; v_col=a_col; v_nrm=a_nrm; v_flag=a_flag; gl_Position=u_mvp*vec4(a_pos,1.0); }`;
 const FS = `
 precision mediump float;
-uniform vec3 u_sun; uniform vec3 u_sunCol; uniform vec3 u_amb; uniform float u_glow; uniform float u_alpha;
-varying vec3 v_col; varying vec3 v_nrm; varying float v_flag;
+uniform sampler2D u_tex; uniform vec3 u_sun; uniform vec3 u_sunCol; uniform vec3 u_amb; uniform float u_glow; uniform float u_alpha;
+varying vec2 v_loc; varying vec4 v_rect; varying vec3 v_col; varying vec3 v_nrm; varying float v_flag;
 void main(){
+  vec4 c=vec4(v_col,1.0);
+  if(v_flag>0.5&&v_flag<2.5){ vec4 t=texture2D(u_tex,v_rect.xy+fract(v_loc)*v_rect.zw); if(t.a<0.1) discard; c*=t; }
   float shade=abs(v_nrm.y)>0.5?(v_nrm.y>0.0?1.0:0.55):(abs(v_nrm.z)>0.5?0.86:0.72);
-  vec3 lit=v_col*(u_amb+u_sunCol*max(dot(v_nrm,u_sun),0.0))*shade;
-  if(v_flag>1.5) lit=mix(lit,v_col*1.15,u_glow);
+  vec3 lit=c.rgb*(u_amb+u_sunCol*max(dot(v_nrm,u_sun),0.0))*shade;
+  if(v_flag>1.5&&v_flag<3.5) lit=mix(lit,c.rgb*1.15,u_glow);
   if(v_flag>3.5) lit=v_col;
-  gl_FragColor=vec4(lit,u_alpha);
+  gl_FragColor=vec4(lit,u_alpha<1.0?c.a*u_alpha:1.0);
 }`;
 
 type M4 = Float32Array;
@@ -126,6 +136,11 @@ export class EditView {
   palette: string[] = [];
   private ids = new Map<string, number>();
   private looks: BlockLook[] = [];
+  /** атлас текстур (null — пока цвета) */
+  private tex: WebGLTexture | null = null;
+  private tiles: Tile[] = [];
+  /** сколько первых состояний палитры уже с текстурами */
+  textured = 0;
   private base: Uint16Array = new Uint16Array(0);
   grid: Uint16Array = new Uint16Array(0);
   private shown: EditGroup[] = [];
@@ -173,6 +188,8 @@ export class EditView {
     this.palette = g.palette.map((s) => rotState(s, q));
     this.ids = new Map(this.palette.map((s, i) => [s, i]));
     this.looks = looksOf(this.palette);
+    this.textured = 0;
+    this.tiles = [];
     this.base = g.grid;
     this.grid = g.grid.slice();
     this.shown = [];
@@ -261,9 +278,36 @@ export class EditView {
     this.chunks.delete(key);
     if (!blocks) return;
     const look: Look = { textures: [], blocks: this.looks, source: '', missing: 0 };
-    const m = buildMesh({ sx: d[0], sy: d[1], sz: d[2], title: '', mc: '', palette: this.palette, indices, blocks }, look, []);
+    const m = buildMesh({ sx: d[0], sy: d[1], sz: d[2], title: '', mc: '', palette: this.palette, indices, blocks }, look, this.tiles);
     shift(m, o);
     this.chunks.set(key, this.upload(m.solid, m.glass));
+  }
+
+  /** Текстуры для первых look.blocks.length состояний палитры (palette — та, по которой их просили: если сцена
+   *  с тех пор сменилась, ответ не подходит). Атлас новый — перестраиваем все куски (это редко: новый вид блока). */
+  async setLook(look: Look, palette: string[]): Promise<boolean> {
+    if (palette.length > this.palette.length || palette.some((s, i) => this.palette[i] !== s) || look.blocks.length !== palette.length) return false;
+    const { canvas, tiles } = await buildAtlas(look.textures);
+    if (palette.some((s, i) => this.palette[i] !== s)) return false;
+    const gl = this.gl;
+    if (this.tex) gl.deleteTexture(this.tex);
+    this.tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    this.tiles = tiles;
+    // без текстуры (нет в игре на этом ПК) — остаются цвета редактора с формами лестницы и факела
+    const colors = looksOf(this.palette);
+    this.looks = this.palette.map((_, i) => (i < look.blocks.length && look.blocks[i].kind !== 'color' ? look.blocks[i] : colors[i]));
+    this.textured = palette.length;
+    const t0 = performance.now();
+    const all = allChunks(this.size);
+    for (const k of all) {
+      const [cx, cy, cz] = k.split(',').map(Number);
+      this.rebuild(cx, cy, cz);
+    }
+    this.lastRebuild = { chunks: all.size, ms: Math.round(performance.now() - t0) };
+    return true;
   }
 
   private upload(solid: Float32Array, glass: Float32Array): Gpu {
@@ -372,6 +416,9 @@ export class EditView {
     gl.uniform3fv(u('u_sunCol'), L.sunCol);
     gl.uniform3fv(u('u_amb'), L.amb);
     gl.uniform1f(u('u_glow'), L.glow);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.uniform1i(u('u_tex'), 0);
     gl.enable(gl.DEPTH_TEST);
     const bind = (b: WebGLBuffer) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, b);
@@ -416,6 +463,7 @@ export class EditView {
     for (const c of this.chunks.values()) this.free(c);
     this.chunks.clear();
     this.free(this.hi);
+    if (this.tex) this.gl.deleteTexture(this.tex);
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
   }
 }

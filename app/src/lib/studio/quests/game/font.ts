@@ -12,9 +12,14 @@ export interface Provider {
   ascent?: number;
   chars?: string[];
   advances?: Record<string, number>;
+  /** ttf */
+  size?: number;
+  oversample?: number;
+  shift?: number[];
+  skip?: string | string[];
 }
 
-interface Glyph {
+export interface Glyph {
   tex: Tex;
   /** область в текстуре, точки */
   x: number;
@@ -25,7 +30,12 @@ interface Glyph {
   /** сдвиг верха от строки, точки GUI */
   up: number;
   adv: number;
+  /** сдвиг вправо, точки GUI (TTF: shift) */
+  dx?: number;
 }
+
+/** Растеризатор TTF (в браузере): символ → глиф; null — символа в шрифте нет */
+export type TtfRaster = (cp: number) => Glyph | null;
 
 export interface Style {
   color: number;
@@ -33,6 +43,10 @@ export interface Style {
   italic?: boolean;
   underline?: boolean;
   strike?: boolean;
+  /** «шифр» (&k): в игре каждый кадр случайный символ той же ширины */
+  obf?: boolean;
+  /** шрифт `ns:имя` (JSON-текст); нет — основной */
+  font?: string;
 }
 
 export interface Run extends Style {
@@ -70,6 +84,7 @@ export function parseFormatted(s: string, base: Style): Run[] {
       else if (c === 'o') st = { ...st, italic: true };
       else if (c === 'n') st = { ...st, underline: true };
       else if (c === 'm') st = { ...st, strike: true };
+      else if (c === 'k') st = { ...st, obf: true };
       else if (c === 'r') st = { ...base };
       continue;
     }
@@ -89,6 +104,40 @@ function actualWidth(t: Tex, x: number, y: number, w: number, h: number): number
 
 export class McFont {
   private glyphs = new Map<number, Glyph | number>();
+  private ttf: TtfRaster | null = null;
+  private tried = new Set<number>();
+  private byWidth: Map<number, number[]> | null = null;
+  /** другие шрифты по id (`minecraft:alt`, свой TTF) — для кусков с font; чего нет, рисуется основным */
+  fonts = new Map<string, McFont>();
+
+  /** Шрифт из одного TTF-провайдера (символы растеризуются по запросу) */
+  static fromTtf(r: TtfRaster): McFont {
+    const f = new McFont([], () => null);
+    f.ttf = r;
+    return f;
+  }
+
+  /** Шрифт куска */
+  of(r: { font?: string }): McFont {
+    return (r.font && this.fonts.get(r.font)) || this;
+  }
+
+  /** «Шифр»: символ той же ширины из этого же шрифта (в игре — случайный каждый кадр, тут — застывший кадр) */
+  private obfOf(cp: number, seed: number): number {
+    if (!this.byWidth) {
+      this.byWidth = new Map();
+      for (const [c, g] of this.glyphs) {
+        if (typeof g === 'number' || !g.w || c < 33 || c > 0xffff) continue;
+        const l = this.byWidth.get(g.adv) ?? [];
+        l.push(c);
+        this.byWidth.set(g.adv, l);
+      }
+    }
+    const list = this.byWidth.get(this.advance(cp));
+    if (!list?.length) return cp;
+    const h = Math.imul(seed + 1, 2654435761) ^ Math.imul(cp, 40503);
+    return list[(h >>> 7) % list.length];
+  }
   /** провайдеры, которые Студия не умеет рисовать (ttf, unihex) */
   readonly unsupported: string[] = [];
   readonly lineHeight = 9;
@@ -132,7 +181,13 @@ export class McFont {
   }
 
   private glyph(cp: number): Glyph | number | undefined {
-    return this.glyphs.get(cp);
+    let g = this.glyphs.get(cp);
+    if (g === undefined && this.ttf && !this.tried.has(cp)) {
+      this.tried.add(cp);
+      const t = this.ttf(cp);
+      if (t) this.glyphs.set(cp, (g = t));
+    }
+    return g;
   }
 
   advance(cp: number, bold = false): number {
@@ -144,7 +199,10 @@ export class McFont {
   width(runs: Run[] | string): number {
     const rs = typeof runs === 'string' ? parseFormatted(runs, { color: 0xffffff }) : runs;
     let w = 0;
-    for (const r of rs) for (const ch of r.text) w += this.advance(ch.codePointAt(0)!, r.bold);
+    for (const r of rs) {
+      const fo = this.of(r);
+      for (const ch of r.text) w += fo.advance(ch.codePointAt(0)!, r.bold);
+    }
     return w;
   }
 
@@ -169,7 +227,7 @@ export class McFont {
           cut = null;
           continue;
         }
-        const a = this.advance(ch.codePointAt(0)!, r.bold);
+        const a = this.of(r).advance(ch.codePointAt(0)!, r.bold);
         if (lw + a > max && line.length) {
           if (cut) {
             lines.push(cut.runs);
@@ -216,16 +274,19 @@ export class McFont {
 
   private pass(f: Frame, rs: Run[], x: number, y: number, base: Argb, shadow: boolean): number {
     const a = base >>> 24;
+    let seed = 0;
     for (const r of rs) {
+      const fo = this.of(r);
       let rgb = r.color ?? base & 0xffffff;
       if (shadow) rgb = (rgb & 0xfcfcfc) >> 2;
       const c = ((a << 24) | rgb) >>> 0;
       const x0 = x;
       for (const ch of r.text) {
-        const cp = ch.codePointAt(0)!;
-        const g = this.glyph(cp);
+        let cp = ch.codePointAt(0)!;
+        if (r.obf && cp !== 32) cp = fo.obfOf(cp, seed++);
+        const g = fo.glyph(cp);
         if (g && typeof g !== 'number') {
-          for (let b = 0; b < (r.bold ? 2 : 1); b++) this.glyphQuad(f, g, x + b, y, c, !!r.italic);
+          for (let b = 0; b < (r.bold ? 2 : 1); b++) this.glyphQuad(f, g, x + b + (g.dx ?? 0), y, c, !!r.italic);
         } else if (g === undefined && cp !== 32) {
           // нет символа ни в одном шрифте — рамка 5×8, как «missing» у игры
           f.rect(x, y, 5, 1, c);
@@ -233,7 +294,7 @@ export class McFont {
           f.rect(x, y + 1, 1, 6, c);
           f.rect(x + 4, y + 1, 1, 6, c);
         }
-        x += this.advance(cp, r.bold);
+        x += fo.advance(cp, r.bold);
       }
       if (r.underline) f.rect(x0 - 1, y + 8, x - x0 + 1, 1, c);
       if (r.strike) f.rect(x0 - 1, y + 3.5, x - x0 + 1, 1, c);
@@ -252,7 +313,8 @@ export class McFont {
   }
 }
 
-const sameStyle = (a: Style, b: Style) => a.color === b.color && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && !!a.strike === !!b.strike;
+const sameStyle = (a: Style, b: Style) =>
+  a.color === b.color && !!a.bold === !!b.bold && !!a.italic === !!b.italic && !!a.underline === !!b.underline && !!a.strike === !!b.strike && !!a.obf === !!b.obf && (a.font ?? '') === (b.font ?? '');
 
 /**
  * Раскрыть `minecraft:font/default.json` всех слоёв (от слабого к сильному) в один список провайдеров.

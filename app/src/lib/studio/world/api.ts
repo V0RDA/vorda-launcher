@@ -2,6 +2,7 @@
 // Общие файлы моста не трогаем: вызовы модуля живут здесь (как у publish), чтобы сессии Студии не правили одни строки.
 import { isTauri } from '$lib/bridge';
 import { decodeVmuw, type WorldPreview } from '$lib/museum/world';
+import type { Look } from '$lib/museum/api';
 import { b64 } from './map';
 import { createMock } from './mock';
 import type { ItemPage, Picked, PlayPrep, PreviewRaw, SaveReport, SourceKind, WorldConfig, WorldState } from './types';
@@ -35,6 +36,11 @@ const tauri = {
   async blocks(slug: string): Promise<string[]> {
     const r = await invoke<PreviewRaw>('studio_world_preview', { slug, kind: 'blocks', world: null, rotation: 0 });
     return r.blocks ?? [];
+  },
+  /** Вид блоков палитры для 3D-правки: текстуры игры и модов сборки на этом ПК (как у Музея). */
+  async look(slug: string, palette: string[]): Promise<Look | null> {
+    const r = await invoke<PreviewRaw>('studio_world_preview', { slug, kind: 'look', world: palette.join('\n'), rotation: 0 });
+    return r.look ?? null;
   },
   save: (slug: string, config: WorldConfig) => invoke<SaveReport>('studio_world_save', { slug, config }),
   play: (slug: string, choice: 'keep' | 'new' | null) => invoke<PlayPrep>('studio_world_play', { slug, choice }),

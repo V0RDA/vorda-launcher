@@ -2,7 +2,8 @@
 // QuestButton, ChapterImageButton, ChapterPanel, OtherButtonsPanel*, ViewQuestPanel и всплывающая подсказка.
 // Раскладка и порядок слоёв — по исходнику мода этой версии; рисует в Frame (raster.ts).
 import type { Book, Chapter, ChapterImage, Quest, Reward, Task } from '../types';
-import { type McFont, type Run, parseFormatted } from './font';
+import { parseLine, rgbOf } from '../text';
+import { type McFont, type Run } from './font';
 import { type Icon, type IconCtx, type Theme, drawIcon, hollowRect, parseIcon, spriteTexture, themeColor, themeIcon, themeNum, themeRaw, withColor } from './ftb';
 import { type Argb, type Frame, type Tex, alphaOf, withAlphaC } from './raster';
 
@@ -151,7 +152,40 @@ function imageIcon(im: ChapterImage): Icon {
 
 // ------------------------------------------------------------------------------------------------- текст
 
-const T = (_a: Assets, s: string, color: number): Run[] => parseFormatted(s, { color: color & 0xffffff });
+/**
+ * Строка книги → куски, как читает FTB Quests (text.ts): `&`-коды (цвет не сбрасывает жирность), `&#RRGGBB`,
+ * JSON-текст со шрифтом. Подстановки: ключ перевода — строкой перевода, `{open_url}` — её текстом, картинка и
+ * разрыв страницы — не текст.
+ */
+function T(a: Assets, s: string, color: number): Run[] {
+  const base = color & 0xffffff;
+  const out: Run[] = [];
+  for (const sp of parseLine(s)) {
+    let text = sp.text;
+    if (sp.raw) {
+      const r = sp.raw;
+      if (/^\{@pagebreak\}$/i.test(r) || /^\{image:/i.test(r)) continue;
+      const url = r.match(/^\{open_url:.*?\btext:(.*)\}$/);
+      if (url) text = url[1];
+      else if (/^\{[^{}"]*\}$/.test(r)) text = a.lang(r.slice(1, -1), r);
+      else text = jsonPlain(a, r);
+    }
+    out.push({ text, color: sp.color ? rgbOf(sp.color) : base, bold: sp.bold, italic: sp.italic, underline: sp.underline, strike: sp.strike, obf: sp.obf, font: sp.font });
+  }
+  return out;
+}
+
+/** JSON-текст, который Студия не разбирает (наведение, перевод): хотя бы его слова */
+function jsonPlain(a: Assets, r: string): string {
+  const str = (m: string) => {
+    try {
+      return JSON.parse(`"${m}"`) as string;
+    } catch {
+      return m;
+    }
+  };
+  return [...r.matchAll(/"(text|translate)"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => (m[1] === 'translate' ? a.lang(str(m[2]), str(m[2])) : str(m[2]))).join('');
+}
 
 function questTitle(a: Assets, q: Quest): string {
   const t = (q.shown ?? q.title).trim();
@@ -504,11 +538,11 @@ function tabButton(f: Frame, ctx: IconCtx, th: Theme, icon: Icon, x: number, y: 
 function chapterPanelWidth(a: Assets, book: Book, pr: Progress): number {
   let wd = 100;
   const title = book.title || a.lang('ftbquests.file', 'Quests');
-  wd = Math.max(wd, a.font.width(title) + 36);
-  for (const g of book.groups) wd = Math.min(Math.max(wd, a.font.width(g.shown ?? g.title) + 20), 800);
+  wd = Math.max(wd, a.font.width(T(a, title, 0)) + 36);
+  for (const g of book.groups) wd = Math.min(Math.max(wd, a.font.width(T(a, g.shown ?? g.title, 0)) + 20), 800);
   for (const c of book.chapters) {
     const extra = (c.group ? 7 : 0) + (c.quests.some(pr.claim) || !c.quests.length ? 16 : 0);
-    wd = Math.min(Math.max(wd, a.font.width(c.shown ?? c.title) + 20 + extra), 800);
+    wd = Math.min(Math.max(wd, a.font.width(T(a, c.shown ?? c.title, 0)) + 20 + extra), 800);
   }
   return wd;
 }

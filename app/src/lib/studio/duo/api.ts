@@ -47,8 +47,8 @@ export const tauriApi: DuoApi = {
 };
 
 /** Мок поверх MockCore — одна копия сборки «у меня». */
-export function mockApi(core: MockCore): DuoApi {
-  const later = <T>(x: T) => new Promise<T>((r) => setTimeout(() => r(x), 40));
+export function mockApi(core: MockCore, ms = 40): DuoApi {
+  const later = <T>(x: T) => new Promise<T>((r) => setTimeout(() => r(x), ms));
   return {
     begin: async () => later(core.snapshot()),
     snapshot: async () => later(core.snapshot()),

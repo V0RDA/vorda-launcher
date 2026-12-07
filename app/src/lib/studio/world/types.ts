@@ -1,6 +1,7 @@
 // Студия: world — «Мир и спавн». Типы = ядро src-tauri/src/studio_world.rs (serde camelCase).
 
 import type { EditGroup } from './edits';
+import type { Look } from '$lib/museum/api';
 
 export type SourceKind = '' | 'world' | 'museum' | 'file' | 'ai';
 export type Mode = 'template' | 'structure';
@@ -114,6 +115,8 @@ export interface PreviewRaw {
   vmuw: string;
   /** kind 'blocks': блоки ванили и модов сборки, которые можно ставить */
   blocks?: string[];
+  /** kind 'look': вид блоков палитры (текстуры игры и модов сборки) */
+  look?: Look;
   origin: [number, number, number];
   size: [number, number, number];
 }

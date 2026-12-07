@@ -193,7 +193,7 @@ function styleFromJson(o: Record<string, unknown>, parent: Style): Style | null 
     else return null;
   }
   const flag = (k: string, f: keyof Style) => {
-    if (typeof o[k] === 'boolean') (st as Record<string, unknown>)[f] = o[k] || undefined;
+    if (typeof o[k] === 'boolean') (st as unknown as Record<string, unknown>)[f] = o[k] || undefined;
   };
   flag('bold', 'bold');
   flag('italic', 'italic');
@@ -323,8 +323,8 @@ export function patchRange(spans: Span[], a: number, b: number, patch: Patch): S
     if (patch === 'reset') return { text: s.text };
     const o: Span = { ...s };
     for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined || v === false || v === '') delete (o as Record<string, unknown>)[k];
-      else (o as Record<string, unknown>)[k] = v;
+      if (v === undefined || v === false || v === '') delete (o as unknown as Record<string, unknown>)[k];
+      else (o as unknown as Record<string, unknown>)[k] = v;
     }
     return o;
   });
@@ -369,11 +369,12 @@ export interface StylePreset {
 /** Готовые стили для выделенного текста */
 export const STYLE_PRESETS: StylePreset[] = [
   { id: 'title', name: 'Заголовок', style: { color: '6', bold: true } },
-  { id: 'important', name: 'Важное', style: { color: 'c', bold: true } },
-  { id: 'tip', name: 'Совет', style: { color: 'a', italic: true } },
+  { id: 'important', name: 'Важное', style: { color: 'e', bold: true } },
+  { id: 'tip', name: 'Совет', style: { color: 'b', italic: true } },
   { id: 'lore', name: 'Лор / цитата', style: { color: '7', italic: true } },
-  { id: 'reward', name: 'Награда', style: { color: 'e' } },
-  { id: 'danger', name: 'Опасность', style: { color: '4', bold: true, underline: true } },
+  { id: 'reward', name: 'Награда', style: { color: 'a' } },
+  // тёмно-красный (&4) на тёмном окне квеста почти не читается — красный
+  { id: 'danger', name: 'Опасность', style: { color: 'c', bold: true, underline: true } },
 ];
 
 /** Цветовая тема книги: стиль названий квестов, подзаголовков, названий глав и акцент в описаниях */

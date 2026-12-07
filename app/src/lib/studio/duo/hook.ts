@@ -9,6 +9,7 @@ type Listener = (m: ModuleId) => void;
 const listeners = new Map<string, Set<Listener>>();
 
 interface Active {
+  readonly role: 'host' | 'guest';
   saved(m: ModuleId): unknown;
   here(h: Here): void;
 }
@@ -50,4 +51,10 @@ export function duoHere(slug: string, h: Here) {
 
 export function duoActive(slug: string): boolean {
   return active.has(slug);
+}
+
+/** Кто я в Студии вдвоём этой сборки: 'guest' — прятать действия хозяина («Применить в игре», источник мира,
+ *  куда писать рецепты, выпуск); 'host' или null (сессии нет) — всё как обычно. Не реактивно: читать при показе. */
+export function duoRole(slug: string): 'host' | 'guest' | null {
+  return active.get(slug)?.role ?? null;
 }

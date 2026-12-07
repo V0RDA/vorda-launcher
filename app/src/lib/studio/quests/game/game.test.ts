@@ -87,6 +87,22 @@ describe('шрифт Minecraft', () => {
     ]);
   });
 
+  it('кусок со своим шрифтом рисуется им; шифр — символ той же ширины', () => {
+    const f = tinyFont();
+    const alt = tinyFont();
+    f.fonts.set('minecraft:alt', alt);
+    expect(f.of({ font: 'minecraft:alt' })).toBe(alt);
+    expect(f.of({ font: 'x:нет' })).toBe(f);
+    // TTF: символа нет в шрифте — шаг «пустого» глифа 6
+    const ttf = McFont.fromTtf((cp) => (cp === 97 ? { tex: white, x: 0, y: 0, w: 1, h: 1, scale: 1, up: 0, adv: 4.5 } : null));
+    f.fonts.set('vorda_studio:my', ttf);
+    expect(f.width([{ text: 'ab', color: 0, font: 'vorda_studio:my' }])).toBe(10.5);
+    const fr = new Frame(40, 10, 1);
+    fr.clear(0xff000000);
+    const x = f.draw(fr, [{ text: 'aaa', color: 0xffffff, obf: true }], 0, 0, 0xffffffff);
+    expect(x).toBe(18);
+  });
+
   it('reference раскрывается, сильный слой первым', () => {
     const ps = expandProviders(['{"providers":[{"type":"reference","id":"minecraft:include/x"}]}', '{"providers":[{"type":"space","advances":{" ":5}}]}'], (id) =>
       id === 'minecraft:font/include/x.json' ? '{"providers":[{"type":"space","advances":{"x":1}}]}' : null,

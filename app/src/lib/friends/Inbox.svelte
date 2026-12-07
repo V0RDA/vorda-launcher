@@ -8,6 +8,7 @@
   import { sfx } from '../sound/audio';
   import { friendsHub } from './hub.svelte';
   import { relTime } from '../logic/text';
+  import DuoInbox from '../studio/duo/DuoInbox.svelte';
 
   let { reqs, onanswer, oncall }: { reqs: FriendRequest[]; onanswer: (r: FriendRequest, accept: boolean) => void; oncall: (f: FriendRef) => void } = $props();
 
@@ -37,6 +38,8 @@
   }
 </script>
 
+<!-- Студия вдвоём: приглашения править сборку друга (lib/studio/duo) -->
+<DuoInbox />
 {#if total || outgoing.length}
   <section class="inbox" aria-label="Входящие">
     {#if total}

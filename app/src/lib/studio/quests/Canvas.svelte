@@ -5,6 +5,8 @@
      Режим «Оформление» (decor): картинки двигаются, тянутся за угол и крутятся, подписи квестов скрыты — вид как в книге. -->
 <script lang="ts">
   import Icon from '$lib/icons/Icon.svelte';
+  import DuoCursors from '$lib/studio/duo/DuoCursors.svelte';
+  import { duoHere } from '$lib/studio/duo/hook';
   import ItemIcon from './ItemIcon.svelte';
   import { bounds, ns, questName } from './logic';
   import { questIcon, type Reg } from './registry';
@@ -243,8 +245,15 @@
     el.setPointerCapture(e.pointerId);
   }
 
+  let hereAt = 0;
   function move(e: PointerEvent) {
     const [x, y] = local(e);
+    // Студия вдвоём: где я на холсте (клетки FTB), не чаще 20 раз в секунду
+    const now = performance.now();
+    if (now - hereAt > 50) {
+      hereAt = now;
+      duoHere(slug, { m: 'quests', scope: 'chapter:' + chapter.id, sel: selected ?? undefined, cur: [(x - panX) / u, (y - panY) / u] });
+    }
     if (imgDrag) {
       imageMove(e, x, y);
     } else if (drag) {
@@ -441,6 +450,7 @@
       ></b>
     </div>
   {/if}
+  <DuoCursors {slug} m="quests" scope={'chapter:' + chapter.id} place={(c) => (sx(c[0]) >= 0 && sx(c[0]) <= w && sy(c[1]) >= 0 && sy(c[1]) <= h ? { x: sx(c[0]), y: sy(c[1]) } : null)} />
 </div>
 
 <style>

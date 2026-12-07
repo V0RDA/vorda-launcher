@@ -74,6 +74,8 @@ pub mod studio_translate;
 pub mod studio_recipes;
 // Студия: quests — «Квесты и достижения» (studio_quests.rs, docs/handoff/studio-quests.md)
 pub mod studio_quests;
+// Студия вдвоём — правки сборки вдвоём с другом (studio_duo.rs, docs/handoff/studio-duo.md)
+pub mod studio_duo;
 
 use crate::account::Accounts;
 use crate::catalog::Catalog;
@@ -3664,6 +3666,8 @@ pub fn run() {
             studio_recipes::studio_recipes_overview, studio_recipes::studio_recipes_query, studio_recipes::studio_recipes_icons, studio_recipes::studio_recipes_draft, studio_recipes::studio_recipes_apply, studio_recipes::studio_recipes_undo,
             // Студия: quests
             studio_quests::studio_quests_load, studio_quests::studio_quests_save, studio_quests::studio_quests_create, studio_quests::studio_quests_undo, studio_quests::studio_quests_items, studio_quests::studio_quests_icons, studio_quests::studio_quests_names, studio_quests::studio_quests_draft, studio_quests::studio_quests_adv_save, studio_quests::studio_quests_registry, studio_quests::studio_quests_icon_put,
+            // Студия вдвоём
+            studio_duo::commands::studio_duo_begin, studio_duo::commands::studio_duo_snapshot, studio_duo::commands::studio_duo_adopt, studio_duo::commands::studio_duo_local, studio_duo::commands::studio_duo_host_receive, studio_duo::commands::studio_duo_guest_receive, studio_duo::commands::studio_duo_resolve, studio_duo::commands::studio_duo_journal, studio_duo::commands::studio_duo_undo_op, studio_duo::commands::studio_duo_file_put, studio_duo::commands::studio_duo_file_get,
         ])
         .build(tauri::generate_context!())
         .expect("Не удалось запустить VORDA Launcher")

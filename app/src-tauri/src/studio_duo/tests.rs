@@ -372,3 +372,57 @@ fn journal_keeps_limit_and_author_lookup() {
     assert_eq!(last_author(&j, Module::Quests, "chapters[A].quests[C].title"), None);
     assert_eq!(next_seq(d.path()), 3);
 }
+
+#[test]
+fn translate_keys_fit_paths_and_come_back() {
+    use super::adapters::{line_key, translate_edits};
+    let plain = "ars_nouveau:book\u{1f}worn_notebook/entries/x.json#pages.0.text";
+    assert_eq!(line_key(plain), plain, "обычный id — как есть");
+    let odd = "src\u{1f}pages[0].text";
+    let long = format!("src\u{1f}{}", "a".repeat(260));
+    for id in [odd, long.as_str(), "~tilde"] {
+        let k = line_key(id);
+        assert!(k.starts_with('~') && k.len() == 33, "{id} → {k}");
+        assert!(path::parse(&format!("lines[{k}].ru")).is_ok());
+    }
+    assert_ne!(line_key(odd), line_key(&long));
+    // документ на ключах → правки на настоящих id; чужой ключ, которого у меня нет, отбрасывается
+    let ids: BTreeMap<String, String> = [plain, odd].iter().map(|i| (line_key(i), i.to_string())).collect();
+    let before = json!({"lines": {}});
+    let doc = json!({"lines": {line_key(odd): {"ru": "Страница", "ok": true}, plain: {"ru": "Тетрадь", "ok": false}, "~00000000000000000000000000000000": {"ru": "x"}}});
+    let mut e: Vec<(String, Option<String>)> = translate_edits(&before, &doc, &ids).into_iter().map(|e| (e.id, e.ru)).collect();
+    e.sort();
+    assert_eq!(e, vec![(plain.to_string(), Some("Тетрадь".into())), (odd.to_string(), Some("Страница".into()))]);
+}
+
+#[test]
+fn added_element_key_must_match_its_place() {
+    let key = Module::Recipes.key();
+    let mut doc = json!({"recipes": [{"name": "copper_pickaxe"}]});
+    let p = path::parse("recipes[other]").unwrap();
+    let err = path::put(&mut doc, &p, Some(json!({"name": "copper_pickaxe", "out": "x"})), key).unwrap_err();
+    assert!(err.contains("не совпадает"), "{err}");
+    assert_eq!(doc["recipes"].as_array().unwrap().len(), 1, "дубль не появился");
+    path::put(&mut doc, &p, Some(json!({"out": "y"})), key).unwrap();
+    assert_eq!(doc["recipes"][1]["name"], "other", "ключа нет — ставится из пути");
+}
+
+#[test]
+fn world_lists_by_key_and_old_configs_whole() {
+    let key = Module::World.key();
+    assert_eq!(key("edits"), Some("key"));
+    assert_eq!(key("kit"), Some("key"));
+    let a = json!({"kit": [{"key": "k1", "item": "minecraft:bread", "count": 4}, {"key": "k2", "item": "minecraft:torch", "count": 8}]});
+    let mut b = a.clone();
+    b["kit"][1]["count"] = json!(16);
+    let ops = ops::diff(Module::World, &a, &b);
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0].0, "kit[k2].count");
+    // старый конфиг без ключей — список целиком
+    let old = json!({"kit": [{"item": "minecraft:bread", "count": 4}]});
+    let mut old2 = old.clone();
+    old2["kit"][0]["count"] = json!(5);
+    let ops = ops::diff(Module::World, &old, &old2);
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0].0, "kit");
+}

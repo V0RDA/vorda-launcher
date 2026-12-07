@@ -35,7 +35,7 @@ export interface DuoInvite {
   pack: PackInfo;
   identity: Record<string, unknown> | null;
   recipe: Record<string, unknown> | null;
-  at: number;
+  at: number | string;
 }
 
 /** Канал до одного участника поверх сеанса сайта. */
@@ -166,7 +166,17 @@ class Channel implements Link {
           if (this.#dc.bufferedAmount > 4 << 20) await new Promise((r) => (this.#dc.onbufferedamountlow = r));
           this.#dc.send(f);
         } else if (this.#key) {
-          await this.#signal('box', await seal(this.#key, f, this.role === 'host' ? 'h2g' : 'g2h'));
+          const box = await seal(this.#key, f, this.role === 'host' ? 'h2g' : 'g2h');
+          // сайт пускает ≤ 120 кусков в минуту и ≤ 8 МБ неподтверждённых: упёрлись — ждём, а не рвём связь
+          for (let tries = 0; ; tries++) {
+            try {
+              await this.#signal('box', box);
+              break;
+            } catch (e) {
+              if (tries > 30 || !/Слишком часто|Слишком много запросов|не успевает принимать/.test((e as Error).message)) throw e;
+              await new Promise((r) => setTimeout(r, 2000));
+            }
+          }
         }
       }
     }).catch(() => this.#shut('lost'));

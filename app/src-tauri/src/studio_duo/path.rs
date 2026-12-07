@@ -22,7 +22,7 @@ fn ident(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn key_ok(k: &str) -> bool {
+pub(crate) fn key_ok(k: &str) -> bool {
     !k.is_empty() && k.len() <= MAX_KEY && k != ".." && !k.contains("../") && !k.contains("..\\") && k.chars().all(|c| c == '\u{1f}' || !c.is_control()) && !k.contains(']') && !k.contains('[')
 }
 
@@ -167,14 +167,14 @@ pub fn put(doc: &mut Value, p: &[Step], val: Option<Value>, key: KeyFn) -> Resul
             let at = a.iter().position(|e| key_of(e, kf).as_deref() == Some(k.as_str()));
             match (at, val) {
                 (Some(i), Some(mut v)) => {
-                    ensure_key(&mut v, kf, k);
+                    ensure_key(&mut v, kf, k, &show(p))?;
                     a[i] = v;
                 }
                 (Some(i), None) => {
                     a.remove(i);
                 }
                 (None, Some(mut v)) => {
-                    ensure_key(&mut v, kf, k);
+                    ensure_key(&mut v, kf, k, &show(p))?;
                     a.push(v);
                 }
                 (None, None) => {}
@@ -185,10 +185,16 @@ pub fn put(doc: &mut Value, p: &[Step], val: Option<Value>, key: KeyFn) -> Resul
     }
 }
 
-fn ensure_key(v: &mut Value, kf: &str, k: &str) {
-    if let Value::Object(m) = v {
-        m.entry(kf.to_string()).or_insert_with(|| Value::String(k.to_string()));
+/// Ключ элемента = ключ в пути. Нет поля — ставим; другое значение — отказ: иначе `add recipes[a]` с `name: "b"`
+/// дал бы два рецепта с одним именем (замечание сессии рецептов).
+fn ensure_key(v: &mut Value, kf: &str, k: &str, at: &str) -> Result<(), String> {
+    if let Some(have) = key_of(v, kf) {
+        return if have == k { Ok(()) } else { Err(format!("Ключ «{have}» не совпадает с местом правки «{at}».")) };
     }
+    if let Value::Object(m) = v {
+        m.insert(kf.to_string(), Value::String(k.to_string()));
+    }
+    Ok(())
 }
 
 fn step_mut<'a>(v: &'a mut Value, st: &Step, parent: Option<&str>, key: KeyFn, create: bool) -> Result<&'a mut Value, String> {

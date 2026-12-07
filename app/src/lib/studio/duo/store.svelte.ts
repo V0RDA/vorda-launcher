@@ -3,7 +3,7 @@
 import type { FriendRef } from '$lib/bridge';
 import { toasts } from '$lib/state/toasts.svelte';
 import { hasCore, mockApi, tauriApi, type DuoApi } from './api';
-import { setActive } from './hook';
+import { emitChanged, setActive } from './hook';
 import type { Link } from './link';
 import { MockCore } from './mockcore';
 import { DuoSession, type Me } from './session.svelte';
@@ -31,7 +31,7 @@ class DuoStore {
   waiting = $state<Record<string, string>>({});
 
   api: DuoApi = hasCore ? tauriApi : mockApi(new MockCore(demoDocs()));
-  connect: Connect = defaultConnect;
+  connect: Connect = (h, f, p) => defaultConnect(h, f, p);
 
   of(slug: string): DuoSession | null {
     return this.sessions[slug] ?? null;
@@ -143,15 +143,17 @@ export async function scriptFriend(s: DuoSession, core: MockCore, speed = 1) {
   s.here({ m: 'quests', scope: 'chapter:C1', sel: 'Q2', cur: [2.1, 0.1], doing: 'правит главу «Приезд»' });
   await t(1400);
   core.edit('quests', 'chapters[C1].quests[Q2].title', 'Железная мотыга');
+  emitChanged(s.slug, 'quests'); // своя панель друга перечитала бы сама
   await s.saved('quests');
   await t(1600);
-  for (const cur of [[2.4, 0.4], [3, 0.8], [3.6, 1.1], [4, 1.1]] as [number, number][]) {
+  for (const cur of [[2.4, 0.5], [3, 1], [3.4, 1.6], [3.5, 2]] as [number, number][]) {
     s.here({ m: 'quests', scope: 'chapter:C1', sel: 'Q3', cur, doing: 'двигает квест «Первая пшеница»' });
     await t(160);
   }
-  core.edit('quests', 'chapters[C1].quests[Q3].x', 5);
-  core.edit('quests', 'chapters[C1].quests[Q3].y', 2);
+  core.edit('quests', 'chapters[C1].quests[Q3].x', 3.5);
+  core.edit('quests', 'chapters[C1].quests[Q3].y', 2.5);
+  emitChanged(s.slug, 'quests');
   await s.saved('quests');
   await t(900);
-  s.here({ m: 'quests', scope: 'chapter:C1', sel: 'Q3', cur: [5.1, 2.1], doing: 'правит главу «Приезд»' });
+  s.here({ m: 'quests', scope: 'chapter:C1', sel: 'Q3', cur: [3.6, 2.6], doing: 'правит главу «Приезд»' });
 }

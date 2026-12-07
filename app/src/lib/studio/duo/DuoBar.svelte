@@ -5,7 +5,7 @@
   import Icon from '$lib/icons/Icon.svelte';
   import type { Friend } from '$lib/bridge';
   import { app } from '$lib/state/app.svelte';
-  import { away, colorOf, doingText } from './logic';
+  import { away, colorOf, doingWhat } from './logic';
   import type { Me } from './session.svelte';
   import { duo, type PackInfo } from './store.svelte';
   import ConflictCard from './ConflictCard.svelte';
@@ -39,7 +39,8 @@
     return () => clearTimeout(t);
   });
 
-  const PATH = { direct: 'напрямую', relay: 'через сервер VORDA, зашифровано', local: 'в этом окне' } as const;
+  const PATH = { direct: 'напрямую', relay: 'через VORDA', local: 'в окне' } as const;
+  const PATH_HINT = { direct: 'Правки идут напрямую между вашими компьютерами (WebRTC, шифрование DTLS).', relay: 'Напрямую не соединилось — правки идут через сервер VORDA, зашифрованные вашим общим ключом: сервер их прочитать не может.', local: 'Стенд: оба лаунчера в одном окне.' } as const;
 
   async function pick(f: Friend) {
     duo.inviteFor = null;
@@ -72,7 +73,7 @@
         {:else if others.length}
           {#each others as x, i (x.nick)}
             {#if i}<span class="sepdot">·</span>{/if}
-            <span class:dim={away(x, now)}><b style:color={colorOf(x.nick)}>{x.nick}</b> {doingText(x, s!.me.nick).slice(x.nick.length + 1)}{away(x, now) ? ' (отошёл)' : ''}</span>
+            <span class:dim={away(x, now)}><b style:color={colorOf(x.nick)}>{x.nick}</b> {doingWhat(x)}{away(x, now) ? ' (отошёл)' : ''}</span>
           {/each}
         {:else if s && live}
           <span class="dim">Ты один в Студии. Друг увидит всё, что ты меняешь, как только зайдёт.</span>
@@ -86,7 +87,7 @@
       </span>
 
       {#if s && live && s.path}
-        <span class="path" class:relay={s.path === 'relay'} title="Как идут правки">
+        <span class="path" class:relay={s.path === 'relay'} title={PATH_HINT[s.path]}>
           <i></i>{PATH[s.path]}
         </span>
       {/if}
@@ -96,9 +97,9 @@
           <Icon name="history" size={14} />Журнал{#if s.journal.length}<span class="n">{s.journal.length}</span>{/if}
         </button>
       {/if}
-      {#if !s || s.status === 'closed' || s.host}
-        <button class="btn sm primary" disabled={!myself || !!waiting} onclick={() => (duo.inviteFor = slug)}>
-          <Icon name="plus" size={14} />Позвать в Студию
+      {#if (!s || s.status === 'closed' || s.host) && !waiting}
+        <button class="btn sm" class:primary={!others.length} disabled={!myself} onclick={() => (duo.inviteFor = slug)} title="Позвать в Студию" aria-label="Позвать в Студию">
+          <Icon name="plus" size={14} />{others.length ? '' : 'Позвать в Студию'}
         </button>
       {/if}
       {#if s && live}
@@ -148,7 +149,9 @@
     align-items: center;
     gap: 10px;
     min-height: 34px;
-    flex-wrap: wrap;
+  }
+  .bar > :global(*) {
+    flex: none;
   }
   .ttl {
     display: inline-flex;
@@ -181,9 +184,9 @@
     color: var(--warn);
     display: inline-flex;
   }
-  .line {
-    flex: 1;
-    min-width: 180px;
+  .bar > .line {
+    flex: 1 1 0;
+    min-width: 0;
     font-size: 13px;
     color: var(--ink-2);
     white-space: nowrap;

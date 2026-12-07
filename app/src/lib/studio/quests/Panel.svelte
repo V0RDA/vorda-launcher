@@ -5,10 +5,15 @@
 <script lang="ts">
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
+  import { duoSaved, onDuoChanged } from '$lib/studio/duo/hook';
   import { onMount, tick } from 'svelte';
   import type { StudioPanelProps } from '../modules';
   import Advancements from './Advancements.svelte';
-  import { api } from './api';
+  import { api, forgetIcon, iconOf, wantIcons } from './api';
+  import RichText from './RichText.svelte';
+  import { BOOK_TEXT_THEMES, capsOf } from './text';
+  import { setTextEnv, textThemeOf, type LinkTarget } from './textenv.svelte';
+  import TextThemes from './TextThemes.svelte';
   import { toBody } from './toBody';
   import Canvas from './Canvas.svelte';
   import DecorPanel from './DecorPanel.svelte';
@@ -30,6 +35,7 @@
     count,
     dropMissingDeps,
     giveXp,
+    isTemp,
     newChapter,
     newQuest,
     questMarks,
@@ -109,6 +115,49 @@
 
   const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 
+  // текст книги без кодов (RichText): что умеет версия, шрифты сборки, куда ссылаться, акцент темы текста
+  const textCaps = $derived(capsOf(book?.format ?? 'snbt', res?.minecraft || pack.minecraft || ''));
+  let packFonts = $state<string[] | null>(null);
+  const textLinks = $derived<LinkTarget[]>(
+    book
+      ? [
+          ...chapters.filter((c) => !isTemp(c.id)).map((c): LinkTarget => ({ id: c.id, name: plain(chapterName(c)), kind: 'chapter' })),
+          ...chapters.flatMap((c) => c.quests.filter((q) => !isTemp(q.id)).map((q): LinkTarget => ({ id: q.id, name: plain(questName(q, allNames)), kind: 'quest', where: plain(chapterName(c)) }))),
+        ]
+      : [],
+  );
+  const textAccent = $derived.by(() => {
+    const t = BOOK_TEXT_THEMES.find((x) => x.id === textThemeOf(slug));
+    return t ? { id: 'accent', name: `Акцент «${t.name}»`, style: t.accent } : null;
+  });
+  function loadFonts() {
+    const take = () => {
+      const u = iconOf('list:fonts');
+      if (u === undefined) return false;
+      try {
+        const bin = atob((u ?? '').slice((u ?? '').indexOf(',') + 1));
+        const v = u ? JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))) : [];
+        packFonts = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+      } catch {
+        packFonts = [];
+      }
+      return true;
+    };
+    if (!take()) wantIcons(slug, ['list:fonts'], take);
+  }
+  setTextEnv(() => ({
+    slug,
+    caps: textCaps,
+    fonts: packFonts,
+    links: textLinks,
+    bg: 0x1e1e1e,
+    accent: textAccent,
+    onfont: () => {
+      forgetIcon('list:fonts');
+      loadFonts();
+    },
+  }));
+
   async function load(lang: string | null = book?.lang ?? null) {
     busy = 'load';
     error = '';
@@ -125,6 +174,7 @@
       if (book && !book.chapters.some((c) => c.id === chId)) chId = [...book.chapters].sort((a, b) => a.order - b.order)[0]?.id ?? '';
       if (selected && !book?.chapters.some((c) => c.quests.some((q) => q.id === selected))) selected = null;
       void loadNames();
+      loadFonts();
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -160,6 +210,7 @@
         }
       if (themeEdited) snap.theme = { values: Object.fromEntries(THEME_KEYS.map((k) => [k, theme[k] ?? ''])) };
       const r = await api.save(slug, snap);
+      duoSaved(slug, 'quests');
       if (selected && r.ids[selected]) selected = r.ids[selected];
       if (r.ids[chId]) chId = r.ids[chId];
       await load();
@@ -330,6 +381,12 @@
   onMount(() => {
     void load(null);
     void loadRegistry(slug).then((d) => d && (reg = new Reg(d)));
+    // Студия вдвоём: правка друга уже в файлах — перечитать; свои несохранённые правки молча не теряем
+    return onDuoChanged(slug, 'quests', () => {
+      if (busy) return;
+      if (!edits) void load();
+      else toasts.show({ title: 'Друг сохранил книгу', text: 'У тебя есть несохранённые правки. Перечитать — они пропадут.', icon: 'info', ms: 12000, action: { label: 'Перечитать', run: () => void load() } });
+    });
   });
 </script>
 
@@ -506,9 +563,10 @@
             </div>
             <section>
               <span class="lbl">Название</span>
-              <input class="input" disabled={ro} bind:value={book.chapters[chIndex].title} />
-              <input class="input" disabled={ro} value={chapter.subtitle.join(' ')} oninput={(e) => (book!.chapters[chIndex].subtitle = e.currentTarget.value ? [e.currentTarget.value] : [])} placeholder="Подзаголовок" />
+              <RichText label="Название главы" disabled={ro} value={[book.chapters[chIndex].title]} onchange={(v) => (book!.chapters[chIndex].title = v[0])} />
+              <RichText label="Подзаголовок главы" multiline disabled={ro} value={chapter.subtitle} onchange={(v) => (book!.chapters[chIndex].subtitle = v.length === 1 && !v[0] ? [] : v)} placeholder="Подзаголовок" />
             </section>
+            <TextThemes {slug} bind:book {chIndex} caps={textCaps} readOnly={ro} />
             <section>
               <span class="lbl">Группа</span>
               <select class="input" disabled={ro || book.format === 'legacy112'} title={book.format === 'legacy112' ? 'Группы глав в 1.12 правятся только в игре' : undefined} bind:value={book.chapters[chIndex].group}>

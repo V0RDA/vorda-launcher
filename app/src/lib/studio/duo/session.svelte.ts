@@ -51,6 +51,8 @@ export class DuoSession {
   #links = new Map<string, Link>();
   #queue: Promise<unknown> = Promise.resolve();
   #sendHere: (h: Here) => void;
+  #last: Here = {};
+  #beat: ReturnType<typeof setInterval> | null = null;
 
   private constructor(
     readonly role: 'host' | 'guest',
@@ -60,6 +62,12 @@ export class DuoSession {
     readonly pack: string,
   ) {
     this.#sendHere = throttle((h: Here) => this.#broadcastHere(this.me.nick, h), 100);
+    // «я здесь» раз в 8 с, пока окно на экране: иначе друг через 20 с увидит «отошёл», хотя ты просто читаешь
+    this.#beat = setInterval(() => {
+      if (this.status !== 'live' || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+      this.#touch(this.me.nick, this.#last);
+      this.#broadcastHere(this.me.nick, this.#last);
+    }, 8000);
   }
 
   get host() {
@@ -242,6 +250,7 @@ export class DuoSession {
   /** Где я: модуль, глава, выделенный объект, курсор. Не чаще 10 раз в секунду. */
   here(h: Here) {
     if (this.status !== 'live') return;
+    this.#last = h;
     this.#touch(this.me.nick, h);
     this.#sendHere(h);
   }
@@ -270,6 +279,7 @@ export class DuoSession {
 
   #closed(why: string) {
     if (this.status === 'closed') return;
+    if (this.#beat) clearInterval(this.#beat);
     this.status = 'closed';
     this.note = why;
   }
