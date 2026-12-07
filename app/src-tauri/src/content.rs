@@ -18,10 +18,10 @@ const DISABLED: &str = ".disabled";
 const ENTRY_LIMIT: u64 = 1024 * 1024;
 const ICON_LIMIT: u64 = 64 * 1024;
 /// Вложенный jar разбираем в памяти, если он не больше 16 МБ.
-const NESTED_LIMIT: u64 = 16 * 1024 * 1024;
+const NESTED_LIMIT: u64 = 96 * 1024 * 1024;
 const NESTED_MAX: usize = 160;
 const NESTED_DEPTH: usize = 2;
-const CACHE_VERSION: u32 = 5;
+const CACHE_VERSION: u32 = 6;
 const CACHE_LIMIT: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -414,6 +414,21 @@ pub fn verify_corpus(pack: &Value, info: &PackInfo) -> Res<Vec<Issue>> {
 /// Правило точности (ТЗ волны 3): fatal — только то, на чём загрузчик гарантированно остановится по своим
 /// правилам (FML Forge/NeoForge, Fabric Loader). Всё сомнительное — warning «Может не запуститься».
 fn verify_entries(on: &[&Entry], info: &PackInfo) -> Vec<Issue> {
+    // Библиотека FML (FMLModType: LIBRARY/GAMELIBRARY): для Forge/NeoForge это не мод — ни id, ни требований.
+    if matches!(info.loader.as_str(), "forge" | "neoforge") && on.iter().any(|e| e.meta.fml_library) {
+        let adjusted: Vec<Entry> = on
+            .iter()
+            .map(|e| {
+                let mut e = (*e).clone();
+                if e.meta.fml_library {
+                    e.meta = Meta::default();
+                }
+                e
+            })
+            .collect();
+        let refs: Vec<&Entry> = adjusted.iter().collect();
+        return verify_entries(&refs, info);
+    }
     // Forge ≤ 1.12.2 читает только mcmod.info (и @Mod в коде), а META-INF/mods.toml — нет: требования из mods.toml
     // (например, minecraft [1.17.1,) у мультиверсионного EntityCulling) для такой сборки не основание для проблем.
     if !info.loader.is_empty() && !crate::runtime::version::mc_at_least(&info.minecraft, 13) {
@@ -1037,6 +1052,10 @@ struct Meta {
     /// Мультиверсионный jar с mods.toml и mcmod.info: описание для Forge ≤ 1.12.2 (тот читает только mcmod.info).
     #[serde(skip_serializing_if = "Option::is_none")]
     mcmod: Option<Box<Meta>>,
+    /// MANIFEST `FMLModType: LIBRARY` / `GAMELIBRARY`: Forge и NeoForge грузят такой jar библиотекой и его
+    /// mods.toml не читают (VaultPatcher 1.5.3 в All of Aeronautics требует там NeoForge 21.9, а игра на 21.1 идёт).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    fml_library: bool,
 }
 
 impl Meta {
@@ -1373,6 +1392,7 @@ fn archive_meta<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, depth: usize, budg
             ["IModLocator", "IModFileCandidateLocator", "IDependencyLocator"].iter().any(|s| svc.ends_with(&format!(".locating.{s}")))
         })
     });
+    meta.fml_library = manifest_value(zip, "FMLModType").is_some_and(|t| t.eq_ignore_ascii_case("LIBRARY") || t.eq_ignore_ascii_case("GAMELIBRARY"));
     if manifest_value(zip, "Automatic-Module-Name").as_deref() == Some("org.sinytra.connector") {
         meta.bridge = Some("connector".into());
     }
@@ -2170,6 +2190,39 @@ versionRange="[1.21,1.21.1)"
         assert!(k.contains(&("fatal".into(), "wrong-minecraft".into())), "{issues:?}");
         assert!(k.contains(&("fatal".into(), "loader-version".into())), "{issues:?}");
         assert!(issues.iter().all(|i| !i.mods.contains(&"goodmod".to_string())), "{issues:?}");
+    }
+
+    #[test]
+    fn fml_library_jar_is_not_checked_as_a_mod() {
+        // Пак-тест 07.12, All of Aeronautics: VaultPatcher 1.5.3 (MANIFEST FMLModType: LIBRARY) требует в своём
+        // neoforge.mods.toml NeoForge 21.9 и Minecraft 1.21.9, но NeoForge этот toml не читает — игра доходит до меню.
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let toml = "modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n[[mods]]\nmodId=\"vaultpatcher\"\nversion=\"1.5.3-fix\"\n[[dependencies.vaultpatcher]]\nmodId=\"neoforge\"\ntype=\"required\"\nversionRange=\"[21.9.0,)\"\n[[dependencies.vaultpatcher]]\nmodId=\"minecraft\"\ntype=\"required\"\nversionRange=\"[1.21.9,)\"\n";
+        let manifest = "Manifest-Version: 1.0\r\nFMLModType: LIBRARY\r\n\r\n";
+        write(d, "mods/vaultpatcher-all-1.5.3-fix.jar", &jar(&[("META-INF/MANIFEST.MF", manifest.as_bytes()), ("META-INF/neoforge.mods.toml", toml.as_bytes())]));
+        let issues = verify(d, &info("1.21.1", "neoforge", "21.1.248", 21)).unwrap();
+        assert!(issues.iter().all(|i| i.severity != "fatal" && i.kind != "wrong-minecraft" && i.kind != "loader-version"), "{issues:?}");
+        // Без пометки LIBRARY — по-прежнему «не запустится».
+        write(d, "mods/vaultpatcher-all-1.5.3-fix.jar", &toml_jar("META-INF/neoforge.mods.toml", toml));
+        assert_eq!(verdict(&verify(d, &info("1.21.1", "neoforge", "21.1.248", 21)).unwrap()), "fatal");
+    }
+
+    #[test]
+    fn big_nested_mod_is_still_read() {
+        // Пак-тест 07.12: create-aeronautics-bundled несёт сам мод aeronautics вложенным jar на 25 МБ —
+        // при пределе 16 МБ он пропускался, и проверка писала «нет мода aeronautics».
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let inner_toml = "modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n[[mods]]\nmodId=\"aeronautics\"\nversion=\"1.3.2\"\n";
+        let filler = vec![7u8; 20 * 1024 * 1024];
+        let inner = jar(&[("META-INF/neoforge.mods.toml", inner_toml.as_bytes()), ("assets/big.bin", filler.as_slice())]);
+        let outer_toml = "modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n[[mods]]\nmodId=\"aeronautics_bundled\"\nversion=\"1.3.2\"\n";
+        write(d, "mods/create-aeronautics-bundled.jar", &jar(&[("META-INF/neoforge.mods.toml", outer_toml.as_bytes()), ("META-INF/jarjar/aeronautics.jar", inner.as_slice())]));
+        let addon = "modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n[[mods]]\nmodId=\"addon\"\nversion=\"1.0\"\n[[dependencies.addon]]\nmodId=\"aeronautics\"\ntype=\"required\"\nversionRange=\"[1.3,)\"\n";
+        write(d, "mods/addon.jar", &toml_jar("META-INF/neoforge.mods.toml", addon));
+        let issues = verify(d, &info("1.21.1", "neoforge", "21.1.248", 21)).unwrap();
+        assert!(issues.iter().all(|i| i.kind != "missing-dependency"), "{issues:?}");
     }
 
     #[test]
