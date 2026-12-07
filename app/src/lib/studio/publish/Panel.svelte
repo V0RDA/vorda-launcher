@@ -150,7 +150,7 @@
                     {:else if s.id === 'version'}
                       <VersionSection {slug} {o} onchange={refresh} />
                     {:else}
-                      <ReleaseSection {slug} {o} locked={s.state === 'locked'} />
+                      <ReleaseSection {slug} {o} locked={s.state === 'locked'} cfOnly={diag?.findings.find((f) => f.kind === 'curseforge-only')?.mods ?? []} />
                     {/if}
                   </div>
                 {/if}

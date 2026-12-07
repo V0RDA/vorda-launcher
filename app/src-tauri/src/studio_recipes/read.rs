@@ -83,7 +83,10 @@ impl Reader {
         }
         let key = |prefix: &str, ext: &str| rest.strip_prefix(prefix).and_then(|r| r.strip_suffix(ext)).map(|r| r.to_string());
         if let Some(p) = key("models/item/", ".json") {
-            self.pack.items.insert(format!("{ns}:{p}"));
+            // шаблоны моделей — не предметы
+            if !(ns == "minecraft" && (p.starts_with("template_") || p.starts_with("handheld") || p == "generated" || p == "amethyst_bud")) {
+                self.pack.items.insert(format!("{ns}:{p}"));
+            }
             self.pack.assets.insert(format!("{ns}:models/item/{p}"), root);
         } else if let Some(p) = key("items/", ".json") {
             self.pack.items.insert(format!("{ns}:{p}"));
@@ -193,10 +196,25 @@ impl Reader {
         }
     }
 
-    fn lang(&mut self, text: &str, ru: bool) {
+/// Ключи языка, которые нужны кроме предметов: мобы, биомы, измерения, теги, достижения, профессии (`entity.…villager.…`).
+    const LANG_PREFIXES: [&'static str; 8] = ["entity.", "biome.", "dimension.", "tag.item.", "tag.block.", "advancements.", "structure.", "filled_map."];
+
+    /// Файл языка (`en_us.json` / `ru_ru.json`): JAR, датапак или русский язык игры из ассетов лаунчера.
+    pub fn lang(&mut self, text: &str, ru: bool) {
         let Some(Value::Object(map)) = parse_json(text) else { return };
+        // сначала предметы, потом блоки: у пшеницы item — «Пшеница», а block — «Ростки пшеницы»
+        let mut map: Vec<(String, Value)> = map.into_iter().collect();
+        map.sort_by_key(|(k, _)| !k.starts_with("item."));
         for (k, v) in map {
             let Some(name) = v.as_str() else { continue };
+            if Self::LANG_PREFIXES.iter().any(|p| k.starts_with(p)) {
+                let clean: String = strip_format(name).chars().take(200).collect();
+                if !clean.is_empty() {
+                    let target = if ru { &mut self.pack.lang_ru } else { &mut self.pack.lang_en };
+                    target.entry(k).or_insert(clean);
+                }
+                continue;
+            }
             let id = k.strip_prefix("item.").or_else(|| k.strip_prefix("block."));
             let Some(id) = id else { continue };
             let mut parts = id.splitn(3, '.');
@@ -520,7 +538,12 @@ impl Reader {
             }
             ores.push(Ore {
                 id: id.clone(),
-                blocks: blocks.into_iter().collect(),
+                blocks: {
+                    // обычная руда раньше глубинносланцевой: по ней название и иконка
+                    let mut b: Vec<String> = blocks.into_iter().collect();
+                    b.sort_by_key(|x| x.contains("deepslate_") || x.contains("nether_") && !x.contains("ore"));
+                    b
+                },
                 size,
                 per_chunk: pl.per_chunk,
                 min_y: lo,

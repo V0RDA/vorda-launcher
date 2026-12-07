@@ -5,7 +5,7 @@
   import { toasts } from '$lib/state/toasts.svelte';
   import { api } from './api';
   import type { Overview } from './types';
-  import { dateRu, validVersion } from './logic';
+  import { dateRu, filesByCategory, validVersion } from './logic';
 
   let { slug, o, onchange }: { slug: string; o: Overview; onchange: () => void } = $props();
 
@@ -15,7 +15,14 @@
   let busy = $state(false);
   let confirm = $state<string | null>(null);
   const ch = $derived(o.changes);
-  const files = $derived([...ch.filesAdded.map((p) => `+ ${p}`), ...ch.filesChanged.map((p) => `~ ${p}`), ...ch.filesRemoved.map((p) => `− ${p}`)]);
+  // Файлы — по-русски по категориям: «Настройки модов: изменено 2, добавлено 1», пути мелким серым
+  const cats = $derived(filesByCategory(ch));
+  const count = (fs: { sign: string }[], sign: string, word: string) => {
+    const n = fs.filter((f) => f.sign === sign).length;
+    return n ? `${word} ${n}` : '';
+  };
+  const catLine = (fs: { sign: string }[]) => [count(fs, '~', 'изменено'), count(fs, '+', 'добавлено'), count(fs, '−', 'убрано')].filter(Boolean).join(', ');
+  let openCat = $state<string | null>(null);
   const unchanged = $derived(!!o.lastRelease && o.lastRelease.fingerprint === o.fingerprint);
 
   async function draft() {
@@ -70,11 +77,16 @@
       <div class="hd"><h4>{o.lastRelease ? `${o.lastRelease.version} → черновик` : 'Первая версия'}</h4><span class="grow"></span><span class="tag">собрано само по модам и конфигам</span></div>
       {#if o.lastRelease}
         <div class="pad diff">
-          {#each ch.added as m (m.name)}<div class="add">+ {m.name}{m.to ? ` ${m.to}` : ''}</div>{/each}
-          {#each ch.removed as m (m.name)}<div class="del">− {m.name}{m.from ? ` ${m.from}` : ''}</div>{/each}
-          {#each ch.updated as m (m.name)}<div class="upd">↑ {m.name} {m.from ?? ''} → {m.to ?? ''}</div>{/each}
-          {#each files.slice(0, 8) as f (f)}<div class="muted">{f}</div>{/each}
-          {#if files.length > 8}<div class="muted">и ещё {files.length - 8} файлов</div>{/if}
+          {#each ch.added as m (m.name)}<div class="add">+ {m.name}{m.to ? ` ${m.to}` : ''} <span class="muted">— добавлен</span></div>{/each}
+          {#each ch.removed as m (m.name)}<div class="del">− {m.name}{m.from ? ` ${m.from}` : ''} <span class="muted">— убран</span></div>{/each}
+          {#each ch.updated as m (m.name)}<div class="upd">↑ {m.name} {m.from ?? ''} → {m.to ?? ''} <span class="muted">— обновлён</span></div>{/each}
+          {#each cats as [cat, fs] (cat)}
+            <button class="cat" aria-expanded={openCat === cat} onclick={() => (openCat = openCat === cat ? null : cat)}>{cat}: {catLine(fs)}</button>
+            {#if openCat === cat}
+              {#each fs.slice(0, 40) as f (f.path)}<div class="path">{f.sign} {f.path}</div>{/each}
+              {#if fs.length > 40}<div class="path">и ещё {fs.length - 40}</div>{/if}
+            {/if}
+          {/each}
           {#if ch.base}<div class="del">! {ch.base}</div>{/if}
         </div>
       {/if}
@@ -117,6 +129,25 @@
 </div>
 
 <style>
+  .cat {
+    all: unset;
+    display: block;
+    cursor: pointer;
+    color: var(--ink-2);
+  }
+  .cat:hover {
+    color: var(--ink);
+  }
+  .cat:focus-visible {
+    outline: 2px solid var(--gold-line);
+    border-radius: 4px;
+  }
+  .path {
+    padding-left: 14px;
+    color: var(--ink-4);
+    font-family: var(--f-mono);
+    font-size: 11px;
+  }
   .ver {
     width: 120px;
   }

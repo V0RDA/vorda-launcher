@@ -1,6 +1,7 @@
 //! Запись правок автора: датапак `vorda_studio` в формате версии сборки, скрипт KubeJS, правки таблиц добычи, руд,
 //! спавна и торговли переносом чужого файла с правкой (тот же путь — датапак сборки главнее мода). Предпросмотр «было → стало».
 use super::data::*;
+use super::names;
 use super::read::{loot_view, placement};
 use super::scan::read_json_entry;
 use serde::Serialize;
@@ -828,7 +829,7 @@ pub fn preview(pack: &Pack, spec: &Spec) -> Vec<Change> {
         out.push(Change {
             area: "unify".into(),
             id: u.material.clone(),
-            title: format!("{}: главный — {}", pretty(&u.material), namespace(&main)),
+            title: format!("{}: главный — {}", names::material(&u.material), namespace(&main)),
             was: format!("{} предм.", u.others.len() + u.main.len()),
             now: format!("всё ведёт к {}", pack.name(&main)),
             works: "1.13+".into(),
@@ -849,7 +850,7 @@ pub fn preview(pack: &Pack, spec: &Spec) -> Vec<Change> {
                 continue;
             }
             let txt = |d: Option<&Drop>| d.map(|d| format!("{} · {}–{}", pct(d.chance), d.min, d.max)).unwrap_or_else(|| "нет".into());
-            out.push(Change { area: "loot".into(), id: l.id.clone(), title: format!("{}: {}", pretty(&l.id), pack.name(item)), was: txt(a), now: txt(b), works: "1.13+".into(), icon: Some(item.clone()) });
+            out.push(Change { area: "loot".into(), id: l.id.clone(), title: format!("{}: {}", names::loot(pack, &l.id, ""), pack.name(item)), was: txt(a), now: txt(b), works: "1.13+".into(), icon: Some(item.clone()) });
         }
     }
     for e in &spec.ores {
@@ -867,7 +868,7 @@ pub fn preview(pack: &Pack, spec: &Spec) -> Vec<Change> {
         out.push(Change {
             area: "ore".into(),
             id: o.id.clone(),
-            title: pack.name(o.blocks.first().map(String::as_str).unwrap_or(&o.id)),
+            title: names::feature(pack, &o.id, &o.blocks),
             was: format!("{}, Y {}…{}", freq(o.per_chunk), o.min_y, o.max_y),
             now: match e.size {
                 Some(s) if !e.off => format!("{now}, жила {s}"),
@@ -883,7 +884,7 @@ pub fn preview(pack: &Pack, spec: &Spec) -> Vec<Change> {
         out.push(Change {
             area: "spawn".into(),
             id: s.entity.clone(),
-            title: pretty(&s.entity),
+            title: names::entity(pack, &s.entity),
             was: format!("вес {}, группа {}", w(s.weight_min, s.weight_max), w(s.group_min, s.group_max)),
             now: if e.off {
                 "не появляется".into()

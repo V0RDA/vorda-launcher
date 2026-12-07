@@ -486,9 +486,9 @@ function changes(s: Spec): Change[] {
       const r = (t.rolls[e.pool][0] + t.rolls[e.pool][1]) / 2;
       const w = e.remove ? 0 : e.weight ?? old.weight;
       const after = total ? 1 - Math.pow(1 - w / total, r) : 0;
-      list.push({ area: 'loot', id: l.table, title: `${nm(old.name)} — ${l.table}`, was: pct(before), now: e.remove ? 'убрано' : pct(after), works: 'Все версии с датапаками', icon: old.name });
+      list.push({ area: 'loot', id: l.table, title: `${TITLES[`loot:${l.table}`] ?? l.table}: ${nm(old.name)}`, was: pct(before), now: e.remove ? 'убрано' : pct(after), works: 'Все версии с датапаками', icon: old.name });
     }
-    for (const a of l.add) list.push({ area: 'loot', id: l.table, title: `${nm(a.item)} — ${l.table}`, was: 'нет', now: `вес ${a.weight}, ${a.min}–${a.max} шт.`, works: 'Все версии с датапаками', icon: a.item });
+    for (const a of l.add) list.push({ area: 'loot', id: l.table, title: `${TITLES[`loot:${l.table}`] ?? l.table}: ${nm(a.item)}`, was: 'нет', now: `вес ${a.weight}, ${a.min}–${a.max} шт.`, works: 'Все версии с датапаками', icon: a.item });
   }
   for (const o of s.ores) {
     const x = ORES.find((y) => y.id === o.feature);
@@ -544,14 +544,35 @@ function plannedFiles(s: Spec, target: string): PlannedFile[] {
   return files;
 }
 
-function page<T>(all: T[], q: Query, ids: (t: T) => string[]): Page<T> {
+// русские названия не-предметов (в лаунчере — studio_recipes/names.rs)
+const TITLES: Record<string, string> = {
+  'loot:minecraft:chests/simple_dungeon': 'Подземелье',
+  'loot:minecraft:entities/zombie': 'Зомби',
+  'loot:minecraft:entities/skeleton': 'Скелет',
+  'loot:minecraft:blocks/diamond_ore': 'Алмазная руда',
+  'loot:thermal:blocks/tin_ore': 'Оловянная руда',
+  'loot:mekanism:blocks/tin_ore': 'Оловянная руда',
+  'feature:minecraft:ore_iron_upper': 'Железная руда · верхние жилы',
+  'feature:minecraft:ore_iron_middle': 'Железная руда · средние жилы',
+  'feature:mekanism:ore_tin_small': 'Оловянная руда · мелкие',
+  'feature:mekanism:ore_tin_large': 'Оловянная руда · крупные',
+  'feature:mekanism:ore_osmium_middle': 'Осмиевая руда · средние жилы',
+};
+
+function page<T>(all: T[], q: Query, ids: (t: T) => string[], titles: (t: T) => [string, string, string?][] = () => []): Page<T> {
   const offset = q.offset ?? 0;
   const limit = q.limit || 60;
   const rows = all.slice(offset, offset + limit);
   const names: Record<string, string> = {};
-  for (const r of rows) for (const i of ids(r)) if (NAMES[i]) names[i] = NAMES[i];
-  return { total: all.length, rows, names };
+  const t: Record<string, string> = {};
+  for (const r of rows) {
+    for (const i of ids(r)) if (NAMES[i]) names[i] = NAMES[i];
+    for (const [kind, id, fallback] of titles(r)) t[`${kind}:${id}`] = TITLES[`${kind}:${id}`] ?? fallback ?? NAMES[id] ?? id;
+  }
+  return { total: all.length, rows, names, titles: t };
 }
+
+let iconCalls = 0;
 
 const has = (text: string, ...xs: string[]) => !text || xs.some((x) => x.toLowerCase().includes(text));
 
@@ -596,11 +617,11 @@ export function createMock() {
         case 'recipes':
           return wait(page(RECIPES.filter((r) => (!f || r.id.split(':')[0] === f || r.group === f) && has(text, r.id, ...r.outputs.map((o) => o.item), ...r.outputs.map((o) => nm(o.item)))), q, (r) => [...r.outputs.map((o) => o.item), ...r.inputs.flatMap((i) => i.options), r.station ?? '']));
         case 'loot':
-          return wait(page(LOOT.filter((l) => (!f || l.kind === f) && has(text, l.id, ...l.drops.map((d) => nm(d.item)))), q, (l) => l.drops.map((d) => d.item)));
+          return wait(page(LOOT.filter((l) => (!f || l.kind === f) && has(text, l.id, TITLES[`loot:${l.id}`] ?? '', ...l.drops.map((d) => nm(d.item)))), q, (l) => l.drops.map((d) => d.item), (l) => [['loot', l.id]]));
         case 'ores':
-          return wait(page(ORES.filter((o) => (!f || o.dimension === f) && has(text, o.id, ...o.blocks.map(nm))), q, (o) => o.blocks));
+          return wait(page(ORES.filter((o) => (!f || o.dimension === f) && has(text, o.id, ...o.blocks.map(nm))), q, (o) => o.blocks, (o) => [['feature', o.id, nm(o.blocks[0] ?? o.id)]]));
         case 'spawns':
-          return wait(page(SPAWNS.filter((s) => (!f || s.category === f) && has(text, s.entity, nm(s.entity))), q, (s) => [s.entity, `${s.entity}_spawn_egg`]));
+          return wait(page(SPAWNS.filter((s) => (!f || s.category === f) && has(text, s.entity, nm(s.entity))), q, (s) => [`${s.entity}_spawn_egg`], (s) => [['entity', s.entity]]));
         case 'trades':
           return wait(page(TRADES, q, () => []));
         case 'items': {
@@ -611,9 +632,15 @@ export function createMock() {
       }
     },
     icons: async (_slug: string, ids: string[]): Promise<Record<string, string>> => {
+      // как в ядре: первая пачка дольше (чтение JAR), дальше — из кэша; у пары предметов иконки правда нет
       const o: Record<string, string> = {};
-      for (const id of ids) o[id] = svgIcon(id);
-      return wait(o, 60);
+      for (const id of ids) {
+        if (id.startsWith('#')) {
+          const first = TAGS[id.slice(1)]?.[0];
+          if (first) o[id] = svgIcon(first);
+        } else if (!/mug|skillet_cooking/.test(id)) o[id] = svgIcon(id);
+      }
+      return wait(o, iconCalls++ < 2 ? 900 : 80);
     },
     draft: async (_slug: string, spec: Spec): Promise<DraftReport> => {
       draft = normalize(spec);

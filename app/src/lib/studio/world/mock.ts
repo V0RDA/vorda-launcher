@@ -1,11 +1,47 @@
 // Студия: world — мок для браузерного превью (скриншоты владельцу). Сборка «Мельница в тумане», Fabric 1.21.1.
 // Рельеф и мельница — процедурные (без картинок): тот же VMUW-вид, что даёт ядро, только собранный здесь.
 import type { WorldPreview, WorldTile } from '$lib/museum/world';
-import type { MuseumItem, Picked, PlayPrep, SaveReport, SaveInfo, WorldConfig, WorldState } from './types';
+import type { ItemPage, MuseumItem, Picked, PlayPrep, SaveReport, SaveInfo, WorldConfig, WorldState } from './types';
 import { DEFAULT_CONFIG } from './types';
 import { footprint } from './map';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Названия правил из ru_ru 1.21.1 — как их отдаёт ядро */
+const RULE_NAMES: Record<string, string> = {
+  doDaylightCycle: 'Смена дня и ночи',
+  doWeatherCycle: 'Изменения погоды',
+  keepInventory: 'Сохранение инвентаря при смерти',
+  doMobSpawning: 'Появление мобов',
+  mobGriefing: 'Разрушительные действия мобов',
+  doFireTick: 'Распространение огня',
+  doInsomnia: 'Появление фантомов',
+  doImmediateRespawn: 'Мгновенное возрождение',
+  announceAdvancements: 'Оповещения о достижениях',
+  naturalRegeneration: 'Регенерация здоровья',
+  randomTickSpeed: 'Частота случайных тактов',
+};
+
+/** Каталог предметов сборки для превью: id, русское и английское название */
+const ITEMS: [string, string, string][] = [
+  ['minecraft:bread', 'Хлеб', 'Bread'],
+  ['minecraft:lantern', 'Фонарь', 'Lantern'],
+  ['minecraft:compass', 'Компас', 'Compass'],
+  ['minecraft:torch', 'Факел', 'Torch'],
+  ['minecraft:wooden_hoe', 'Деревянная мотыга', 'Wooden Hoe'],
+  ['minecraft:wheat_seeds', 'Семена пшеницы', 'Wheat Seeds'],
+  ['minecraft:iron_pickaxe', 'Железная кирка', 'Iron Pickaxe'],
+  ['minecraft:diamond', 'Алмаз', 'Diamond'],
+  ['minecraft:diamond_sword', 'Алмазный меч', 'Diamond Sword'],
+  ['minecraft:oak_log', 'Дубовое бревно', 'Oak Log'],
+  ['minecraft:cooked_beef', 'Стейк', 'Steak'],
+  ['minecraft:map', 'Пустая карта', 'Empty Map'],
+  ['farmersdelight:flint_knife', 'Кремнёвый нож', 'Flint Knife'],
+  ['farmersdelight:cooking_pot', 'Кастрюля', 'Cooking Pot'],
+  ['farmersdelight:straw', 'Солома', 'Straw'],
+  ['tallcrops:tall_wheat', '', 'Tall Wheat'],
+];
+const NAMES = Object.fromEntries(ITEMS.filter((i) => i[1]).map(([id, ru]) => [id, ru]));
 
 function rng(seed: number) {
   let s = seed | 0;
@@ -147,7 +183,7 @@ export function createMock() {
   return {
     async get(): Promise<WorldState> {
       await wait(120);
-      return { config, mc: '1.21.1', loader: 'fabric', supportsStructure: true, supportsSurface: true, supportsRules: true, worlds, museum, templateBytes: config ? 1_420_000 : null, played, canUndo: true };
+      return { config, mc: '1.21.1', loader: 'fabric', supportsStructure: true, supportsSurface: true, supportsRules: true, worlds, museum, templateBytes: config ? 1_420_000 : null, played, canUndo: true, ruleNames: RULE_NAMES };
     },
     async pick(_slug: string, kind: string, reference: string, name: string, _data: string | null = null): Promise<Picked> {
       await wait(400);
@@ -195,6 +231,20 @@ export function createMock() {
       await wait(300);
       config = null;
       return 'pack-1765100000000';
+    },
+    async items(_slug: string, text: string, offset = 0, limit = 40): Promise<ItemPage> {
+      await wait(120);
+      const q = text.trim().toLowerCase();
+      const rows = ITEMS.filter(([id, ru, en]) => !q || id.includes(q) || ru.toLowerCase().includes(q) || en.toLowerCase().includes(q)).map(([id]) => ({ id }));
+      return { total: rows.length, rows: rows.slice(offset, offset + limit), names: NAMES };
+    },
+    async names(_slug: string, ids: string[]): Promise<Record<string, string>> {
+      return Object.fromEntries(ids.filter((id) => NAMES[id]).map((id) => [id, NAMES[id]]));
+    },
+    async icons(_slug: string, _ids: string[]): Promise<Record<string, string>> {
+      // в превью без JAR игры — серые слоты
+      await wait(300);
+      return {};
     },
   };
 }

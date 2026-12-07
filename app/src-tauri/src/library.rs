@@ -262,7 +262,7 @@ pub fn to_instance(slug: &str, dir: &Path, manifest: &Map<String, Value>, effect
         source: text(manifest, "source", 40).unwrap_or_else(|| "custom".into()),
         catalog_id,
         version: text(manifest, "version", 60),
-        logo: text(manifest, "logo", 400).filter(|l| l.starts_with("https://") || l.starts_with("data:image/")),
+        logo: text(manifest, "logo", 400).filter(|l| l.starts_with("https://") || l.starts_with("data:image/")).or_else(|| studio_icon(dir)),
         installed_at: text(manifest, "installedAt", 40),
         last_played_at: text(manifest, "lastPlayedAt", 40),
         playtime_min: manifest.get("playtimeMin").and_then(Value::as_u64).unwrap_or(0),
@@ -276,6 +276,14 @@ pub fn to_instance(slug: &str, dir: &Path, manifest: &Map<String, Value>, effect
         loader_spec,
         server,
     }
+}
+
+/// Своя иконка сборки из Студии («Выпуск» → меню): в манифест её не кладём (logo — только URL до 400 символов),
+/// карточка берёт PNG до 64 КБ прямо с диска.
+fn studio_icon(dir: &Path) -> Option<String> {
+    let png = dir.join(".vorda").join("studio").join("publish").join("menu").join("icon.png");
+    util::real_file(&png).then_some(())?;
+    util::read_limited(&png, 64 * 1024).ok().flatten().and_then(|b| crate::content::png_data_url(&b))
 }
 
 pub fn scan(layout: &Layout, effect_of: &dyn Fn(&str) -> Option<&'static str>) -> Res<Snapshot> {
@@ -665,6 +673,20 @@ mod tests {
         let layout = Layout::new(dir.path());
         fs::create_dir_all(layout.instances()).unwrap();
         (dir, layout)
+    }
+
+    #[test]
+    fn studio_icon_shows_on_card_when_manifest_has_no_logo() {
+        let (_tmp, layout) = layout();
+        let dir = layout.instances().join("melnitsa");
+        let menu = dir.join(".vorda").join("studio").join("publish").join("menu");
+        fs::create_dir_all(&menu).unwrap();
+        fs::write(dir.join(MANIFEST), br#"{"name":"Melnitsa","minecraft":"1.20.1"}"#).unwrap();
+        fs::write(menu.join("icon.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+        let snapshot = scan(&layout, &|_| None).unwrap();
+        assert!(snapshot.instances[0].logo.as_deref().unwrap().starts_with("data:image/png;base64,iVBORw0KGgo"));
+        fs::write(menu.join("icon.png"), b"<svg onload=alert(1)>").unwrap();
+        assert!(scan(&layout, &|_| None).unwrap().instances[0].logo.is_none());
     }
 
     #[test]

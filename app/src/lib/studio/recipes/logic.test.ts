@@ -180,3 +180,27 @@ describe('куда записать', () => {
     expect(normalize({ removed: ['a:b'] } as never)).toMatchObject({ removed: ['a:b'], recipes: [], target: 'auto' });
   });
 });
+
+import { recentFirst, recentItems, rememberItem } from './recent';
+
+describe('недавние предметы', () => {
+  const mem = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  };
+  it('запоминает на сборку, без повторов, последний — первым', () => {
+    const s = mem();
+    rememberItem('a', 'minecraft:wheat', s);
+    rememberItem('a', 'minecraft:sugar', s);
+    rememberItem('a', 'minecraft:wheat', s);
+    expect(recentItems('a', s)).toEqual(['minecraft:wheat', 'minecraft:sugar']);
+    expect(recentItems('b', s)).toEqual([]);
+  });
+  it('поднимает недавние наверх, остальной порядок сохраняет', () => {
+    const rows = ['x', 'y', 'z', 'w'].map((id) => ({ id }));
+    expect(recentFirst(rows, (r) => r.id, ['z', 'w']).map((r) => r.id)).toEqual(['z', 'w', 'x', 'y']);
+  });
+  it('битое хранилище — пустой список', () => {
+    expect(recentItems('a', { getItem: () => '{oops', setItem: () => {} })).toEqual([]);
+  });
+});

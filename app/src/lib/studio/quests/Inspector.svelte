@@ -1,10 +1,14 @@
-<!-- Свойства выбранного квеста: тексты, форма, задачи, награды, связи. Правит квест на месте (bind:quest). -->
+<!-- Свойства выбранного квеста: тексты, форма, задачи, награды, связи. Правит квест на месте (bind:quest).
+     Мобы, достижения, биомы, постройки, измерения и статистика — выбором из справочника сборки, по-русски, id серым. -->
 <script lang="ts">
   import Icon from '$lib/icons/Icon.svelte';
+  import type { IconName } from '$lib/icons/icons';
+  import EntryPicker from './EntryPicker.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
   import { isTemp, ns, plain, prettyId, questName, tempId } from './logic';
-  import { REWARD_NAMES, SHAPE_NAMES, SHAPES, TASK_NAMES, type Book, type ItemRef, type ModInfo, type Quest, type Reward, type Task } from './types';
+  import { nameIn, questIcon, rewardTypeName, statUnit, taskTypeName, type Reg } from './registry';
+  import { REWARD_NAMES, SHAPE_NAMES, SHAPES, TASK_KINDS, type Book, type ItemRef, type ModInfo, type Quest, type RegEntry, type RegKind, type Reward, type Task } from './types';
 
   let {
     slug,
@@ -14,6 +18,8 @@
     names,
     mods,
     namespaces,
+    reg = null,
+    canPicture = false,
     readOnly = false,
     onfocus,
     onclone,
@@ -26,39 +32,74 @@
     names: Record<string, string>;
     mods: ModInfo[];
     namespaces: Set<string> | null;
+    reg?: Reg | null;
+    /** можно ли класть свою картинку (FTB Quests до 1.20.4) */
+    canPicture?: boolean;
     readOnly?: boolean;
     onfocus: (id: string) => void;
     onclone: () => void;
     onremove: () => void;
   } = $props();
 
-  let picker = $state<{ title: string; initial: ItemRef | null; withCount: boolean; tags: boolean; done: (it: ItemRef) => void } | null>(null);
-
-  const ENTITIES = ['minecraft:zombie', 'minecraft:skeleton', 'minecraft:creeper', 'minecraft:spider', 'minecraft:enderman', 'minecraft:blaze', 'minecraft:wither_skeleton', 'minecraft:ender_dragon', 'minecraft:wither', 'minecraft:warden'];
-  const DIMS = ['minecraft:overworld', 'minecraft:the_nether', 'minecraft:the_end'];
+  let picker = $state<{ title: string; initial: ItemRef | null; withCount: boolean; tags: boolean; picture: string | null; done: (it: ItemRef) => void } | null>(null);
+  let entry = $state<{ kind: RegKind; title: string; initial: string; done: (e: RegEntry) => void } | null>(null);
+  let adding = $state(false);
 
   const all = $derived(new Map(book.chapters.flatMap((c) => c.quests.map((q) => [q.id, [c, q]] as const))));
   const desc = $derived(quest.description.join('\n'));
-  const itemName = (id: string) => names[id] ?? prettyId(id);
+  const itemName = (id: string) => reg?.itemNames.get(id) ?? names[id] ?? prettyId(id);
   const missing = (id: string) => !!namespaces && !namespaces.has(ns(id));
 
-  function pick(title: string, initial: ItemRef | null, done: (it: ItemRef) => void, withCount = true, tags = false) {
-    picker = { title, initial, withCount, tags, done };
+  function pick(title: string, initial: ItemRef | null, done: (it: ItemRef) => void, withCount = true, tags = false, picture: string | null = null) {
+    picker = { title, initial, withCount, tags, picture, done };
+  }
+  function choose(kind: RegKind, title: string, initial: string, done: (e: RegEntry) => void) {
+    entry = { kind, title, initial, done };
+  }
+
+  /** Что выбирать для вида задачи */
+  const KIND_OF: Record<string, { kind: RegKind; title: string; icon: IconName }> = {
+    kill: { kind: 'entities', title: 'Кого убить', icon: 'skull' },
+    advancement: { kind: 'advancements', title: 'Какое достижение', icon: 'trophy' },
+    structure: { kind: 'structures', title: 'Какую постройку найти', icon: 'map' },
+    biome: { kind: 'biomes', title: 'В каком биоме побывать', icon: 'globe' },
+    dimension: { kind: 'dimensions', title: 'В какое измерение', icon: 'globe' },
+    location: { kind: 'dimensions', title: 'Измерение места', icon: 'globe' },
+    stat: { kind: 'stats', title: 'Какой счётчик', icon: 'gauge' },
+  };
+  const GLYPH: Record<string, IconName> = { checkmark: 'check', xp: 'sparkles', observation: 'cube', location: 'map' };
+
+  function retarget(t: Task) {
+    const k = KIND_OF[t.type];
+    if (k) choose(k.kind, k.title, t.target, (e) => ((t.target = e.id), t.type === 'advancement' && (t.criterion = '')));
+    else if (t.type === 'observation') pick('Какой блок поставить', t.item, (it) => (t.target = it.id), false, false);
   }
 
   function addTask(type: string) {
+    adding = false;
     const t: Task = { id: tempId('t'), type, known: true, item: null, count: 1, target: '', title: '' };
+    const push = () => quest.tasks.push(t);
     if (type === 'item') {
-      pick('Предмет для задачи', null, (it) => {
-        t.item = { id: it.id, count: 1 };
-        t.count = it.count;
-        quest.tasks.push(t);
-      }, true, true);
-      return;
-    }
-    if (type === 'kill') t.target = 'minecraft:zombie';
-    if (type === 'dimension') t.target = 'minecraft:the_nether';
-    quest.tasks.push(t);
+      pick('Предмет для задачи', null, (it) => ((t.item = { id: it.id, count: 1 }), (t.count = it.count), push()), true, true);
+    } else if (type === 'observation') {
+      t.observe = 0;
+      t.timer = 0;
+      pick('Какой блок или механизм поставить', null, (it) => ((t.target = it.id), push()), false, false);
+    } else if (type === 'location') {
+      t.target = 'minecraft:overworld';
+      t.pos = [0, 64, 0];
+      t.size = [16, 8, 16];
+      push();
+    } else if (type === 'stat') {
+      choose('stats', 'Какой счётчик', '', (e) => {
+        t.target = e.id;
+        t.count = e.unit ? statUnit(e.unit).factor * (e.unit === 'cm' ? 1000 : 60) : 10;
+        push();
+      });
+    } else if (KIND_OF[type]) {
+      const k = KIND_OF[type];
+      choose(k.kind, k.title, '', (e) => ((t.target = e.id), type === 'kill' && (t.count = 10), push()));
+    } else push();
   }
 
   function addReward(type: string) {
@@ -75,13 +116,22 @@
     quest.rewards.push(r);
   }
 
-  const targetLabel: Record<string, string> = { kill: 'Кого', dimension: 'Куда', advancement: 'Достижение (id)', structure: 'Структура (id или #тег)', biome: 'Биом (id или #тег)' };
+  const kindName = (t: Task) => TASK_KINDS.find((k) => k.type === t.type)?.name ?? taskTypeName(t.type, reg);
+  const entryOf = (t: Task) => (KIND_OF[t.type] ? reg?.get(KIND_OF[t.type].kind, t.target) : undefined);
+  const statOf = (t: Task) => statUnit(reg?.get('stats', t.target)?.unit);
+  const setStat = (t: Task, v: number) => (t.count = Math.max(1, Math.round(v * statOf(t).factor)));
+  const coord = (t: Task, k: 'pos' | 'size', i: number, v: number) => {
+    const a = [...(t[k] ?? (k === 'pos' ? [0, 64, 0] : [1, 1, 1]))];
+    a[i] = Math.round(v) || (k === 'size' ? 1 : 0);
+    t[k] = a;
+  };
+  const criteriaOf = (t: Task) => reg?.get('advancements', t.target)?.criteria ?? [];
 </script>
 
 <div class="ins">
   <div class="hd">
-    <button class="big fx" disabled={readOnly} title="Иконка квеста (без неё — предмет первой задачи)" onclick={() => pick('Иконка квеста', quest.icon, (it) => (quest.icon = { id: it.id, count: 1 }), false)}>
-      <ItemIcon {slug} id={quest.icon?.id ?? quest.tasks.find((t) => t.item)?.item?.id} size={30} />
+    <button class="big fx" disabled={readOnly} title="Иконка квеста (без неё — предмет первой задачи)" onclick={() => pick('Иконка квеста', quest.icon, (it) => (quest.icon = it.texture ? it : { id: it.id, count: 1 }), false, false, canPicture ? questName(quest, names) : null)}>
+      <ItemIcon {slug} id={questIcon(quest, reg)} size={30} fallback="quest" />
     </button>
     <div class="who">
       <h4 class="disp">{questName(quest, names)}</h4>
@@ -115,31 +165,74 @@
   <section>
     <div class="row"><span class="lbl">Задачи</span><span class="small muted">все сразу</span></div>
     {#each quest.tasks as t, i (t.id)}
-      <div class="it" class:bad={!!t.item && missing(t.item.id)}>
+      {@const k = KIND_OF[t.type]}
+      {@const e = entryOf(t)}
+      <div class="it" class:bad={(!!t.item && missing(t.item.id)) || (t.type === 'observation' && !!t.target && missing(t.target))}>
         {#if t.type === 'item' && t.item}
-          <button class="ic fx" disabled={readOnly} onclick={() => pick('Предмет для задачи', { id: t.item!.id, count: t.count }, (it) => ((t.item = { id: it.id, count: 1 }), (t.count = it.count)), true, true)}><ItemIcon {slug} id={t.item.id} size={22} missing={missing(t.item.id)} /></button>
-          <div class="grow"><b>{TASK_NAMES.item}</b><small>{itemName(t.item.id)}{missing(t.item.id) ? ` · мода «${ns(t.item.id)}» нет` : ''}{t.item.nbt ? ' · с NBT' : ''}{t.more ? ` · и ещё ${t.more} (их Студия не меняет)` : ''}</small></div>
+          <button class="ic fx" disabled={readOnly} title="Сменить предмет" onclick={() => pick('Предмет для задачи', { id: t.item!.id, count: t.count }, (it) => ((t.item = { id: it.id, count: 1 }), (t.count = it.count)), true, true)}><ItemIcon {slug} id={t.item.id} size={22} missing={missing(t.item.id)} /></button>
+          <div class="grow">
+            <b>{itemName(t.item.id)}</b>
+            <small class="mono">{t.item.id}{missing(t.item.id) ? ` · мода «${ns(t.item.id)}» нет` : ''}{t.item.nbt ? ' · с NBT' : ''}{t.more ? ` · и ещё ${t.more} (их Студия не меняет)` : ''}</small>
+            <label class="chk"><input type="checkbox" disabled={readOnly} bind:checked={t.consume} /> забрать предметы у игрока</label>
+          </div>
           <input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={t.count} title="Сколько" />
         {:else if t.known === false}
           <span class="ic"><Icon name="puzzle" size={16} /></span>
-          <div class="grow"><b>{prettyId(t.type)}</b><small>задача другого мода — сохранится как есть</small></div>
+          <div class="grow"><b>{taskTypeName(t.type, reg)}</b><small>задача мода — сохранится как есть · <span class="mono">{t.type}</span></small></div>
         {:else}
-          <span class="ic"><Icon name={t.type === 'kill' ? 'sword' : t.type === 'checkmark' ? 'check' : t.type === 'dimension' ? 'globe' : 'flag'} size={16} /></span>
+          <button class="ic fx" disabled={readOnly || !(k || t.type === 'observation')} title="Сменить" onclick={() => retarget(t)}>
+            {#if t.type === 'observation' && t.target}<ItemIcon {slug} id={t.target} size={22} missing={missing(t.target)} />
+            {:else if e?.icon}<ItemIcon {slug} id={e.icon} size={22} />
+            {:else}<Icon name={k?.icon ?? GLYPH[t.type] ?? 'flag'} size={16} />{/if}
+          </button>
           <div class="grow">
-            <b>{TASK_NAMES[t.type] ?? prettyId(t.type)}</b>
-            {#if targetLabel[t.type]}
-              <input class="input sm mono" disabled={readOnly} bind:value={t.target} placeholder={targetLabel[t.type]} list={t.type === 'kill' ? 'qs-ent' : t.type === 'dimension' ? 'qs-dim' : undefined} />
+            <b>{kindName(t)}</b>
+            {#if k}
+              <button class="pickb fx" disabled={readOnly} onclick={() => retarget(t)}>{t.target ? nameIn(reg, k.kind, t.target) : 'выбрать…'}</button>
+              {#if e?.desc}<small>{e.desc}</small>{/if}
+              {#if t.target}<small class="mono">{t.target}</small>{/if}
+            {:else if t.type === 'observation'}
+              <button class="pickb fx" disabled={readOnly} onclick={() => retarget(t)}>{t.target ? itemName(t.target) : 'выбрать блок…'}</button>
+              {#if t.target}<small class="mono">{t.target}{t.observe ? ` · вид ${t.observe}` : ''}</small>{/if}
+              <label class="chk">смотреть <input class="input xs mono" type="number" min="0" max="3600" disabled={readOnly} value={(t.timer ?? 0) / 20} oninput={(ev) => (t.timer = Math.max(0, Math.round(+ev.currentTarget.value * 20)))} /> сек</label>
+            {:else if t.type === 'checkmark'}
+              <small>игрок сам ставит галочку</small>
+            {/if}
+            {#if t.type === 'advancement' && criteriaOf(t).length > 1}
+              <select class="input sm" disabled={readOnly} bind:value={t.criterion}>
+                <option value="">достижение целиком</option>
+                {#each criteriaOf(t) as c (c)}<option value={c}>только условие «{prettyId(c)}»</option>{/each}
+              </select>
+            {/if}
+            {#if t.type === 'location'}
+              <div class="xyz"><span class="small muted">угол</span>{#each [0, 1, 2] as n (n)}<input class="input xs mono" type="number" disabled={readOnly} value={t.pos?.[n] ?? 0} oninput={(ev) => coord(t, 'pos', n, +ev.currentTarget.value)} title={'XYZ'[n]} />{/each}</div>
+              <div class="xyz"><span class="small muted">размер</span>{#each [0, 1, 2] as n (n)}<input class="input xs mono" type="number" min="1" disabled={readOnly} value={t.size?.[n] ?? 1} oninput={(ev) => coord(t, 'size', n, +ev.currentTarget.value)} title={['ширина', 'высота', 'глубина'][n]} />{/each}</div>
+              <label class="chk"><input type="checkbox" disabled={readOnly} bind:checked={t.ignoreDim} /> в любом измерении</label>
             {/if}
           </div>
-          {#if t.type === 'kill' || t.type === 'xp'}<input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={t.count} />{/if}
+          {#if t.type === 'kill' || t.type === 'xp'}
+            <input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={t.count} title={t.type === 'kill' ? 'Сколько' : 'Очков опыта'} />
+          {:else if t.type === 'stat'}
+            <label class="unit"><input class="input num mono" type="number" min="0" disabled={readOnly} value={+(t.count / statOf(t).factor).toFixed(2)} oninput={(ev) => setStat(t, +ev.currentTarget.value)} /><span class="small muted">{statOf(t).label}</span></label>
+          {/if}
         {/if}
         {#if !readOnly}<button class="x fx" aria-label="Убрать задачу" onclick={() => quest.tasks.splice(i, 1)}><Icon name="x" size={14} /></button>{/if}
       </div>
     {/each}
     {#if !readOnly}
-      <div class="add">
-        {#each ['item', 'kill', 'advancement', 'dimension', 'checkmark'] as k (k)}<button class="fx" onclick={() => addTask(k)}>+ {k === 'item' ? 'Предмет' : k === 'kill' ? 'Убить' : k === 'advancement' ? 'Достижение' : k === 'dimension' ? 'Измерение' : 'Галочка'}</button>{/each}
-      </div>
+      {#if adding}
+        <div class="kinds">
+          {#each TASK_KINDS as kd (kd.type)}
+            <button class="kind fx" onclick={() => addTask(kd.type)}>
+              <Icon name={KIND_OF[kd.type]?.icon ?? GLYPH[kd.type] ?? (kd.type === 'item' ? 'chest' : kd.type === 'kill' ? 'sword' : 'flag')} size={16} />
+              <span><b>{kd.name}</b><small>{kd.hint}</small><small class="ex">Например: {kd.example}</small></span>
+            </button>
+          {/each}
+          <button class="btn sm ghost fx" onclick={() => (adding = false)}>Отмена</button>
+        </div>
+      {:else}
+        <div class="add"><button class="fx" onclick={() => (adding = true)}>+ Задача</button></div>
+      {/if}
     {/if}
   </section>
 
@@ -149,7 +242,7 @@
       <div class="it" class:bad={!!r.item && missing(r.item.id)}>
         {#if r.type === 'item' && r.item}
           <button class="ic fx" disabled={readOnly} onclick={() => pick('Предмет в награду', { id: r.item!.id, count: r.count }, (it) => ((r.item = { id: it.id, count: 1 }), (r.count = it.count)))}><ItemIcon {slug} id={r.item.id} size={22} missing={missing(r.item.id)} /></button>
-          <div class="grow"><b>{REWARD_NAMES.item}</b><small>{itemName(r.item.id)}</small></div>
+          <div class="grow"><b>{itemName(r.item.id)}</b><small class="mono">{r.item.id}</small></div>
           <input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={r.count} />
         {:else if r.type === 'xp' || r.type === 'xp_levels'}
           <span class="ic"><Icon name="sparkles" size={16} /></span>
@@ -169,10 +262,10 @@
           </div>
         {:else if r.note}
           <span class="ic"><Icon name="chest" size={16} /></span>
-          <div class="grow"><b>{REWARD_NAMES[r.type] ?? prettyId(r.type)}</b><small>{r.note}</small></div>
+          <div class="grow"><b>{rewardTypeName(r.type, reg)}</b><small>{r.note}</small></div>
         {:else}
           <span class="ic"><Icon name="puzzle" size={16} /></span>
-          <div class="grow"><b>{prettyId(r.type)}</b><small>награда другого мода — сохранится как есть</small></div>
+          <div class="grow"><b>{rewardTypeName(r.type, reg)}</b><small>награда мода — сохранится как есть · <span class="mono">{r.type}</span></small></div>
         {/if}
         {#if !readOnly}<button class="x fx" aria-label="Убрать награду" onclick={() => quest.rewards.splice(i, 1)}><Icon name="x" size={14} /></button>{/if}
       </div>
@@ -214,18 +307,24 @@
   {/if}
 </div>
 
-<datalist id="qs-ent">{#each ENTITIES as e (e)}<option value={e}></option>{/each}</datalist>
-<datalist id="qs-dim">{#each DIMS as e (e)}<option value={e}></option>{/each}</datalist>
 
 {#if picker}
   {@const p = picker}
-  <ItemPicker {slug} {mods} title={p.title} initial={p.initial} withCount={p.withCount} allowTags={p.tags} onclose={() => (picker = null)} onpick={(it) => {
+  <ItemPicker {slug} {mods} {reg} title={p.title} initial={p.initial} withCount={p.withCount} allowTags={p.tags} picture={p.picture} onclose={() => (picker = null)} onpick={(it) => {
       const done = p.done; // {@const} ленивый: после picker = null p уже null
       picker = null;
       done(it);
     }} />
 {/if}
 
+{#if entry}
+  {@const p = entry}
+  <EntryPicker {slug} {reg} kind={p.kind} title={p.title} initial={p.initial} onclose={() => (entry = null)} onpick={(e) => {
+      const done = p.done;
+      entry = null;
+      done(e);
+    }} />
+{/if}
 <style>
   .ins {
     display: grid;
@@ -409,6 +508,83 @@
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .pickb {
+    justify-self: start;
+    max-width: 100%;
+    border: 0;
+    padding: 3px 9px;
+    border-radius: 8px;
+    background: #1b1d25;
+    box-shadow: inset 0 0 0 1px var(--line-2);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .input.xs {
+    width: 64px;
+    height: 26px;
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  .xyz {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .xyz span {
+    width: 52px;
+  }
+  .unit {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .kinds {
+    display: grid;
+    gap: 4px;
+  }
+  .kind {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: var(--fill-2);
+    color: var(--ink-3);
+    text-align: left;
+    cursor: pointer;
+  }
+  .kind:hover {
+    box-shadow: inset 0 0 0 1px #ffc44d;
+  }
+  .kind span {
+    display: grid;
+    gap: 2px;
+  }
+  .kind b {
+    color: var(--ink);
+    font-size: 13px;
+  }
+  .kind small {
+    font-size: 11.5px;
+    color: var(--ink-2);
+  }
+  .kind .ex {
+    color: var(--ink-4);
   }
   .add button {
     height: 26px;

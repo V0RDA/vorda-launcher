@@ -653,23 +653,39 @@ impl Book {
             "structure",
             "biome",
             "stat",
+            "to_observe",
         ]
         .iter()
         .find_map(|k| t.str_at(k))
         .unwrap_or("");
-        Some(
-            obj()
-                .s("id", &id)
-                .s("type", &ty)
-                .b("known", KNOWN_TASKS.contains(&ty.as_str()))
-                .v("item", item_of(t.get("item")).unwrap_or_else(json::null))
-                .n("count", count as f64)
-                .s("target", target)
-                .s("criterion", t.str_at("criterion").unwrap_or(""))
-                .b("consume", t.bool_at("consume_items").unwrap_or(false))
-                .s("title", &title)
-                .done(),
-        )
+        let mut o = obj()
+            .s("id", &id)
+            .s("type", &ty)
+            .b("known", KNOWN_TASKS.contains(&ty.as_str()))
+            .v("item", item_of(t.get("item")).unwrap_or_else(json::null))
+            .n("count", count as f64)
+            .s("target", target)
+            .s("criterion", t.str_at("criterion").unwrap_or(""))
+            .b("consume", t.bool_at("consume_items").unwrap_or(false))
+            .s("title", &title);
+        match ty.as_str() {
+            "observation" => {
+                o = o
+                    .n("observe", t.i64_at("observe_type").unwrap_or(0) as f64)
+                    .n("timer", t.i64_at("timer").unwrap_or(0) as f64);
+            }
+            "location" => {
+                let ints = |k: &str| -> Node {
+                    Node::list(t.list_at(k).iter().filter_map(|v| v.as_i64()).map(|v| json::num(v as f64)).collect())
+                };
+                o = o
+                    .v("pos", ints("position"))
+                    .v("size", ints("size"))
+                    .b("ignoreDim", t.bool_at("ignore_dimension").unwrap_or(false));
+            }
+            _ => {}
+        }
+        Some(o.done())
     }
 
     fn reward_model(&self, r: &Node, lang: &str) -> Option<Node> {
@@ -737,6 +753,9 @@ pub const KNOWN_TASKS: &[&str] = &[
     "structure",
     "biome",
     "xp",
+    "stat",
+    "observation",
+    "location",
 ];
 pub const KNOWN_REWARDS: &[&str] = &[
     "item",
@@ -806,13 +825,15 @@ pub fn item_of(n: Option<&Node>) -> Option<Node> {
     if id.is_empty() || id == "minecraft:air" {
         return None;
     }
-    Some(
-        obj()
-            .s("id", &id)
-            .n("count", count as f64)
-            .b("nbt", nbt)
-            .done(),
-    )
+    // своя картинка FTB: `ftbquests:custom_icon` + `tag.Icon` — текстура
+    let texture = (id == CUSTOM_ICON)
+        .then(|| n.get("tag").and_then(|t| t.str_at("Icon")))
+        .flatten();
+    let mut o = obj().s("id", &id).n("count", count as f64).b("nbt", nbt);
+    if let Some(t) = texture {
+        o = o.s("texture", t);
+    }
+    Some(o.done())
 }
 
 fn detect_item_style(book: &Book) -> ItemStyle {
@@ -1199,11 +1220,54 @@ fn s_or_none(s: &str) -> Option<Node> {
     (!s.is_empty()).then(|| Node::str(s))
 }
 
+thread_local! {
+    /// Ошибка записи предмета (своя картинка не подходит книге) — проверяется в конце `apply`.
+    static ITEM_ERROR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Предмет FTB для своей картинки (текстура в `tag.Icon`).
+pub const CUSTOM_ICON: &str = "ftbquests:custom_icon";
+
+/// Своя картинка: `{ id: "ftbquests:custom_icon", Count: 1b, tag: { Icon: "<текстура>" } }` (FTB до 1.20.4).
+fn put_texture(n: &mut Node, key: &str, texture: &str, cx: &Ctx) -> Result<bool, String> {
+    if let Some(old) = n.get(key) {
+        if old.str_at("id") == Some(CUSTOM_ICON) && old.get("tag").and_then(|t| t.str_at("Icon")) == Some(texture) {
+            return Ok(false); // та же картинка (в том числе чужая текстура книги) — как была
+        }
+    }
+    let valid = texture.split_once(':').is_some_and(|(ns, p)| {
+        !ns.is_empty() && p.ends_with(".png") && !p.contains("..")
+            && texture.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_:/.-".contains(&b))
+    });
+    if !valid {
+        return Err("Неверная своя картинка.".into());
+    }
+    if cx.style == ItemStyle::Modern {
+        return Err("Свои картинки квестов пока работают только в сборках до 1.20.4 (FTB Quests хранит их иначе в 1.21).".into());
+    }
+    let mut tag = Node::inline_compound();
+    tag.set("Icon", Node::str(texture));
+    let mut c = Node::compound();
+    c.set("id", Node::str(CUSTOM_ICON));
+    c.set("Count", Node::byte(1, cx.d));
+    c.set("tag", tag);
+    Ok(n.set(key, c))
+}
+
 /// Предмет в стиле книги. Существующая запись с тем же предметом не трогается (NBT сохраняется).
 fn put_item(n: &mut Node, key: &str, item: Option<&Node>, cx: &Ctx) -> bool {
     let Some(item) = item.filter(|i| !json::is_null(Some(i))) else {
         return n.remove(key).is_some();
     };
+    if let Some(t) = item.str_at("texture").filter(|t| !t.is_empty()) {
+        return match put_texture(n, key, t, cx) {
+            Ok(changed) => changed,
+            Err(e) => {
+                ITEM_ERROR.with(|x| *x.borrow_mut() = Some(e));
+                false
+            }
+        };
+    }
     let Some(id) = item.str_at("id").filter(|s| valid_item(s)) else {
         return false;
     };
@@ -1411,6 +1475,34 @@ fn apply_task(t: &mut Node, m: &Node, cx: &mut Ctx, fresh: bool) -> Result<(), S
         "xp" => {
             t.set("value", Node::long(count, cx.d));
         }
+        "stat" => {
+            put(t, "stat", s_or_none(target));
+            t.set("value", Node::int(count.min(i32::MAX as i64)));
+        }
+        "observation" => {
+            // «посмотреть на блок»: 0 — блок, 1 — тег блоков, 5 — сущность (ObservationTask.ObserveType)
+            let kind = m.i64_at("observe").unwrap_or(0).clamp(0, 6);
+            t.set("timer", Node::long(m.i64_at("timer").unwrap_or(0).clamp(0, 72_000), cx.d));
+            t.set("observe_type", Node::int(kind));
+            t.set("to_observe", Node::str(target));
+        }
+        "location" => {
+            let ints = |k: &str, min: i64, max: i64, def: i64| -> Vec<i64> {
+                let v: Vec<i64> = m.list_at(k).iter().filter_map(|x| x.as_f64()).map(|x| (x.round() as i64).clamp(min, max)).collect();
+                if v.len() == 3 { v } else { vec![def; 3] }
+            };
+            let arr = |v: Vec<i64>| {
+                let mut n = Node::list(v.into_iter().map(Node::int).collect());
+                if let Val::List { prefix, .. } = &mut n.val {
+                    *prefix = Some('I');
+                }
+                n
+            };
+            put(t, "dimension", Some(Node::str(if target.is_empty() { "minecraft:overworld" } else { target })));
+            t.set("ignore_dimension", Node::bool(m.bool_at("ignoreDim").unwrap_or(false)));
+            t.set("position", arr(ints("pos", -30_000_000, 30_000_000, 0)));
+            t.set("size", arr(ints("size", 1, 4096, 1)));
+        }
         _ => {}
     }
     Ok(())
@@ -1490,6 +1582,7 @@ impl Book {
         if let Some(why) = self.read_only() {
             return Err(why.into());
         }
+        ITEM_ERROR.with(|x| *x.borrow_mut() = None);
         // сверка: файлы не менялись после открытия (например, FTB Quests в игре сохранил книгу)
         if let Some(revs) = model.get("revs") {
             for f in self.all_files() {
@@ -1524,6 +1617,27 @@ impl Book {
         let mut changes = Vec::new();
         let mut texts = Texts { items: Vec::new() };
         let mut writes: Vec<(String, Option<String>)> = Vec::new();
+
+        // название книги (data.snbt / file.0000000000000001.title)
+        if let Some(t) = model.str_at("title") {
+            let title = clean_line(t, 200);
+            let old = self
+                .data
+                .as_ref()
+                .and_then(|d| self.text(&lang, &d.doc.root, "title", BOOK_TITLE_KEY))
+                .unwrap_or_default();
+            if title != old && self.data.is_some() {
+                if self.lang_mode == LangMode::Inline {
+                    let root = &mut self.data.as_mut().unwrap().doc.root;
+                    field(root, "title", Node::str(&title), Node::str(""));
+                } else {
+                    texts
+                        .items
+                        .push((BOOK_TITLE_KEY.into(), s_or_none(&title), String::new()));
+                }
+                changes.push(format!("Название книги: «{title}»"));
+            }
+        }
 
         // группы глав
         let model_groups = model.list_at("groups");
@@ -1600,11 +1714,13 @@ impl Book {
             };
             let cid = cx.id(raw)?;
             keep_chapters.insert(cid.clone());
+            let mut fresh_chapter = false;
             let idx = match self.chapters.iter().position(|c| {
                 c.doc.root.str_at("id").and_then(norm_id).as_deref() == Some(cid.as_str())
             }) {
                 Some(i) => i,
                 None => {
+                    fresh_chapter = true;
                     // новая глава: свой файл с уникальным именем
                     let wanted = slug(
                         mc.str_at("filename")
@@ -1655,9 +1771,44 @@ impl Book {
                 .map(str::to_string)
                 .unwrap_or_else(|| file_stem(&self.chapters[idx].rel));
             let lang_mode = self.lang_mode;
+            let sub_key = format!("chapter.{cid}.chapter_subtitle");
+            let old_title = self
+                .text(&lang, &self.chapters[idx].doc.root, "title", &format!("chapter.{cid}.title"))
+                .unwrap_or_default();
+            let old_sub = self.lines(&lang, &self.chapters[idx].doc.root, "subtitle", &sub_key);
             let root = &mut self.chapters[idx].doc.root;
             // поля главы
             let title = clean_line(mc.str_at("title").unwrap_or(""), 200);
+            if !fresh_chapter && title != old_title {
+                cx.changes.push(if old_title.trim().is_empty() {
+                    format!("Глава названа «{title}»")
+                } else {
+                    format!("Глава «{}» переименована в «{title}»", old_title.trim())
+                });
+            }
+            // подзаголовок главы — список строк, как описание квеста
+            if mc.get("subtitle").is_some() {
+                let sub: Vec<String> = mc
+                    .list_at("subtitle")
+                    .iter()
+                    .filter_map(|l| l.as_str())
+                    .map(|l| clean_line(l, 300))
+                    .take(20)
+                    .collect();
+                let sub_empty = sub.iter().all(|l| l.is_empty());
+                let old_empty = old_sub.iter().all(|l| l.is_empty());
+                if sub != old_sub && !(sub_empty && old_empty) {
+                    let node = (!sub_empty).then(|| Node::list(sub.iter().map(|l| Node::str(l)).collect()));
+                    if lang_mode == LangMode::Inline {
+                        put(root, "subtitle", node);
+                    } else {
+                        texts.items.push((sub_key.clone(), node, String::new()));
+                    }
+                    if !fresh_chapter {
+                        cx.changes.push(format!("Глава «{title}»: подзаголовок"));
+                    }
+                }
+            }
             if lang_mode == LangMode::Inline {
                 field(root, "title", Node::str(&title), Node::str(""));
             } else {
@@ -1790,6 +1941,9 @@ impl Book {
         if writes.is_empty() {
             changes.clear();
         }
+        if let Some(e) = ITEM_ERROR.with(|x| x.borrow_mut().take()) {
+            return Err(e);
+        }
         Ok(Plan {
             writes,
             changes,
@@ -1844,6 +1998,7 @@ impl Book {
                 _ if key.starts_with("reward_table.") => {
                     format!("{base}/lang/{lang}/reward_table.{ext}")
                 }
+                _ if key.starts_with("file.") => format!("{base}/lang/{lang}/file.{ext}"),
                 _ => format!("{base}/lang/{lang}/chapters/{chapter}.{ext}"),
             };
             let idx = match files.iter().position(|f| f.rel == rel) {
@@ -1896,10 +2051,7 @@ where
                     None => {
                         let mut n = Node::compound();
                         n.set("id", Node::str(id));
-                        cx.changes.push(format!(
-                            "Новый квест «{}»",
-                            m.str_at("title").unwrap_or("без названия")
-                        ));
+                        cx.changes.push(format!("Новый квест «{}»", quest_label(m)));
                         (n, true)
                     }
                 };
@@ -2077,17 +2229,34 @@ fn apply_quest(
     }
     if let Some(b) = before {
         if !b.same(q) {
-            cx.changes.push(format!(
-                "Квест «{}» изменён",
-                if title.is_empty() {
-                    id.clone()
-                } else {
-                    title.clone()
-                }
-            ));
+            cx.changes.push(format!("Квест «{}» изменён", quest_label(m)));
         }
     }
     Ok(())
+}
+
+/// Ключ названия книги в lang/ (FTB 1.21+: `file.0000000000000001.title`).
+const BOOK_TITLE_KEY: &str = "file.0000000000000001.title";
+
+/// Подпись квеста для сводки: название, иначе то, что показывает интерфейс (`label`), иначе по первой задаче.
+fn quest_label(m: &Node) -> String {
+    let t = clean_line(m.str_at("title").unwrap_or(""), 120);
+    if !t.trim().is_empty() {
+        return t.trim().to_string();
+    }
+    if let Some(l) = m.str_at("label").map(|l| clean_line(l, 120)).filter(|l| !l.trim().is_empty()) {
+        return l.trim().to_string();
+    }
+    for t in m.list_at("tasks") {
+        if let Some(id) = t.get("item").and_then(|i| i.str_at("id")) {
+            let n = t.i64_at("count").unwrap_or(1);
+            return if n > 1 { format!("{n}× {id}") } else { id.to_string() };
+        }
+        if let Some(target) = t.str_at("target").filter(|s| !s.is_empty()) {
+            return target.to_string();
+        }
+    }
+    "без названия".into()
 }
 
 fn collect_ids(n: &Node, out: &mut HashSet<String>) {

@@ -6,10 +6,44 @@ use super::json::{self, obj};
 use super::snbt::Node;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+#[derive(Default)]
 pub struct Recipe {
+    /// id рецепта (`farmersdelight:cabbage_from_crate`) и его тип (`farmersdelight:cutting`)
+    pub id: String,
+    pub kind: String,
     pub outputs: Vec<(String, u32)>,
     /// Ингредиенты: в каждом — варианты предметов (тег уже раскрыт).
     pub inputs: Vec<Vec<String>>,
+    /// Сколько штук всех ингредиентов вместе.
+    pub in_count: u32,
+    /// Станция, без которой рецепт не сделать (котёл, разделочная доска) — тоже ступень книги.
+    pub station: Option<String>,
+}
+
+/// Слова в id или типе рецепта разборки и переработки: такие рецепты — не ступень, а обратная дорога.
+const BREAKDOWN: &[&str] = &["cutting", "unpack", "uncraft", "decompos", "salvag", "recycl", "disassembl", "_from_crate", "_from_bag", "_from_bale", "_from_block", "_from_storage"];
+
+/// Рецепт разборки: по словам в id/типе или «обратный»: из одного предмета X больше штук Y, а X сам делается из Y
+/// (ящик капусты → 9 капуст, тюк риса → рисовые метёлки).
+fn is_breakdown(r: &Recipe, makes: &HashMap<&str, Vec<&Recipe>>) -> bool {
+    let text = format!("{} {}", r.id, r.kind).to_ascii_lowercase();
+    if BREAKDOWN.iter().any(|w| text.contains(w)) {
+        return true;
+    }
+    let distinct: BTreeSet<&String> = r.inputs.iter().filter_map(|o| o.first()).collect();
+    if distinct.len() != 1 {
+        return false;
+    }
+    let x = *distinct.iter().next().unwrap();
+    let out_total: u32 = r.outputs.iter().map(|o| o.1).sum();
+    if out_total <= r.in_count.max(1) {
+        return false;
+    }
+    r.outputs.iter().any(|(y, _)| {
+        makes
+            .get(x.as_str())
+            .is_some_and(|rs| rs.iter().any(|back| back.inputs.iter().any(|opts| opts.contains(y))))
+    })
 }
 
 pub struct Opts {
@@ -30,17 +64,27 @@ fn ns(id: &str) -> &str {
 
 /// Граф: предмет мода → предметы мода, из которых он делается (по первому рецепту, где они есть).
 fn graph(recipes: &[Recipe], mod_ns: &str) -> BTreeMap<String, BTreeSet<String>> {
-    let mut g: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut makes: HashMap<&str, Vec<&Recipe>> = HashMap::new();
     for r in recipes {
+        for (out, _) in &r.outputs {
+            makes.entry(out.as_str()).or_default().push(r);
+        }
+    }
+    let mut g: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for r in recipes.iter().filter(|r| !is_breakdown(r, &makes)) {
         for (out, _) in &r.outputs {
             if ns(out) != mod_ns {
                 continue;
             }
-            let deps: BTreeSet<String> = r
+            let mut deps: BTreeSet<String> = r
                 .inputs
                 .iter()
                 .filter_map(|opts| opts.iter().find(|o| ns(o) == mod_ns && *o != out).cloned())
                 .collect();
+            // станция мода (котёл, разделочная доска) — тоже предшественник
+            if let Some(st) = r.station.as_ref().filter(|s| ns(s) == mod_ns && *s != out) {
+                deps.insert(st.clone());
+            }
             let e = g.entry(out.clone()).or_default();
             // у предмета может быть несколько рецептов: берём самый «ранний» — с меньшим числом деталей мода
             if e.is_empty() || (!deps.is_empty() && deps.len() < e.len()) {
@@ -291,7 +335,8 @@ pub fn build(
                 .n("y", y)
                 .n("size", if important { 1.25 } else { 1.0 })
                 .s("shape", if important { "hexagon" } else { "" })
-                .s("title", "")
+                // по-русски — название предмета прямо в квесте; иначе пусто: FTB подпишет предмет на языке игрока
+                .s("title", &if o.russian { names.get(id.as_str()).cloned().unwrap_or_default() } else { String::new() })
                 .s("subtitle", "")
                 .v(
                     "description",
@@ -335,7 +380,45 @@ mod tests {
         Recipe {
             outputs: vec![(out.into(), 1)],
             inputs: ins.iter().map(|i| vec![i.to_string()]).collect(),
+            in_count: ins.len() as u32,
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn breakdown_recipes_and_stations() {
+        let mut crate_back = r("fd:cabbage", &["fd:cabbage_crate"]);
+        crate_back.outputs[0].1 = 9;
+        let mut leaf = r("fd:cabbage_leaf", &["fd:cabbage"]);
+        leaf.kind = "fd:cutting".into();
+        leaf.outputs[0].1 = 2;
+        let mut bale = r("fd:rice_panicle", &["fd:rice_bale"]);
+        bale.id = "fd:rice_panicle_from_bale".into();
+        let mut stew = r("fd:beef_stew", &["minecraft:beef", "fd:cabbage"]);
+        stew.station = Some("fd:cooking_pot".into());
+        let mut soup = r("fd:vegetable_soup", &["minecraft:carrot"]);
+        soup.station = Some("fd:cooking_pot".into());
+        let recipes = vec![
+            r("fd:cabbage_crate", &["fd:cabbage"; 9]),
+            crate_back,
+            leaf,
+            r("fd:rice_bale", &["fd:rice_panicle"; 9]),
+            bale,
+            r("fd:cooking_pot", &["minecraft:iron_ingot", "minecraft:brick"]),
+            stew,
+            soup,
+        ];
+        let g = graph(&recipes, "fd");
+        assert!(g["fd:cabbage"].is_empty(), "капуста не из ящика: {:?}", g["fd:cabbage"]);
+        assert!(g["fd:rice_panicle"].is_empty(), "метёлка не из тюка");
+        assert!(g.get("fd:cabbage_leaf").is_none_or(|d| d.is_empty()), "разделочная доска — разборка");
+        assert_eq!(g["fd:cabbage_crate"].iter().collect::<Vec<_>>(), ["fd:cabbage"]);
+        assert!(g["fd:beef_stew"].contains("fd:cooking_pot") && g["fd:beef_stew"].contains("fd:cabbage"));
+        assert_eq!(g["fd:vegetable_soup"].iter().collect::<Vec<_>>(), ["fd:cooking_pot"], "суп связан через котёл");
+        let names = HashMap::from([("fd:cooking_pot".to_string(), "Котёл".to_string())]);
+        let ch = build(&recipes, &names, &Opts { ns: "fd".into(), title: "FD".into(), size: 16, rewards: 0, russian: true }).unwrap();
+        let pot = ch.list_at("quests").into_iter().find(|q| q.str_at("id") == Some("new:d:fd:cooking_pot")).unwrap().clone();
+        assert_eq!(pot.str_at("title"), Some("Котёл"), "русское название в квесте");
     }
 
     #[test]

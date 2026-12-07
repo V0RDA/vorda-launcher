@@ -4,7 +4,7 @@ import { isTauri } from '$lib/bridge';
 import { decodeVmuw, type WorldPreview } from '$lib/museum/world';
 import { b64 } from './map';
 import { createMock } from './mock';
-import type { Picked, PlayPrep, PreviewRaw, SaveReport, SourceKind, WorldConfig, WorldState } from './types';
+import type { ItemPage, Picked, PlayPrep, PreviewRaw, SaveReport, SourceKind, WorldConfig, WorldState } from './types';
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 let invokeP: Promise<Invoke> | null = null;
@@ -35,6 +35,10 @@ const tauri = {
   play: (slug: string, choice: 'keep' | 'new' | null) => invoke<PlayPrep>('studio_world_play', { slug, choice }),
   undo: (slug: string) => invoke<string>('studio_world_undo', { slug }),
   remove: (slug: string) => invoke<string>('studio_world_remove', { slug }),
+  // Каталог предметов сборки — общий в ядре Студии (поиск с опечатками, русские названия, кэш иконок в .vorda)
+  items: (slug: string, text: string, offset = 0, limit = 40) => invoke<ItemPage>('studio_quests_items', { slug, text, filter: '', offset, limit }),
+  names: (slug: string, ids: string[]) => invoke<Record<string, string>>('studio_quests_names', { slug, ids }),
+  icons: (slug: string, ids: string[]) => invoke<Record<string, string>>('studio_quests_icons', { slug, ids }),
 };
 
 export type WorldApi = typeof tauri;
@@ -48,4 +52,54 @@ export async function fileBase64(file: File): Promise<string> {
   let bin = '';
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+
+// Иконки и названия предметов: общий кэш панели, просим пачками (ядро отдаёт до 120 за раз).
+// undefined — ещё не просили, null — просили, ждём или иконки нет.
+const icons = new Map<string, string | null>();
+const names = new Map<string, string>();
+const asked = new Set<string>();
+let queue = new Set<string>();
+let timer: ReturnType<typeof setTimeout> | null = null;
+const waiters = new Set<() => void>();
+const ID = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/;
+
+export const iconOf = (id: string): string | null | undefined => icons.get(id);
+export const nameOf = (id: string): string | undefined => names.get(id);
+export function rememberNames(map: Record<string, string>): void {
+  for (const [k, v] of Object.entries(map)) if (v) names.set(k, v);
+}
+
+/** Попросить иконки и названия; `done` — когда пачка пришла */
+export function wantItems(slug: string, ids: Iterable<string>, done: () => void): void {
+  let any = false;
+  for (const id of ids) {
+    if (!asked.has(id) && ID.test(id)) {
+      asked.add(id);
+      queue.add(id);
+      any = true;
+    }
+  }
+  if (!any) return;
+  waiters.add(done);
+  timer ??= setTimeout(() => void flush(slug), 30);
+}
+
+async function flush(slug: string): Promise<void> {
+  timer = null;
+  const batch = [...queue].slice(0, 120);
+  const unnamed = batch.filter((id) => !names.has(id));
+  const [ic, nm] = await Promise.all([
+    api.icons(slug, batch).catch(() => ({}) as Record<string, string>),
+    unnamed.length ? api.names(slug, unnamed).catch(() => ({}) as Record<string, string>) : Promise.resolve({} as Record<string, string>),
+  ]);
+  for (const id of batch) {
+    icons.set(id, ic[id] ?? null);
+    queue.delete(id);
+  }
+  rememberNames(nm);
+  const ws = [...waiters];
+  waiters.clear();
+  ws.forEach((w) => w());
+  if (queue.size) timer ??= setTimeout(() => void flush(slug), 30);
 }

@@ -7,8 +7,11 @@
   import { app } from '$lib/state/app.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import type { StudioPanelProps } from '../modules';
-  import { api, fileBase64, type Preview } from './api';
-  import { facing, footprint, mb, moveStructure, norm, problems, rotateStructure, surfaceAt, topMap, type TopMap } from './map';
+  import { api, fileBase64, nameOf, type Preview } from './api';
+  import { fullId, loadRecent, plainName, pushRecent, saveRecent } from './items';
+  import KitPicker from './KitPicker.svelte';
+  import Slot from './Slot.svelte';
+  import { facing, footprint, liftStructure, mb, moveStructure, norm, problems, rotateStructure, surfaceAt, topMap, type TopMap } from './map';
   import MapView from './MapView.svelte';
   import View3d from './View3d.svelte';
   import { DEFAULT_CONFIG, RULES, type PlayPrep, type SaveReport, type SourceKind, type WorldConfig, type WorldState } from './types';
@@ -216,6 +219,23 @@
     else next[key] = v;
     cfg.rules = next;
   }
+  // Правила — названиями из меню игры (ru_ru), свой перевод — если ядро старое или ассетов нет
+  const ruleName = (r: { key: string; label: string }) => st?.ruleNames?.[r.key] ?? r.label;
+
+  // Стартовый набор: русские названия из игры и модов, иконки, поиск; null — поиск закрыт, −1 — новый предмет
+  let kitPick = $state<number | null>(null);
+  let namesTick = $state(0);
+  const itemName = (id: string) => {
+    void namesTick;
+    return nameOf(fullId(id)) ?? plainName(id);
+  };
+  function pickKit(id: string, at: number) {
+    if (at < 0) cfg.kit = [...cfg.kit, { id, count: 1 }];
+    else cfg.kit = cfg.kit.map((k, j) => (j === at ? { ...k, id } : k));
+    saveRecent(slug, pushRecent(loadRecent(slug), id));
+    kitPick = null;
+  }
+
   const num = (v: string, d: number) => (Number.isFinite(Number(v)) && v.trim() !== '' ? Math.round(Number(v)) : d);
   const sizeText = (s: [number, number, number]) => `${s[0]} × ${s[1]} × ${s[2]}`;
   // Блоки модов, которых нет в сборке, и прочее, что игрок увидит сломанным, — жёлтым
@@ -356,7 +376,7 @@
             <div class="row"><span class="lbl">Постройка</span></div>
             <div class="xyz">
               <label><i>X</i><input class="mono" inputmode="numeric" value={cfg.place[0]} onchange={(e) => (cfg = moveStructure(cfg, num(e.currentTarget.value, cfg.place[0]), cfg.place[2]))} /></label>
-              <label class:dim={cfg.surface}><i>Y</i><input class="mono" inputmode="numeric" value={cfg.place[1]} onchange={(e) => (cfg.place[1] = num(e.currentTarget.value, cfg.place[1]))} /></label>
+              <label class:dim={cfg.surface}><i>Y</i><input class="mono" inputmode="numeric" value={cfg.place[1]} onchange={(e) => (cfg = liftStructure(cfg, num(e.currentTarget.value, cfg.place[1])))} /></label>
               <label><i>Z</i><input class="mono" inputmode="numeric" value={cfg.place[2]} onchange={(e) => (cfg = moveStructure(cfg, cfg.place[0], num(e.currentTarget.value, cfg.place[2])))} /></label>
             </div>
             <div class="row"><span class="muted small">Поворот</span><span class="grow"></span>
@@ -366,8 +386,11 @@
                 {/each}
               </div>
             </div>
-            <label class="tg"><input type="checkbox" bind:checked={cfg.clearAir} /><span>Расчистить место <small>воздух постройки убирает землю и деревья</small></span></label>
+            <label class="tg"><input type="checkbox" bind:checked={cfg.clearAir} /><span>Расчистить место <small>в объёме постройки всё, кроме её блоков, станет воздухом</small></span></label>
             <label class="tg" class:dim={!st.supportsSurface}><input type="checkbox" bind:checked={cfg.surface} disabled={!st.supportsSurface} /><span>На поверхности <small>высоту найдёт игра в центре постройки</small></span></label>
+            {#if !cfg.surface && cfg.generator === 'normal'}
+              <p class="muted tiny">Высота задана числом, а рельеф обычного мира заранее неизвестен: вокруг постройки могут остаться склоны и обрывы. Ровнее — «На поверхности» или плоский мир.</p>
+            {/if}
             {#if cfg.surface}
               <label class="inl"><span class="muted small">Заглубить на</span><input class="mono" inputmode="numeric" value={cfg.sink} onchange={(e) => (cfg.sink = Math.max(0, Math.min(128, num(e.currentTarget.value, 0))))} /><span class="muted small">блоков</span></label>
             {/if}
@@ -414,23 +437,28 @@
           {#if !st.supportsRules}<p class="muted tiny">В Minecraft {st.mc} правила переименованы — их пока ставим только в level.dat нового мира.</p>{/if}
           {#each RULES.slice(0, allRules ? RULES.length : 3) as r (r.key)}
             {#if typeof r.def === 'boolean'}
-              <label class="tg"><input type="checkbox" checked={rule(r.key, r.def) as boolean} onchange={(e) => setRule(r.key, r.def, e.currentTarget.checked)} /><span>{r.label}</span></label>
+              <label class="tg"><input type="checkbox" checked={rule(r.key, r.def) as boolean} onchange={(e) => setRule(r.key, r.def, e.currentTarget.checked)} /><span class="nm2">{ruleName(r)}<small class="id">{r.key}</small></span></label>
             {:else}
-              <label class="inl"><span class="small">{r.label}</span><span class="grow"></span><input class="mono" inputmode="numeric" value={rule(r.key, r.def)} onchange={(e) => setRule(r.key, r.def, Math.max(0, Math.min(4096, num(e.currentTarget.value, r.def as number))))} /></label>
+              <label class="inl"><span class="nm2 small">{ruleName(r)}<small class="id">{r.key}</small></span><span class="grow"></span><input class="mono" inputmode="numeric" value={rule(r.key, r.def)} onchange={(e) => setRule(r.key, r.def, Math.max(0, Math.min(4096, num(e.currentTarget.value, r.def as number))))} /></label>
             {/if}
           {/each}
         </section>
 
         <section class="card">
           <div class="row"><span class="lbl">Стартовый набор</span><span class="grow"></span>
-            <button class="btn sm ghost" disabled={cfg.kit.length >= 36} onclick={() => (cfg.kit = [...cfg.kit, { id: 'minecraft:bread', count: 8 }])}><Icon name="plus" size={14} />Предмет</button>
+            <button class="btn sm ghost" disabled={cfg.kit.length >= 36} onclick={() => (kitPick = kitPick === -1 ? null : -1)}><Icon name="plus" size={14} />Предмет</button>
           </div>
+          {#if kitPick === -1}<KitPicker {slug} onpick={(id) => pickKit(id, -1)} onclose={() => (kitPick = null)} />{/if}
           {#each cfg.kit as k, i (i)}
             <div class="kit">
-              <input class="input sm mono" aria-label="Предмет" bind:value={k.id} />
+              <button class="kitem" title="Заменить предмет" onclick={() => (kitPick = kitPick === i ? null : i)}>
+                <Slot {slug} id={fullId(k.id)} size={32} ontick={() => namesTick++} />
+                <span class="nm2"><b>{itemName(k.id)}</b><small class="id">{fullId(k.id)}</small></span>
+              </button>
               <input class="input sm mono n" aria-label="Сколько" inputmode="numeric" value={k.count} onchange={(e) => (k.count = Math.max(1, Math.min(6400, num(e.currentTarget.value, 1))))} />
               <button class="ibtn" aria-label="Убрать" onclick={() => (cfg.kit = cfg.kit.filter((_, j) => j !== i))}><Icon name="x" size={14} /></button>
             </div>
+            {#if kitPick === i}<KitPicker {slug} onpick={(id) => pickKit(id, i)} onclose={() => (kitPick = null)} />{/if}
           {:else}
             <p class="muted tiny">Пусто — игрок начнёт с пустыми руками.</p>
           {/each}
@@ -467,7 +495,7 @@
       <div class="panel box">
         <h3 id="sw-ask">Карта обновилась</h3>
         <p class="muted">У тебя уже есть мир «{ask.name}» (версия карты {ask.haveVersion}). Он не будет перезаписан.</p>
-        <button class="opt" onclick={() => play('new')}><b>Начать новую версию ({ask.newVersion})</b><span class="muted small">Прежний мир останется в списке как «{ask.name} (прежняя версия)».</span></button>
+        <button class="opt" onclick={() => play('new')}><b>Начать новую версию ({ask.newVersion})</b><span class="muted small">Прежний мир останется в списке с пометкой «версия карты {ask.haveVersion}» и датой создания.</span></button>
         <button class="opt" onclick={() => play('keep')}><b>Играть в свой мир</b><span class="muted small">Новую карту можно взять потом — здесь же.</span></button>
         <div class="row"><span class="grow"></span><button class="btn ghost" onclick={() => (ask = null)}>Отмена</button></div>
       </div>
@@ -732,6 +760,44 @@
   .kit .n {
     width: 64px;
     flex: none;
+  }
+  .kitem {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    padding: 2px 4px 2px 2px;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .kitem:hover {
+    border-color: var(--line);
+  }
+  .nm2 {
+    display: grid;
+    min-width: 0;
+    line-height: 1.25;
+  }
+  .nm2 b {
+    font-weight: 600;
+    font-size: 13px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .id {
+    font-family: var(--f-mono);
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--ink-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .danger-t {
     color: var(--ink-3);

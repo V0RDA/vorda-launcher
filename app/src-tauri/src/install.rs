@@ -951,7 +951,8 @@ pub async fn install(ctx: &Context, source: Source, cancel: &Cancel, report: &Re
     };
     cancel.check()?;
     let target = instances.join(&slug);
-    std::fs::rename(&payload, &target).map_err(|e| format!("Не удалось сохранить сборку ({e})."))?;
+    // Антивирус или индексатор держат свежераспакованные файлы: rename папки отвечает os error 5 (тест 07.12, CF 1394075, 99 модов).
+    util::retry_busy(|| std::fs::rename(&payload, &target)).map_err(|e| format!("Не удалось сохранить сборку ({e})."))?;
     drop(staging);
     // Архивы VORDA и Modrinth/CurseForge в кэше больше не нужны: файл из Библиотеки — не трогаем.
     if !matches!(manifest.get("source").and_then(Value::as_str), Some("file")) {

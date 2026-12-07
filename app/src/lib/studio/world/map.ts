@@ -140,6 +140,17 @@ export function moveStructure(cfg: WorldConfig, x: number, z: number): WorldConf
   };
 }
 
+/** Новая высота постройки — спавн внутри неё поднимается и опускается вместе с ней, иначе окажется в земле или в воздухе. */
+export function liftStructure(cfg: WorldConfig, y: number): WorldConfig {
+  const dy = Math.round(y) - cfg.place[1];
+  const carry = insideFootprint(cfg, cfg.spawn[0], cfg.spawn[2]);
+  return {
+    ...cfg,
+    place: [cfg.place[0], cfg.place[1] + dy, cfg.place[2]],
+    spawn: carry ? [cfg.spawn[0], cfg.spawn[1] + dy, cfg.spawn[2]] : cfg.spawn,
+  };
+}
+
 /** Поворот на месте: центр постройки остаётся, спавн внутри поворачивается вместе с ней (по часовой). */
 export function rotateStructure(cfg: WorldConfig, rotation: 0 | 90 | 180 | 270): WorldConfig {
   const [w0, l0] = footprint(cfg.source.size, cfg.rotation);

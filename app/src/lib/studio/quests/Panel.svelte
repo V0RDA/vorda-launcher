@@ -15,6 +15,7 @@
   import Inspector from './Inspector.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
+  import { chapterIcon, loadRegistry, Reg } from './registry';
   import {
     autoLayout,
     breakCycle,
@@ -29,6 +30,8 @@
     newChapter,
     newQuest,
     questMarks,
+    plain,
+    questName,
     removeQuest,
     type Issue,
   } from './logic';
@@ -50,6 +53,11 @@
   let confirmUndo = $state(false);
   let iconPick = $state(false);
   let names = $state<Record<string, string>>({});
+  /** справочник сборки по-русски (мобы, достижения, биомы…) — грузится фоном */
+  let reg = $state.raw<Reg | null>(null);
+  const allNames = $derived(reg ? { ...reg.names(), ...names } : names);
+  /** своя картинка PNG: FTB Quests до 1.20.4 (предмет ftbquests:custom_icon с текстурой) */
+  const canPicture = $derived(!!book && !book.readOnly && book.format !== 'legacy112' && book.itemStyle !== 'modern');
   let canvas = $state<{ fit: () => void; focus: (id: string) => void }>();
 
   const namespaces = $derived(res ? new Set(res.namespaces) : null);
@@ -58,7 +66,7 @@
   const chIndex = $derived(book ? book.chapters.findIndex((c) => c.id === chId) : -1);
   const chapter = $derived<Chapter | null>(book && chIndex >= 0 ? book.chapters[chIndex] : null);
   const qIndex = $derived(chapter && selected ? chapter.quests.findIndex((q) => q.id === selected) : -1);
-  const issues = $derived<Issue[]>(book ? checkBook(book, res?.namespaces ?? null, names) : []);
+  const issues = $derived<Issue[]>(book ? checkBook(book, res?.namespaces ?? null, allNames) : []);
   const marks = $derived(questMarks(issues));
   const errors = $derived(issues.filter((i) => i.level === 'error').length);
   const edits = $derived(book && base ? changeCount(base, book) : 0);
@@ -124,12 +132,20 @@
     busy = 'save';
     error = '';
     try {
-      const r = await api.save(slug, $state.snapshot(book) as Book);
+      const snap = $state.snapshot(book) as Book;
+      // подпись квеста без названия для сводки сохранения — как на холсте («2× Хлеб»), а не голый id
+      for (const c of snap.chapters)
+        for (const q of c.quests) {
+          const t = q.tasks.find((x) => x.item);
+          const n = questName(q, allNames);
+          q.label = !plain(q.shown ?? q.title).trim() && t && t.count > 1 ? `${t.count}× ${n}` : n;
+        }
+      const r = await api.save(slug, snap);
       if (selected && r.ids[selected]) selected = r.ids[selected];
       if (r.ids[chId]) chId = r.ids[chId];
       await load();
       if (r.files.length)
-        toasts.ok('Книга сохранена', `${count(r.files.length, 'файл', 'файла', 'файлов')}${r.snapshotId ? ' · перед записью — снимок «Машины времени»' : ''}`, { label: 'Откатить', run: () => (confirmUndo = true) });
+        toasts.ok('Книга сохранена', `${r.changes.length ? r.changes.slice(0, 3).join('; ') + (r.changes.length > 3 ? ` и ещё ${r.changes.length - 3}` : '') + ' · ' : ''}${count(r.files.length, 'файл', 'файла', 'файлов')}${r.snapshotId ? ' · перед записью — снимок «Машины времени»' : ''}`, { label: 'Откатить', run: () => (confirmUndo = true) });
       else toasts.ok('Нечего сохранять', 'Книга на диске уже такая.');
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
@@ -283,7 +299,10 @@
     } else if (!typing && e.key === 'Escape') selected = null;
   }
 
-  onMount(() => void load(null));
+  onMount(() => {
+    void load(null);
+    void loadRegistry(slug).then((d) => d && (reg = new Reg(d)));
+  });
 </script>
 
 <svelte:window onkeydown={key} />
@@ -325,7 +344,7 @@
     <div class="center"><span class="spin"></span>Читаю книгу квестов…</div>
   {:else if tab === 'adv'}
     {#if adv}
-      <div class="fill"><Advancements {slug} bind:adv mods={res?.mods ?? []} {names} {namespaces} onsaved={() => res && (res.canUndo = true)} /></div>
+      <div class="fill"><Advancements {slug} bind:adv mods={res?.mods ?? []} names={allNames} {namespaces} {reg} canPicture={!!res?.ftbInstalled && book?.itemStyle !== 'modern'} onsaved={() => res && (res.canUndo = true)} /></div>
     {/if}
   {:else if !book}
     <div class="center">
@@ -357,7 +376,7 @@
           {#each g.chapters as c (c.id)}
             {@const m = chapterMark(c)}
             <button class="ch fx" class:on={c.id === chId} onclick={() => ((chId = c.id), (selected = null))}>
-              <span class="ico"><ItemIcon {slug} id={c.icon?.id ?? c.quests[0]?.tasks.find((t) => t.item)?.item?.id} size={20} /></span>
+              <span class="ico"><ItemIcon {slug} id={chapterIcon(c, reg)} size={20} fallback="quest" /></span>
               <span class="nm">{chapterName(c)}</span>
               <em>{c.quests.length}</em>
               {#if m}<i class="dot {m === 'error' ? 'bad' : 'warn'}"></i>{/if}
@@ -379,7 +398,8 @@
           {chapter}
           {selected}
           {marks}
-          {names}
+          names={allNames}
+          {reg}
           {namespaces}
           defaultShape={book.defaultShape}
           readOnly={ro}
@@ -401,7 +421,9 @@
             bind:quest={book.chapters[chIndex].quests[qIndex]}
             {book}
             chapterTitle={chapterName(chapter)}
-            {names}
+            names={allNames}
+            {reg}
+            {canPicture}
             mods={res?.mods ?? []}
             {namespaces}
             readOnly={ro}
@@ -419,7 +441,7 @@
         {:else if chapter}
           <div class="chform">
             <div class="hd">
-              <button class="big fx" disabled={ro} onclick={() => (iconPick = true)} title="Иконка главы"><ItemIcon {slug} id={chapter.icon?.id} size={30} /></button>
+              <button class="big fx" disabled={ro} onclick={() => (iconPick = true)} title="Иконка главы"><ItemIcon {slug} id={chapterIcon(chapter, reg)} size={30} fallback="quest" /></button>
               <div><span class="lbl">Глава</span><div class="sub mono">{chapter.filename || 'новая'}{chapter.images ? ` · картинок: ${chapter.images}` : ''}</div></div>
             </div>
             <section>
@@ -438,6 +460,10 @@
                 <option value="">как в книге ({SHAPE_NAMES[book.defaultShape] ?? book.defaultShape})</option>
                 {#each SHAPES as s (s)}<option value={s}>{SHAPE_NAMES[s]}</option>{/each}
               </select>
+            </section>
+            <section>
+              <span class="lbl">Название книги</span>
+              <input class="input" disabled={ro || book.format === 'legacy112'} title={book.format === 'legacy112' ? 'В 1.12 название книги правится только в игре' : 'Заголовок окна квестов в игре (без него FTB пишет «Модпак»)'} bind:value={book.title} placeholder="Без названия — в игре будет «Модпак»" />
             </section>
             <section class="stat">
               <span>Квестов <b class="mono">{chapter.quests.length}</b></span>
@@ -499,7 +525,7 @@
 {/if}
 
 {#if iconPick && chapter && book}
-  <ItemPicker {slug} mods={res?.mods ?? []} title="Иконка главы" withCount={false} initial={chapter.icon} onclose={() => (iconPick = false)} onpick={(it) => ((iconPick = false), (book!.chapters[chIndex].icon = { id: it.id, count: 1 }))} />
+  <ItemPicker {slug} {reg} mods={res?.mods ?? []} title="Иконка главы" withCount={false} initial={chapter.icon} picture={canPicture ? chapterName(chapter) : null} onclose={() => (iconPick = false)} onpick={(it) => ((iconPick = false), (book!.chapters[chIndex].icon = it.texture ? it : { id: it.id, count: 1 }))} />
 {/if}
 
 <style>

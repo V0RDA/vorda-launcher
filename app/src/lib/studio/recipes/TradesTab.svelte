@@ -75,7 +75,7 @@
     </div>
     <div class="cats">
       <button class="chip" class:on={!prof} onclick={() => (prof = '')}>Все</button>
-      {#each profs as p (p)}<button class="chip" class:on={prof === p} onclick={() => (prof = p)}>{PROF[p] ?? p}</button>{/each}
+      {#each profs as p (p)}<button class="chip" class:on={prof === p} onclick={() => (prof = p)}>{PROF[p] ?? c.title('profession', p)}</button>{/each}
     </div>
     <p class="small muted pad">Работает с 26.1 и новее. Жители, у которых сделки уже есть, сохранят старые — новые увидят новые жители и новые уровни.</p>
 
@@ -111,7 +111,7 @@
           <Icon name="next" size={13} />
           <ItemIcon id={t.gives[0]} size={24} count={t.gives[1]} />
         </span>
-        <span class="nm"><b>{c.name(t.gives[0])}</b><small>{PROF[t.profession] ?? t.profession} · {t.maxUses} раз{t.complex ? ' · с особыми условиями' : ''}</small></span>
+        <span class="nm"><b>{c.name(t.gives[0])}</b><small>{PROF[t.profession] ?? c.title('profession', t.profession)} · {t.maxUses} раз{t.complex ? ' · с особыми условиями' : ''}</small></span>
         <button class="btn sm ghost" onclick={() => toggle(t)} aria-label={gone ? 'Вернуть' : 'Убрать'}><Icon name={gone ? 'undo' : 'trash'} size={13} /></button>
       </div>
     {:else}

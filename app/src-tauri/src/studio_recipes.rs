@@ -5,8 +5,11 @@
 //! перезаписываем, — откат в один клик. Пишем только внутри папки сборки и только свои файлы (+ настройки Almost Unified).
 mod analyze;
 mod data;
+mod img;
+mod names;
 mod read;
 mod scan;
+pub mod search;
 #[cfg(test)]
 mod tests;
 mod write;
@@ -86,6 +89,8 @@ struct Env {
     au: Option<AuInfo>,
     create: bool,
     client_jar: Option<PathBuf>,
+    /// Папка игры лаунчера (`versions`, `assets`) — русский язык ванили лежит в ассетах, а не в JAR
+    game: PathBuf,
 }
 
 fn env(layout: &Layout, dir: &Path) -> Res<Env> {
@@ -122,6 +127,7 @@ fn env(layout: &Layout, dir: &Path) -> Res<Env> {
         au: if has("almostunified") { au_info(dir) } else { None },
         create: has("create"),
         client_jar: util::real_file(&client).then_some(client),
+        game: layout.minecraft.clone(),
         minecraft,
         loader,
         mods,
@@ -212,7 +218,28 @@ fn fingerprint(dir: &Path, e: &Env) -> String {
         parts.push(format!("{extra}:{stamp}"));
     }
     parts.push(e.minecraft.clone());
+    // клиент мог скачаться после первого открытия (до первого запуска его нет) — тогда читаем заново
+    parts.push(format!("client:{}", e.client_jar.as_ref().and_then(|j| fs::metadata(j).ok()).map(|m| m.len()).unwrap_or(0)));
     parts.join("|")
+}
+
+/// Русский язык ванили: `versions/<v>/<v>.json` → индекс ассетов → `minecraft/lang/ru_ru.json` в `assets/objects`.
+fn vanilla_russian(e: &Env) -> Option<String> {
+    let version: Value = util::read_json(&e.game.join("versions").join(&e.minecraft).join(format!("{}.json", e.minecraft)), 8 << 20).ok().flatten()?;
+    let index_id = version.get("assetIndex")?.get("id")?.as_str()?;
+    if !util::valid_file_name(index_id) {
+        return None;
+    }
+    let index: Value = util::read_json(&e.game.join("assets").join("indexes").join(format!("{index_id}.json")), 16 << 20).ok().flatten()?;
+    let hash = index.get("objects")?.get("minecraft/lang/ru_ru.json")?.get("hash")?.as_str()?;
+    if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let file = e.game.join("assets").join("objects").join(&hash[..2]).join(hash);
+    if !util::real_file(&file) || fs::metadata(&file).map(|m| m.len()).unwrap_or(0) > 8 << 20 {
+        return None;
+    }
+    fs::read_to_string(file).ok()
 }
 
 fn load(dir: &Path, e: &Env) -> Res<(Arc<Pack>, u64)> {
@@ -224,6 +251,9 @@ fn load(dir: &Path, e: &Env) -> Res<(Arc<Pack>, u64)> {
     let ids: HashSet<String> = e.mods.iter().map(|m| m.0.clone()).chain(["minecraft".to_string(), "forge".into(), "neoforge".into(), "fabric".into(), "c".into()]).collect();
     let mut r = read::Reader::new(&e.minecraft, Some(ids));
     let written: HashSet<String> = ledger(dir).files.into_iter().collect();
+    if let Some(text) = vanilla_russian(e) {
+        r.lang(&text, true);
+    }
     if let Some(jar) = &e.client_jar {
         let root = r.add_root("Minecraft", "vanilla", jar.clone(), true);
         let _ = scan::read_root(&mut r, root, jar, true, &|_| false);
@@ -307,6 +337,7 @@ pub fn overview(layout: &Layout, slug: &str) -> Res<Overview> {
     let dir = library::instance_dir(layout, slug)?;
     let e = env(layout, &dir)?;
     let (pack, ms) = load(&dir, &e)?;
+    warm_icons(dir.clone(), e.clone(), pack.clone());
     let spec = draft(&dir);
     let extra: Vec<Recipe> = spec.recipes.iter().map(analyze::spec_recipe).collect();
     let removed: BTreeSet<String> = spec.removed.iter().cloned().chain(spec.recipes.iter().filter_map(|r| r.replaces.clone())).collect();
@@ -371,28 +402,54 @@ pub struct Query {
 pub struct Page {
     pub total: usize,
     pub rows: Vec<Value>,
+    /// Русские названия предметов и `#тегов`
     pub names: BTreeMap<String, String>,
+    /// Русские названия остального: ключ `вид:id` — `loot:…`, `entity:…`, `feature:…`, `profession:…`
+    pub titles: BTreeMap<String, String>,
 }
 
-fn matches(text: &str, id: &str, name: &str) -> bool {
-    text.is_empty() || id.contains(text) || name.to_lowercase().contains(text)
+/// Мод по пространству имён: название из списка модов сборки.
+fn mod_label(e: &Env, ns: &str) -> String {
+    if ns == "minecraft" {
+        return "Minecraft".into();
+    }
+    e.mods.iter().find(|m| m.0 == ns).map(|m| m.1.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| ns.to_string())
+}
+
+/// Отбор и сортировка по очкам поиска (пустой запрос — исходный порядок).
+fn ranked<'a, T>(items: impl Iterator<Item = &'a T>, n: &Option<search::Needle>, fields: impl Fn(&T) -> Vec<String>) -> Vec<&'a T>
+where
+    T: 'a,
+{
+    let Some(n) = n else { return items.collect() };
+    let mut hits: Vec<(u32, usize, &T)> = items
+        .enumerate()
+        .filter_map(|(i, x)| {
+            let f = fields(x);
+            search::score(n, &f.iter().map(String::as_str).collect::<Vec<_>>()).map(|s| (s, i, x))
+        })
+        .collect();
+    hits.sort_by_key(|h| (h.0, h.1));
+    hits.into_iter().map(|h| h.2).collect()
 }
 
 pub fn query(layout: &Layout, slug: &str, q: &Query) -> Res<Page> {
     let dir = library::instance_dir(layout, slug)?;
     let e = env(layout, &dir)?;
     let (pack, _) = load(&dir, &e)?;
-    let text = q.text.trim().to_lowercase();
+    let p = &*pack;
+    let n = search::needle(&q.text);
     let limit = if q.limit == 0 { 60 } else { q.limit.min(300) };
+    let en = |id: &str| p.english.get(id).cloned().unwrap_or_default();
     let mut ids: BTreeSet<String> = BTreeSet::new();
+    let mut titles: BTreeMap<String, String> = BTreeMap::new();
     let (total, rows): (usize, Vec<Value>) = match q.what.as_str() {
         "recipes" => {
-            let hits: Vec<&Recipe> = pack
-                .recipes
-                .iter()
-                .filter(|r| q.filter.is_empty() || namespace(&r.id) == q.filter || r.group == q.filter)
-                .filter(|r| text.is_empty() || r.id.contains(&text) || r.outputs.iter().any(|o| matches(&text, &o.item, &pack.name(&o.item))))
-                .collect();
+            let all = p.recipes.iter().filter(|r| q.filter.is_empty() || namespace(&r.id) == q.filter || r.group == q.filter);
+            let hits = ranked(all, &n, |r| {
+                let out = r.outputs.first().map(|o| o.item.as_str()).unwrap_or("");
+                vec![p.name(out), en(out), r.id.clone(), r.source.clone()]
+            });
             for r in hits.iter().skip(q.offset).take(limit) {
                 ids.extend(r.outputs.iter().map(|o| o.item.clone()));
                 ids.extend(r.inputs.iter().flat_map(|i| i.options.iter().take(4).cloned()));
@@ -403,83 +460,240 @@ pub fn query(layout: &Layout, slug: &str, q: &Query) -> Res<Page> {
             (hits.len(), hits.iter().skip(q.offset).take(limit).map(|r| serde_json::to_value(r).unwrap_or_default()).collect())
         }
         "loot" => {
-            let hits: Vec<&Loot> = pack.loot.iter().filter(|l| q.filter.is_empty() || l.kind == q.filter).filter(|l| text.is_empty() || l.id.contains(&text) || l.drops.iter().any(|d| matches(&text, &d.item, &pack.name(&d.item)))).collect();
+            let all = p.loot.iter().filter(|l| q.filter.is_empty() || l.kind == q.filter);
+            let hits = ranked(all, &n, |l| {
+                let mut f = vec![names::loot(p, &l.id, &l.source), l.id.clone(), l.source.clone()];
+                f.extend(l.drops.iter().take(12).map(|d| p.name(&d.item)));
+                f
+            });
             for l in hits.iter().skip(q.offset).take(limit) {
+                titles.insert(format!("loot:{}", l.id), names::loot(p, &l.id, &l.source));
                 ids.extend(l.drops.iter().map(|d| d.item.clone()));
-                ids.extend(l.entries.iter().filter(|x| x.kind == "item").map(|x| x.name.clone()));
+                for x in &l.entries {
+                    match x.kind.as_str() {
+                        "item" => {
+                            ids.insert(x.name.clone());
+                        }
+                        "tag" => {
+                            ids.insert(format!("#{}", x.name.trim_start_matches('#')));
+                        }
+                        "nested" if !x.name.is_empty() => {
+                            titles.insert(format!("loot:{}", x.name), names::loot(p, &x.name, ""));
+                        }
+                        _ => {}
+                    }
+                }
             }
             (hits.len(), hits.iter().skip(q.offset).take(limit).map(|l| serde_json::to_value(l).unwrap_or_default()).collect())
         }
         "ores" => {
-            let hits: Vec<&Ore> = pack.ores.iter().filter(|o| q.filter.is_empty() || o.dimension == q.filter).filter(|o| text.is_empty() || o.id.contains(&text) || o.blocks.iter().any(|b| matches(&text, b, &pack.name(b)))).collect();
+            let all = p.ores.iter().filter(|o| q.filter.is_empty() || o.dimension == q.filter);
+            let hits = ranked(all, &n, |o| {
+                let mut f = vec![names::feature(p, &o.id, &o.blocks)];
+                f.extend(o.blocks.iter().map(|b| en(b)));
+                f.push(o.id.clone());
+                f.push(o.source.clone());
+                f
+            });
             for o in hits.iter().skip(q.offset).take(limit) {
+                titles.insert(format!("feature:{}", o.id), names::feature(p, &o.id, &o.blocks));
+                titles.insert(format!("dimension:{}", o.dimension), names::dimension(p, &o.dimension));
                 ids.extend(o.blocks.iter().cloned());
             }
             (hits.len(), hits.iter().skip(q.offset).take(limit).map(|o| serde_json::to_value(o).unwrap_or_default()).collect())
         }
         "spawns" => {
-            let hits: Vec<&Spawn> = pack.spawns.iter().filter(|s| q.filter.is_empty() || s.category == q.filter).filter(|s| matches(&text, &s.entity, &pack.name(&s.entity))).collect();
+            let all = p.spawns.iter().filter(|s| q.filter.is_empty() || s.category == q.filter);
+            let hits = ranked(all, &n, |s| {
+                vec![names::entity(p, &s.entity), p.lang_en.get(&format!("entity.{}.{}", namespace(&s.entity), path_of(&s.entity))).cloned().unwrap_or_default(), s.entity.clone(), mod_label(&e, namespace(&s.entity))]
+            });
             for s in hits.iter().skip(q.offset).take(limit) {
                 ids.insert(format!("{}_spawn_egg", s.entity));
-                ids.insert(s.entity.clone());
+                titles.insert(format!("entity:{}", s.entity), names::entity(p, &s.entity));
             }
             (hits.len(), hits.iter().skip(q.offset).take(limit).map(|s| serde_json::to_value(s).unwrap_or_default()).collect())
         }
         "trades" => {
-            let hits: Vec<&Trade> = pack.trades.iter().filter(|t| q.filter.is_empty() || t.profession == q.filter).filter(|t| text.is_empty() || t.id.contains(&text) || matches(&text, &t.gives.0, &pack.name(&t.gives.0))).collect();
+            let all = p.trades.iter().filter(|t| q.filter.is_empty() || t.profession == q.filter);
+            let hits = ranked(all, &n, |t| vec![p.name(&t.gives.0), en(&t.gives.0), names::profession(p, &t.profession), t.id.clone()]);
             for t in hits.iter().skip(q.offset).take(limit) {
                 ids.insert(t.gives.0.clone());
                 ids.extend(t.wants.iter().map(|w| w.0.clone()));
+                titles.insert(format!("profession:{}", t.profession), names::profession(p, &t.profession));
             }
             (hits.len(), hits.iter().skip(q.offset).take(limit).map(|t| serde_json::to_value(t).unwrap_or_default()).collect())
         }
         "items" => {
-            // предметы и теги для выбора в конструкторе: сначала точные совпадения названия
-            let mut hits: Vec<(u8, String)> = Vec::new();
-            for id in &pack.items {
-                let name = pack.name(id);
-                if q.filter.is_empty() || namespace(id) == q.filter {
-                    if matches(&text, id, &name) {
-                        let rank = if name.to_lowercase().starts_with(&text) { 0 } else { 1 };
-                        hits.push((rank, id.clone()));
-                    }
-                }
+            // предметы и теги для выбора: по очкам поиска (русское, английское, id, мод), теги — после предметов
+            let items = p.items.iter().filter(|id| q.filter.is_empty() || namespace(id) == q.filter);
+            let mut hits: Vec<String> = ranked(items, &n, |id| vec![p.name(id), en(id), id.clone(), mod_label(&e, namespace(id))]).into_iter().cloned().collect();
+            if n.is_some() {
+                let tags: Vec<String> = p.tags.keys().map(|k| format!("#{k}")).collect();
+                hits.extend(ranked(tags.iter(), &n, |t| vec![names::tag(p, t), t.clone()]).into_iter().cloned());
             }
-            if text.len() >= 2 || text.starts_with('#') {
-                let t = text.trim_start_matches('#');
-                for tag in pack.tags.keys().filter(|k| k.contains(t)) {
-                    hits.push((2, format!("#{tag}")));
-                }
-            }
-            hits.sort();
-            ids.extend(hits.iter().skip(q.offset).take(limit).map(|h| h.1.clone()));
-            (hits.len(), hits.into_iter().skip(q.offset).take(limit).map(|h| {
-                let size = if h.1.starts_with('#') { pack.tag(&h.1).len() } else { 0 };
-                json!({ "id": h.1, "tagSize": size, "items": if h.1.starts_with('#') { pack.tag(&h.1).into_iter().take(6).collect::<Vec<_>>() } else { Vec::new() } })
+            ids.extend(hits.iter().skip(q.offset).take(limit).cloned());
+            (hits.len(), hits.into_iter().skip(q.offset).take(limit).map(|id| {
+                let tagged = id.starts_with('#');
+                let size = if tagged { p.tag(&id).len() } else { 0 };
+                json!({ "id": id, "tagSize": size, "items": if tagged { p.tag(&id).into_iter().take(6).collect::<Vec<_>>() } else { Vec::new() } })
             }).collect())
         }
         _ => return Err("Неизвестный раздел.".into()),
     };
-    let names = ids.into_iter().filter(|i| !i.starts_with('#')).map(|i| (pack.name(&i), i)).map(|(n, i)| (i, n)).collect();
-    Ok(Page { total, rows, names })
+    let names = ids.into_iter().map(|i| {
+        let n = if i.starts_with('#') { names::tag(p, &i) } else { p.name(&i) };
+        (i, n)
+    }).collect();
+    Ok(Page { total, rows, names, titles })
 }
 
-/// Иконки предметов `data:image/png;base64,…` (нет иконки — нет ключа). Не больше 120 за раз.
+// ---------------------------------------------------------------------------------------------
+// Иконки: кэш в памяти и на диске сборки (`.vorda/studio-icons.json`), пачками, прогрев в фоне
+// ---------------------------------------------------------------------------------------------
+
+const ICONS: &str = ".vorda/studio-icons.json";
+const ICONS_SCHEMA: u32 = 2;
+/// Сколько иконок за один вызов (интерфейс шлёт видимые первыми).
+const ICONS_PER_CALL: usize = 400;
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct IconFile {
+    schema: u32,
+    key: String,
+    /// id → `data:image/png;base64,…`; пустая строка — иконки правда нет (покажем букву)
+    icons: BTreeMap<String, String>,
+}
+
+struct IconMem {
+    key: String,
+    icons: HashMap<String, String>,
+}
+
+fn icon_mem() -> &'static Mutex<HashMap<PathBuf, IconMem>> {
+    static C: OnceLock<Mutex<HashMap<PathBuf, IconMem>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Иконки зависят только от модов, клиента игры и версии (не от правок Студии).
+fn icon_key(e: &Env) -> String {
+    let mut parts: Vec<String> = e.mods.iter().map(|m| format!("{}:{}", m.2.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), fs::metadata(&m.2).map(|x| x.len()).unwrap_or(0))).collect();
+    parts.sort();
+    parts.push(format!("{}|client:{}|v{ICONS_SCHEMA}", e.minecraft, e.client_jar.as_ref().and_then(|j| fs::metadata(j).ok()).map(|m| m.len()).unwrap_or(0)));
+    parts.join("|")
+}
+
+/// Уже известные иконки (из памяти или с диска) и список тех, что надо посчитать.
+fn icons_known(dir: &Path, key: &str, ids: &[String]) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut mem = icon_mem().lock().unwrap_or_else(|p| p.into_inner());
+    if mem.get(dir).map(|m| m.key != key).unwrap_or(true) {
+        let disk = util::read_json::<IconFile>(&dir.join(ICONS), 64 << 20).ok().flatten().filter(|f| f.schema == ICONS_SCHEMA && f.key == key);
+        mem.retain(|k, _| k == dir); // одна сборка в памяти
+        mem.insert(dir.to_path_buf(), IconMem { key: key.to_string(), icons: disk.map(|f| f.icons.into_iter().collect()).unwrap_or_default() });
+    }
+    let m = &mem[dir];
+    let mut known = BTreeMap::new();
+    let mut todo = Vec::new();
+    for id in ids {
+        match m.icons.get(id) {
+            Some(v) => {
+                known.insert(id.clone(), v.clone());
+            }
+            None => todo.push(id.clone()),
+        }
+    }
+    (known, todo)
+}
+
+/// Посчитать иконки (JAR открываются один раз на пачку) и сохранить в кэш.
+fn icons_compute(dir: &Path, key: &str, pack: &Pack, ids: &[String]) -> BTreeMap<String, String> {
+    let zips = scan::Zips::default();
+    let mut out = BTreeMap::new();
+    for id in ids {
+        let png = match id.strip_prefix('#') {
+            // тег — иконка его предмета (ванильный, если есть)
+            Some(t) => {
+                let items = pack.tag(t);
+                let first = items.iter().find(|i| namespace(i) == "minecraft").or_else(|| items.iter().next()).cloned();
+                // пустой или неизвестный тег (`c:crops/wheat` без файла тега) — предмет по последнему слову
+                let last = path_of(t).rsplit('/').next().unwrap_or("");
+                let guess = [format!("minecraft:{last}"), format!("minecraft:{}", last.trim_end_matches('s'))].into_iter().find(|i| pack.items.contains(i));
+                first.or(guess).and_then(|i| scan::icon_with(pack, &zips, &i))
+            }
+            None => scan::icon_with(pack, &zips, id),
+        };
+        out.insert(id.clone(), png.map(|p| format!("data:image/png;base64,{}", crate::museum::base64(&p))).unwrap_or_default());
+    }
+    drop(zips);
+    let snapshot = {
+        let mut mem = icon_mem().lock().unwrap_or_else(|p| p.into_inner());
+        match mem.get_mut(dir).filter(|m| m.key == key) {
+            Some(m) => {
+                m.icons.extend(out.iter().map(|(k, v)| (k.clone(), v.clone())));
+                Some(IconFile { schema: ICONS_SCHEMA, key: key.to_string(), icons: m.icons.iter().map(|(k, v)| (k.clone(), v.clone())).collect() })
+            }
+            None => None,
+        }
+    };
+    if let Some(f) = snapshot {
+        if let Ok(bytes) = serde_json::to_vec(&f) {
+            let _ = util::atomic_write(&dir.join(ICONS), &bytes);
+        }
+    }
+    out
+}
+
+/// Иконки `data:image/png;base64,…` для предметов и `#тегов` (нет иконки — нет ключа). До 400 за раз.
 pub fn icons(layout: &Layout, slug: &str, ids: &[String]) -> Res<BTreeMap<String, String>> {
     let dir = library::instance_dir(layout, slug)?;
     let e = env(layout, &dir)?;
-    let (pack, _) = load(&dir, &e)?;
-    let mut out = BTreeMap::new();
-    for id in ids.iter().take(120) {
-        let id = id.trim_start_matches('#');
-        if !valid_id(id) {
-            continue;
-        }
-        if let Some(png) = scan::icon(&pack, id) {
-            out.insert(id.to_string(), format!("data:image/png;base64,{}", crate::museum::base64(&png)));
-        }
+    let ids: Vec<String> = ids.iter().filter(|i| valid_ingredient(i)).take(ICONS_PER_CALL).cloned().collect();
+    let key = icon_key(&e);
+    let (mut known, todo) = icons_known(&dir, &key, &ids);
+    if !todo.is_empty() {
+        let (pack, _) = load(&dir, &e)?;
+        known.extend(icons_compute(&dir, &key, &pack, &todo));
     }
-    Ok(out)
+    known.retain(|_, v| !v.is_empty());
+    Ok(known)
+}
+
+/// После первого чтения сборки — посчитать иконки всех предметов в фоне, чтобы список и выбор предмета открывались
+/// сразу. Один прогрев на сборку за раз; уже посчитанное не трогаем.
+fn warm_icons(dir: PathBuf, e: Env, pack: Arc<Pack>) {
+    static BUSY: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let busy = BUSY.get_or_init(|| Mutex::new(HashSet::new()));
+    if !busy.lock().map(|mut b| b.insert(dir.clone())).unwrap_or(false) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let key = icon_key(&e);
+        let all: Vec<String> = pack.items.iter().take(20_000).cloned().collect();
+        let (_, todo) = icons_known(&dir, &key, &all);
+        for chunk in todo.chunks(300) {
+            icons_compute(&dir, &key, &pack, chunk);
+        }
+        if let Ok(mut b) = busy.lock() {
+            b.remove(&dir);
+        }
+    });
+}
+
+/// Русские названия для других модулей Студии (квесты: мобы, таблицы добычи, достижения, предметы, теги).
+/// `kind`: item | entity | biome | dimension | loot | feature | tag | profession | structure | advancement.
+pub fn names_for(layout: &Layout, slug: &str, kind: &str, ids: &[String]) -> Res<BTreeMap<String, String>> {
+    let dir = library::instance_dir(layout, slug)?;
+    let e = env(layout, &dir)?;
+    let (pack, _) = load(&dir, &e)?;
+    Ok(ids.iter().take(2000).map(|id| (id.clone(), names::display(&pack, kind, id))).collect())
+}
+
+/// Описание достижения (для квестов): (название, описание) из языка сборки.
+pub fn advancement_text(layout: &Layout, slug: &str, id: &str) -> Res<(String, String)> {
+    let dir = library::instance_dir(layout, slug)?;
+    let e = env(layout, &dir)?;
+    let (pack, _) = load(&dir, &e)?;
+    Ok(names::advancement(&pack, id))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -834,6 +1048,7 @@ mod integration {
             au: None,
             create: false,
             client_jar: None,
+            game: dir.join("game"),
         }
     }
 

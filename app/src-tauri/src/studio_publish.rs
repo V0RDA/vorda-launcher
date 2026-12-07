@@ -13,6 +13,7 @@ pub mod export;
 pub mod first_run;
 pub mod inventory;
 pub mod license;
+pub mod names;
 
 use crate::content::{self, ContentKind, Issue};
 use crate::library;
@@ -192,9 +193,16 @@ pub struct FirstRunStatus {
     pub panorama_faces: usize,
     pub music: bool,
     pub logo: bool,
+    /// Своя иконка сборки и иконка стартовой книги (PNG автора, проверены по размеру).
+    pub icon: bool,
+    pub book_icon: bool,
+    /// Настройки автора (без клавиш и личного) — для списка «Отдельные настройки» с поиском.
+    pub author_options: Vec<(String, String)>,
     /// Клавиши автора (ключ → значение) и конфликты.
     pub author_keys: Vec<(String, String)>,
     pub key_conflicts: Vec<(String, Vec<String>)>,
+    /// Клавиши, которые стоит назначить новичку: (ключ, значение, зачем) — например, книга FTB Quests.
+    pub suggest_keys: Vec<(String, String, String)>,
     /// Что попадёт в выпуск от «первого впечатления».
     pub ships: Vec<String>,
     pub notes: Vec<String>,
@@ -221,6 +229,11 @@ pub struct Overview {
     pub changelog_suggestion: String,
     pub first_run: FirstRunStatus,
     pub launcher: String,
+    /// Русские названия настроек и клавиш из ru_ru игры и модов (английские, если русских нет). Заполняет команда:
+    /// ей известна папка Minecraft (ассеты версии).
+    pub names: std::collections::BTreeMap<String, String>,
+    /// Клавиша мода → название мода (из какого jar пришла строка).
+    pub key_mods: std::collections::BTreeMap<String, String>,
 }
 
 fn mod_ids(inv: &Inventory) -> Vec<String> {
@@ -233,14 +246,23 @@ fn menu_files_present(dir: &Path) -> (usize, bool, bool) {
     (faces, m.join("music.ogg").is_file(), m.join("logo.png").is_file())
 }
 
+/// Ключи options.txt, которые показываем в «Отдельных настройках»: безопасные, без клавиш и служебного.
+fn listed_option(key: &str) -> bool {
+    first_run::safe_key(key) && !key.starts_with("key_") && !matches!(key, "resourcePacks" | "incompatibleResourcePacks" | "tutorialStep" | "onboardAccessibility" | "skipMultiplayerWarning")
+}
+
 pub fn first_run_status(dir: &Path, state: &State, inv: &Inventory) -> FirstRunStatus {
     let ids = mod_ids(inv);
     let kubejs = ids.iter().any(|i| i == "kubejs");
     let (faces, music, logo) = menu_files_present(dir);
+    let icon = menu_dir(dir).join("icon.png").is_file();
+    let book_icon = menu_dir(dir).join("book_icon.png").is_file();
     let author = crate::packtools::read_options(dir);
+    let author_options: Vec<(String, String)> = author.iter().filter(|(k, _)| listed_option(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
     let keys = first_run::author_keys(&author);
     let conflicts = first_run::key_conflicts(&keys);
     let fr = &state.first_run;
+    let suggest_keys = first_run::suggest_keys(&ids, &author, fr);
     let mut ships = Vec::new();
     let mut notes = Vec::new();
     if !fr.preset.is_empty() || fr.author_keys || !fr.overrides.is_empty() {
@@ -256,7 +278,8 @@ pub fn first_run_status(dir: &Path, state: &State, inv: &Inventory) -> FirstRunS
             notes.push("Стартовая книга выдаётся скриптом KubeJS — поставь мод KubeJS в сборку, иначе книги не будет.".into());
         }
     }
-    let menu_on = fr.menu.panorama && faces == 6 || fr.menu.music && music || fr.menu.logo && logo;
+    let book_ships = kubejs && fr.book.as_ref().is_some_and(|b| !b.pages.is_empty());
+    let menu_on = fr.menu.panorama && faces == 6 || fr.menu.music && music || fr.menu.logo && logo || book_ships && book_icon;
     if menu_on {
         ships.push(format!("resourcepacks/{}", first_run::MENU_PACK));
     }
@@ -267,7 +290,7 @@ pub fn first_run_status(dir: &Path, state: &State, inv: &Inventory) -> FirstRunS
     if menu_mod.is_none() {
         notes.push("Кнопки меню, картинка вместо панорамы и видео — только с модом FancyMenu: его нет в сборке. Панорама, музыка и логотип работают без модов.".into());
     }
-    FirstRunStatus { kubejs, menu_mod, panorama_faces: faces, music, logo, author_keys: keys, key_conflicts: conflicts, ships, notes }
+    FirstRunStatus { kubejs, menu_mod, panorama_faces: faces, music, logo, icon, book_icon, author_options, author_keys: keys, key_conflicts: conflicts, suggest_keys, ships, notes }
 }
 
 pub fn overview(dir: &Path) -> Res<Overview> {
@@ -306,7 +329,19 @@ pub fn overview(dir: &Path) -> Res<Overview> {
         loader,
         loader_version,
         launcher: LAUNCHER.into(),
+        names: Default::default(),
+        key_mods: Default::default(),
     })
+}
+
+/// Обзор с русскими названиями настроек и клавиш (`minecraft_root` — папка Minecraft лаунчера, где ассеты версии).
+pub fn overview_named(dir: &Path, minecraft_root: Option<&Path>) -> Res<Overview> {
+    let mut o = overview(dir)?;
+    let inv = take_inventory(dir)?;
+    let n = names::load(minecraft_root, dir, &o.minecraft, &inv);
+    o.names = n.names;
+    o.key_mods = n.key_mods;
+    Ok(o)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -388,7 +423,7 @@ pub fn menu_preview(dir: &Path) -> Value {
     let m = menu_dir(dir);
     let url = |n: &str| util::read_limited(&m.join(n), LIMIT).ok().flatten().filter(|b| first_run::is_png(b)).map(|b| format!("data:image/png;base64,{}", base64_encode(&b)));
     let ring: Vec<Option<String>> = (0..4).map(|i| url(&format!("panorama_{i}.png"))).collect();
-    json!({ "panorama": ring, "logo": url("logo.png") })
+    json!({ "panorama": ring, "logo": url("logo.png"), "icon": url("icon.png"), "bookIcon": url("book_icon.png") })
 }
 
 /// Стандартный base64 (интерфейс читает файл в браузере и присылает байты: путь к файлу WebView не отдаёт).
@@ -425,20 +460,26 @@ pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Кладёт выбранный автором файл в папку меню Студии. `kind`: panorama_0..panorama_5 | music | logo.
+/// Кладёт выбранный автором файл в папку меню Студии.
+/// `kind`: panorama_0..panorama_5 | music | logo | icon (иконка сборки) | book_icon (иконка стартовой книги).
 pub fn set_menu_file(dir: &Path, kind: &str, bytes: &[u8]) -> Res<()> {
     let target = match kind {
         "music" => "music.ogg".to_string(),
         "logo" => "logo.png".to_string(),
+        "icon" => "icon.png".to_string(),
+        "book_icon" => "book_icon.png".to_string(),
         k if k.len() == 10 && k.starts_with("panorama_") && k.as_bytes()[9].is_ascii_digit() && k.as_bytes()[9] <= b'5' => format!("{k}.png"),
         _ => return Err("Неизвестный файл меню.".into()),
     };
     if bytes.len() as u64 > MENU_FILE_LIMIT {
         return Err("Файл больше 16 МБ.".into());
     }
-    let ok = if kind == "music" { first_run::is_ogg(&bytes) } else { first_run::is_png(&bytes) };
-    if !ok {
-        return Err(if kind == "music" { "Музыка меню — файл .ogg (Minecraft понимает только Ogg Vorbis)." } else { "Картинка — файл .png." }.into());
+    if kind == "music" {
+        if !first_run::is_ogg(bytes) {
+            return Err("Музыка меню — файл .ogg (Minecraft понимает только Ogg Vorbis).".into());
+        }
+    } else {
+        first_run::check_image(kind, bytes)?;
     }
     fs::create_dir_all(menu_dir(dir)).map_err(|e| e.to_string())?;
     util::atomic_write(&menu_dir(dir).join(target), &bytes)
@@ -448,6 +489,8 @@ pub fn clear_menu_file(dir: &Path, kind: &str) -> Res<()> {
     let name = match kind {
         "music" => "music.ogg".to_string(),
         "logo" => "logo.png".to_string(),
+        "icon" => "icon.png".to_string(),
+        "book_icon" => "book_icon.png".to_string(),
         k if k.starts_with("panorama_") && k.len() == 10 => format!("{k}.png"),
         _ => return Err("Неизвестный файл меню.".into()),
     };
@@ -470,7 +513,14 @@ pub fn studio_extra(dir: &Path, state: &State, inv: &Inventory, minecraft: &str,
         } else {
             None
         };
-        let files = first_run::MenuFiles { panorama, music: fr.menu.music.then(|| read("music.ogg")).flatten(), logo: fr.menu.logo.then(|| read("logo.png")).flatten() };
+        let book_ships = status.kubejs && fr.book.as_ref().is_some_and(|b| !b.pages.is_empty());
+        let files = first_run::MenuFiles {
+            panorama,
+            music: fr.menu.music.then(|| read("music.ogg")).flatten(),
+            logo: fr.menu.logo.then(|| read("logo.png")).flatten(),
+            book_icon: if book_ships { read("book_icon.png") } else { None },
+            icon: read("icon.png"),
+        };
         extra.push((format!("resourcepacks/{}", first_run::MENU_PACK), first_run::menu_pack(&files, minecraft, name)?));
     }
     if status.ships.iter().any(|p| p == "options.txt") {
@@ -487,7 +537,7 @@ pub fn studio_extra(dir: &Path, state: &State, inv: &Inventory, minecraft: &str,
     }
     if let (Some(book), true) = (&fr.book, status.kubejs) {
         if !book.pages.is_empty() {
-            extra.push((first_run::BOOK_SCRIPT.into(), first_run::book_script(book, minecraft)?.into_bytes()));
+            extra.push((first_run::BOOK_SCRIPT.into(), first_run::book_script_with(book, minecraft, status.book_icon)?.into_bytes()));
         }
     }
     Ok(extra)
@@ -554,6 +604,8 @@ pub struct ExportResult {
     pub path: String,
     pub bytes: u64,
     pub plan: export::Plan,
+    /// Своя иконка сборки рядом с архивом — для страницы на площадке (в .mrpack/.zip иконки не бывает).
+    pub icon: Option<String>,
 }
 
 pub async fn export_plan(dir: &Path, target: Target) -> Res<export::Plan> {
@@ -596,7 +648,15 @@ pub async fn export(dir: &Path, target: Target, personal: bool) -> Res<ExportRes
         fs::create_dir_all(out_dir(&d)).map_err(|e| e.to_string())?;
         let out = out_dir(&d).join(export::file_name(&name, &version, target, personal));
         let bytes = export::write_archive(&out, &d, target, &meta, &inv, &located, &plan, &extra, personal)?;
-        Ok(ExportResult { path: out.to_string_lossy().into_owned(), bytes, plan })
+        let icon = menu_dir(&d).join("icon.png");
+        let icon = if icon.is_file() {
+            let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let to = out_dir(&d).join(format!("{stem} — иконка.png"));
+            fs::copy(&icon, &to).ok().map(|_| to.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        Ok(ExportResult { path: out.to_string_lossy().into_owned(), bytes, plan, icon })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -678,6 +738,7 @@ pub async fn submission(dir: &Path) -> Res<String> {
         for shot in &page.screenshots {
             let _ = fs::copy(d.join("screenshots").join(shot), folder.join("screenshots").join(shot));
         }
+        let _ = fs::copy(menu_dir(&d).join("icon.png"), folder.join("иконка.png"));
         let v = verified(&d);
         let fingerprint = inv.fingerprint();
         let info = json!({
@@ -752,7 +813,7 @@ mod tests {
         let o = overview(dir.path()).unwrap();
         assert_eq!(o.changes.files_changed, vec!["config/a.toml"]);
         assert_eq!(o.hint.suggest, "patch");
-        assert!(o.changelog_suggestion.contains("Настройки и скрипты"), "{}", o.changelog_suggestion);
+        assert!(o.changelog_suggestion.contains("Настройки модов: изменено 1"), "{}", o.changelog_suggestion);
         if r.snapshot_id.is_some() {
             rollback(dir.path(), "1.0.0", &Cancel::new()).unwrap();
             assert_eq!(fs::read_to_string(dir.path().join("config/a.toml")).unwrap(), "x=1");
@@ -807,9 +868,29 @@ mod tests {
         let dir = pack();
         assert!(set_menu_file(dir.path(), "music", b"OggS....").is_ok());
         assert!(set_menu_file(dir.path(), "music", b"ID3....").is_err(), "mp3 — нет");
-        assert!(set_menu_file(dir.path(), "panorama_6", b"\x89PNG\r\n\x1a\n").is_err());
-        assert!(set_menu_file(dir.path(), "panorama_5", b"\x89PNG\r\n\x1a\n").is_ok());
+        let png = |w: u32, h: u32| {
+            let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            b.extend_from_slice(&w.to_be_bytes());
+            b.extend_from_slice(&h.to_be_bytes());
+            b
+        };
+        assert!(set_menu_file(dir.path(), "panorama_6", &png(1024, 1024)).is_err());
+        assert!(set_menu_file(dir.path(), "panorama_5", b"\x89PNG\r\n\x1a\n").is_err(), "без заголовка — не картинка");
+        assert!(set_menu_file(dir.path(), "panorama_5", &png(1024, 1024)).is_ok());
         assert_eq!(menu_files_present(dir.path()), (1, true, false));
+        assert!(set_menu_file(dir.path(), "icon", &png(300, 200)).unwrap_err().contains("квадратной"));
+        assert!(set_menu_file(dir.path(), "icon", &png(256, 256)).is_ok());
+        assert!(set_menu_file(dir.path(), "book_icon", &png(16, 16)).is_ok());
+        // Книга с иконкой: скрипт ставит CustomModelData, ресурспак сборки рисует свою книгу
+        let state = State { first_run: FirstRun { book: Some(first_run::Book { title: "Привет".into(), author: "Я".into(), pages: vec!["Стр".into()] }), ..Default::default() }, ..Default::default() };
+        let mut inv = take_inventory(dir.path()).unwrap();
+        inv.mods.push(inventory::ModEntry { file: "kubejs.jar".into(), name: "KubeJS".into(), mod_id: Some("kubejs".into()), ..Default::default() });
+        let st = first_run_status(dir.path(), &state, &inv);
+        assert!(st.icon && st.book_icon);
+        let extra = studio_extra(dir.path(), &state, &inv, "1.20.1", "Заря").unwrap();
+        let script = extra.iter().find(|(p, _)| p == first_run::BOOK_SCRIPT).map(|(_, b)| String::from_utf8_lossy(b).into_owned()).unwrap();
+        assert!(script.contains("CustomModelData: 7301"), "{script}");
+        assert!(extra.iter().any(|(p, _)| p.ends_with(first_run::MENU_PACK)), "иконка книги едет ресурспаком сборки");
     }
 
     #[test]

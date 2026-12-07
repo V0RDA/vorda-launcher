@@ -14,24 +14,7 @@ pub fn read_root(r: &mut Reader, root: u16, path: &Path, jar: bool, skip: &dyn F
     if jar {
         let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut zip = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| format!("{}: {e}", path.display()))?;
-        let names: Vec<String> = zip.file_names().take(MAX_ENTRIES).map(str::to_string).collect();
-        for name in names {
-            if name.ends_with('/') {
-                continue;
-            }
-            r.note(root, &name);
-            if !r.wants(&name) || skip(&name) {
-                continue;
-            }
-            let Ok(mut f) = zip.by_name(&name) else { continue };
-            if f.size() > MAX_FILE {
-                continue;
-            }
-            let mut bytes = Vec::with_capacity(f.size() as usize);
-            if f.read_to_end(&mut bytes).is_ok() {
-                r.add(root, &name, &String::from_utf8_lossy(&bytes));
-            }
-        }
+        read_zip(r, root, &mut zip, skip, false);
         return Ok(());
     }
     for top in ["data", "assets"] {
@@ -41,6 +24,51 @@ pub fn read_root(r: &mut Reader, root: u16, path: &Path, jar: bool, skip: &dyn F
         }
     }
     Ok(())
+}
+
+/// Вложенные JAR (Fabric `META-INF/jars/`, Forge/NeoForge `META-INF/jarjar/`): у Fabric API так лежат общие теги `c:`
+/// и переводы. Из вложенных берём только данные и языки (не модели и текстуры — иконки читаются из внешних JAR).
+const NESTED_MAX: u64 = 16 << 20;
+
+fn read_zip<R: Read + std::io::Seek>(r: &mut Reader, root: u16, zip: &mut zip::ZipArchive<R>, skip: &dyn Fn(&str) -> bool, nested: bool) {
+    let names: Vec<String> = zip.file_names().take(MAX_ENTRIES).map(str::to_string).collect();
+    for name in names {
+        if name.ends_with('/') {
+            continue;
+        }
+        if !nested && (name.starts_with("META-INF/jars/") || name.starts_with("META-INF/jarjar/")) && name.ends_with(".jar") {
+            let Ok(mut f) = zip.by_name(&name) else { continue };
+            if f.size() > NESTED_MAX {
+                continue;
+            }
+            let mut bytes = Vec::with_capacity(f.size() as usize);
+            if f.read_to_end(&mut bytes).is_ok() {
+                if let Ok(mut inner) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) {
+                    read_zip(r, root, &mut inner, skip, true);
+                }
+            }
+            continue;
+        }
+        if nested {
+            // файл вложенного JAR нельзя перечитать по пути внешнего — только данные, которые разбираются сразу
+            if !name.starts_with("data/") && !name.ends_with("/lang/ru_ru.json") && !name.ends_with("/lang/en_us.json") {
+                continue;
+            }
+        } else {
+            r.note(root, &name);
+        }
+        if !r.wants(&name) || skip(&name) {
+            continue;
+        }
+        let Ok(mut f) = zip.by_name(&name) else { continue };
+        if f.size() > MAX_FILE {
+            continue;
+        }
+        let mut bytes = Vec::with_capacity(f.size() as usize);
+        if f.read_to_end(&mut bytes).is_ok() {
+            r.add(root, &name, &String::from_utf8_lossy(&bytes));
+        }
+    }
 }
 
 fn walk(r: &mut Reader, root: u16, dir: &Path, rel: &str, skip: &dyn Fn(&str) -> bool, depth: u32) {
@@ -116,31 +144,111 @@ pub fn client_data_format(client_jar: &Path) -> Option<(u32, u32)> {
 // Иконки предметов: модель предмета → текстура (настоящие PNG из JAR сборки)
 // ---------------------------------------------------------------------------------------------
 
-/// PNG иконки предмета или None. 1.21.4+: `items/<id>.json` → модель; дальше — родители модели до `layer0`
-/// или граней блока (`all`, `side`, `top`…). Анимации отдаются полосой — интерфейс показывает первый кадр.
+/// Открытые JAR на время одной пачки иконок: оглавление большого JAR (клиент — 20+ МБ, десятки тысяч файлов)
+/// читается один раз, а не на каждый файл модели и текстуры. Файлы закрываются вместе со структурой.
+#[derive(Default)]
+pub struct Zips {
+    open: std::cell::RefCell<std::collections::HashMap<u16, Option<zip::ZipArchive<std::io::BufReader<fs::File>>>>>,
+}
+
+impl Zips {
+    pub fn read(&self, pack: &Pack, root: u16, entry: &str) -> Option<Vec<u8>> {
+        let r = pack.roots.get(root as usize)?;
+        if !r.jar || entry.split('/').any(|s| s == ".." || s.is_empty()) {
+            return read_entry(r, entry);
+        }
+        let mut open = self.open.borrow_mut();
+        let zip = open.entry(root).or_insert_with(|| fs::File::open(&r.path).ok().and_then(|f| zip::ZipArchive::new(std::io::BufReader::new(f)).ok())).as_mut()?;
+        let mut f = zip.by_name(entry).ok()?;
+        if f.size() > MAX_FILE {
+            return None;
+        }
+        let mut out = Vec::new();
+        f.read_to_end(&mut out).ok()?;
+        Some(out)
+    }
+}
+
+/// PNG иконки предмета или None (одна иконка, для тестов; в работе — `icon_with` с общими `Zips` на пачку).
+#[cfg(test)]
 pub fn icon(pack: &Pack, id: &str) -> Option<Vec<u8>> {
+    icon_with(pack, &Zips::default(), id)
+}
+
+/// 1.21.4+: `items/<id>.json` → модель; дальше родители модели. Полный куб (`block/cube`: cube_all, cube_column,
+/// orientable…) рисуется изометрическим кубиком, как в инвентаре; остальное — плоская текстура (`layer0` или грань),
+/// у анимаций — первый кадр. Листва окрашивается, как в игре.
+pub fn icon_with(pack: &Pack, zips: &Zips, id: &str) -> Option<Vec<u8>> {
     let (ns, p) = (namespace(id).to_string(), path_of(id).to_string());
     let mut model = format!("{ns}:item/{p}");
-    if let Some(def) = asset_json(pack, &format!("{ns}:items/{p}")) {
+    if let Some(def) = asset_json(pack, zips, &format!("{ns}:items/{p}")) {
         if let Some(m) = first_model(&def) {
             model = m;
         }
     }
-    if let Some(png) = model_texture(pack, &model).and_then(|t| texture(pack, &t)) {
-        return Some(png);
-    }
-    for t in [format!("{ns}:item/{p}"), format!("{ns}:block/{p}")] {
-        if let Some(png) = texture(pack, &t) {
-            return Some(png);
+    let m = model_info(pack, zips, &model);
+    let leaves = m.chain.iter().any(|c| c == "minecraft:block/leaves") || p.ends_with("leaves");
+    let tint_color = if leaves { leaves_tint(&p) } else { GRASS };
+    if let Some(cubes) = m.cubes() {
+        // грань = слои полных кубов модели (у травы — земля и сверху окрашенная кромка)
+        let face = |dir: &str| -> Option<super::img::Img> {
+            let mut out: Option<super::img::Img> = None;
+            for c in &cubes {
+                let Some((tex, tinted)) = c.iter().find(|f| f.0 == dir).map(|f| (f.1.clone(), f.2)) else { continue };
+                let Some(img) = m.resolve(&tex).and_then(|t| texture(pack, zips, &t)).and_then(|b| super::img::decode(&b)) else { continue };
+                let img = img.first_frame();
+                let img = if tinted { super::img::tinted(img, tint_color) } else { img };
+                out = Some(match out {
+                    Some(mut base) => {
+                        super::img::over(&mut base, &img);
+                        base
+                    }
+                    None => img,
+                });
+            }
+            out
+        };
+        if let (Some(up), Some(north), Some(east)) = (face("up"), face("north"), face("east")) {
+            return Some(super::img::encode(&super::img::cube(&up, &north, &east, None)));
         }
     }
-    None
+    let tint = leaves.then_some(tint_color);
+    // блок сложной формы (кастрюля, плита) — лучше картинка предмета, чем одна грань
+    let item_png = || if m.get("layer0").is_none() { texture(pack, zips, &format!("{ns}:item/{p}")) } else { None };
+    let flat = item_png()
+        .or_else(|| m.flat().and_then(|t| texture(pack, zips, &t)))
+        .or_else(|| [format!("{ns}:item/{p}"), format!("{ns}:block/{p}")].iter().find_map(|t| texture(pack, zips, t)))?;
+    Some(tidy(flat, tint))
 }
 
-fn asset_json(pack: &Pack, key: &str) -> Option<Value> {
+/// Первый кадр и оттенок; если PNG не разобрать — как есть.
+fn tidy(png: Vec<u8>, tint: Option<[u8; 3]>) -> Vec<u8> {
+    let Some(img) = super::img::decode(&png) else { return png };
+    if img.h <= img.w && tint.is_none() {
+        return png;
+    }
+    let img = img.first_frame();
+    super::img::encode(&match tint {
+        Some(t) => super::img::tinted(img, t),
+        None => img,
+    })
+}
+
+/// Цвет травы в инвентаре (как у блока травы в руке).
+const GRASS: [u8; 3] = [0x7C, 0xBD, 0x6B];
+
+fn leaves_tint(path: &str) -> [u8; 3] {
+    match path {
+        p if p.contains("birch") => [0x80, 0xA7, 0x55],
+        p if p.contains("spruce") => [0x61, 0x99, 0x61],
+        _ => [0x48, 0xB5, 0x18],
+    }
+}
+
+fn asset_json(pack: &Pack, zips: &Zips, key: &str) -> Option<Value> {
     let root = *pack.assets.get(key)?;
     let (ns, rest) = key.split_once(':')?;
-    let bytes = read_entry(pack.roots.get(root as usize)?, &format!("assets/{ns}/{rest}.json"))?;
+    let bytes = zips.read(pack, root, &format!("assets/{ns}/{rest}.json"))?;
     parse_json(&String::from_utf8_lossy(&bytes))
 }
 
@@ -163,49 +271,107 @@ fn first_model(v: &Value) -> Option<String> {
     }
 }
 
-/// Текстура модели: `layer0`, иначе грани блока; `#ссылки` разворачиваются, родители — до 8 уровней.
-fn model_texture(pack: &Pack, model: &str) -> Option<String> {
-    let mut textures: Vec<(String, String)> = Vec::new();
+/// Модель с родителями: текстуры (ближняя модель главнее), цепочка id моделей и элементы (у ближайшей модели с ними).
+struct ModelInfo {
+    textures: Vec<(String, String)>,
+    chain: Vec<String>,
+    elements: Option<Vec<Value>>,
+}
+
+/// Грань полного куба: (направление, текстура `#ссылка` или id, окрашивается).
+type CubeFace = (String, String, bool);
+
+impl ModelInfo {
+    fn get(&self, k: &str) -> Option<String> {
+        self.textures.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone())
+    }
+    /// Модель — только полные кубы 16×16×16 (обычный блок, листва, трава с кромкой): грани каждого слоя.
+    /// Предметные шаблоны (`item/generated`, `item/handheld`) — не блок.
+    fn cubes(&self) -> Option<Vec<Vec<CubeFace>>> {
+        if self.chain.iter().any(|c| c.starts_with("minecraft:item/generated") || c.starts_with("minecraft:item/handheld") || c.starts_with("builtin/")) {
+            return None;
+        }
+        let els = self.elements.as_ref()?;
+        if els.is_empty() || els.len() > 4 {
+            return None;
+        }
+        let full = |e: &Value, k: &str, v: f64| e.get(k).and_then(Value::as_array).is_some_and(|a| a.len() == 3 && a.iter().all(|x| x.as_f64() == Some(v)));
+        let mut out = Vec::new();
+        for e in els {
+            if !full(e, "from", 0.0) || !full(e, "to", 16.0) || e.get("rotation").is_some() {
+                return None;
+            }
+            let faces = e.get("faces").and_then(Value::as_object)?;
+            out.push(faces.iter().filter_map(|(dir, f)| Some((dir.clone(), str_of(f, "texture")?.to_string(), f.get("tintindex").is_some()))).collect());
+        }
+        Some(out)
+    }
+    /// `#ссылка` или id текстуры → id текстуры.
+    fn resolve(&self, v: &str) -> Option<String> {
+        match v.strip_prefix('#') {
+            Some(k) => self.texture(k),
+            None => Some(full(v)),
+        }
+    }
+    /// `#ссылки` разворачиваются до настоящей текстуры.
+    fn texture(&self, k: &str) -> Option<String> {
+        let mut v = self.get(k)?;
+        for _ in 0..8 {
+            match v.strip_prefix('#') {
+                Some(r) => v = self.get(r)?,
+                None => return Some(full(&v)),
+            }
+        }
+        None
+    }
+    /// Плоская картинка: `layer0`, иначе грани блока.
+    fn flat(&self) -> Option<String> {
+        for k in ["layer0", "all", "front", "side", "top", "texture", "cross", "plant", "end", "north", "up", "particle", "0"] {
+            if let Some(t) = self.texture(k) {
+                return Some(t);
+            }
+        }
+        self.textures.iter().find_map(|(k, _)| self.texture(k))
+    }
+}
+
+fn model_info(pack: &Pack, zips: &Zips, model: &str) -> ModelInfo {
+    let mut info = ModelInfo { textures: Vec::new(), chain: Vec::new(), elements: None };
     let mut cur = full(model);
-    for _ in 0..8 {
+    for _ in 0..10 {
+        info.chain.push(cur.clone());
         let (ns, p) = (namespace(&cur), path_of(&cur));
-        let Some(m) = asset_json(pack, &format!("{ns}:models/{p}")) else { break };
+        let Some(m) = asset_json(pack, zips, &format!("{ns}:models/{p}")) else { break };
+        if info.elements.is_none() {
+            if let Some(Value::Array(e)) = m.get("elements") {
+                info.elements = Some(e.clone());
+            }
+        }
         if let Some(Value::Object(t)) = m.get("textures") {
             for (k, v) in t {
                 if let Some(s) = v.as_str() {
-                    if !textures.iter().any(|(kk, _)| kk == k) {
-                        textures.push((k.clone(), s.to_string()));
+                    if !info.textures.iter().any(|(kk, _)| kk == k) {
+                        info.textures.push((k.clone(), s.to_string()));
                     }
                 }
             }
         }
         match str_of(&m, "parent") {
             Some(par) if !par.starts_with("builtin/") => cur = full(par),
-            _ => break,
-        }
-    }
-    let get = |k: &str| textures.iter().find(|(kk, _)| kk == k).map(|(_, v)| v.clone());
-    let resolve = |mut v: String| {
-        for _ in 0..8 {
-            match v.strip_prefix('#') {
-                Some(r) => v = get(r)?,
-                None => return Some(full(&v)),
+            Some(par) => {
+                info.chain.push(par.to_string());
+                break;
             }
-        }
-        None
-    };
-    for k in ["layer0", "all", "front", "side", "top", "texture", "cross", "plant", "end", "particle", "0"] {
-        if let Some(t) = get(k).and_then(resolve) {
-            return Some(t);
+            None => break,
         }
     }
-    textures.iter().find_map(|(_, v)| resolve(v.clone()))
+    info
 }
 
-fn texture(pack: &Pack, tex: &str) -> Option<Vec<u8>> {
+fn texture(pack: &Pack, zips: &Zips, tex: &str) -> Option<Vec<u8>> {
     let (ns, p) = (namespace(tex), path_of(tex));
     let key = format!("{ns}:textures/{p}");
     let root = *pack.assets.get(&key)?;
-    let bytes = read_entry(pack.roots.get(root as usize)?, &format!("assets/{ns}/textures/{p}.png"))?;
+    let bytes = zips.read(pack, root, &format!("assets/{ns}/textures/{p}.png"))?;
     (bytes.len() <= 256 * 1024 && bytes.starts_with(b"\x89PNG")).then_some(bytes)
 }

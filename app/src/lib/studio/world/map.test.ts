@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { WorldPreview } from '$lib/museum/world';
-import { facing, footprint, insideFootprint, lookVector, moveStructure, norm, problems, rotateStructure, surfaceAt, topMap, yawFrom } from './map';
+import { facing, footprint, insideFootprint, liftStructure, lookVector, moveStructure, norm, problems, rotateStructure, surfaceAt, topMap, yawFrom } from './map';
 import { DEFAULT_CONFIG, type WorldConfig } from './types';
 import { createMock } from './mock';
+import { fullId, modOf, plainName, pushRecent, withRecent } from './items';
 
 const cfg = (over: Partial<WorldConfig> = {}): WorldConfig => ({
   ...structuredClone(DEFAULT_CONFIG),
@@ -40,6 +41,15 @@ describe('постройка на карте', () => {
     expect(c.spawn).toEqual([102, 65, -49]);
     const out = moveStructure(cfg({ spawn: [50, 65, 50] }), 100, -50);
     expect(out.spawn).toEqual([50, 65, 50]);
+  });
+
+  it('высота постройки: спавн на ней едет по Y вместе с ней (иначе окажется в земле)', () => {
+    // «Мельница»: поле на y=65 при постройке на 64; автор опустил её на плоский мир (−62)
+    const c = liftStructure(cfg(), -62);
+    expect(c.place).toEqual([0, -62, 0]);
+    expect(c.spawn).toEqual([2, -61, 1]);
+    const out = liftStructure(cfg({ spawn: [50, 70, 50] }), 10);
+    expect(out.spawn).toEqual([50, 70, 50]);
   });
 
   it('поворот на месте: центр стоит, спавн и взгляд поворачиваются по часовой', () => {
@@ -103,5 +113,31 @@ describe('вид сверху из VMUW', () => {
     expect(p.warnings.join()).toMatch(/tallcrops.*воздухом/);
     const r = await api.save('x', { ...s.config!, source: p.source });
     expect(r.warnings.join()).toMatch(/воздухом/);
+  });
+});
+
+describe('стартовый набор и правила — по-русски', () => {
+  it('id без мода — ванильный; имя без перевода — аккуратное английское', () => {
+    expect(fullId('Bread')).toBe('minecraft:bread');
+    expect(modOf('farmersdelight:flint_knife')).toBe('farmersdelight');
+    expect(modOf('bread')).toBe('');
+    expect(plainName('tallcrops:tall_wheat')).toBe('Tall wheat');
+  });
+
+  it('недавние: выбранный первым, без повторов, в поиске подходящие недавние — наверху', () => {
+    let r: string[] = [];
+    for (const id of ['bread', 'minecraft:torch', 'minecraft:bread']) r = pushRecent(r, id);
+    expect(r).toEqual(['minecraft:bread', 'minecraft:torch']);
+    expect(pushRecent(Array.from({ length: 12 }, (_, i) => `m:i${i}`), 'm:new')).toHaveLength(12);
+    expect(withRecent(['a:x', 'minecraft:torch', 'b:y'], r)).toEqual(['minecraft:torch', 'a:x', 'b:y']);
+  });
+
+  it('мок отдаёт названия правил из игры и находит предметы по-русски и по-английски', async () => {
+    const api = createMock();
+    const s = await api.get();
+    expect(s.ruleNames?.keepInventory).toBe('Сохранение инвентаря при смерти');
+    expect((await api.items('x', 'нож')).rows.map((r) => r.id)).toContain('farmersdelight:flint_knife');
+    expect((await api.items('x', 'Lantern')).rows[0].id).toBe('minecraft:lantern');
+    expect(await api.names('x', ['minecraft:bread', 'tallcrops:tall_wheat'])).toEqual({ 'minecraft:bread': 'Хлеб' });
   });
 });

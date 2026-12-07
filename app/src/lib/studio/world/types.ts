@@ -81,6 +81,15 @@ export interface WorldState {
   templateBytes: number | null;
   played: Played | null;
   canUndo: boolean;
+  /** Русские названия правил из ru_ru игры, как в её меню (старое ядро не присылает) */
+  ruleNames?: Record<string, string>;
+}
+
+/** Страница каталога предметов сборки (общий поиск Студии) */
+export interface ItemPage {
+  total: number;
+  rows: { id: string; tagSize?: number; items?: string[] }[];
+  names: Record<string, string>;
 }
 
 export interface Picked {

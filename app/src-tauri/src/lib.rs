@@ -3663,7 +3663,7 @@ pub fn run() {
             // Студия: recipes
             studio_recipes::studio_recipes_overview, studio_recipes::studio_recipes_query, studio_recipes::studio_recipes_icons, studio_recipes::studio_recipes_draft, studio_recipes::studio_recipes_apply, studio_recipes::studio_recipes_undo,
             // Студия: quests
-            studio_quests::studio_quests_load, studio_quests::studio_quests_save, studio_quests::studio_quests_create, studio_quests::studio_quests_undo, studio_quests::studio_quests_items, studio_quests::studio_quests_icons, studio_quests::studio_quests_names, studio_quests::studio_quests_draft, studio_quests::studio_quests_adv_save,
+            studio_quests::studio_quests_load, studio_quests::studio_quests_save, studio_quests::studio_quests_create, studio_quests::studio_quests_undo, studio_quests::studio_quests_items, studio_quests::studio_quests_icons, studio_quests::studio_quests_names, studio_quests::studio_quests_draft, studio_quests::studio_quests_adv_save, studio_quests::studio_quests_registry, studio_quests::studio_quests_icon_put,
         ])
         .build(tauri::generate_context!())
         .expect("Не удалось запустить VORDA Launcher")

@@ -5,6 +5,7 @@
   import Icon from '$lib/icons/Icon.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import { bounds, ns, questName } from './logic';
+  import { questIcon, type Reg } from './registry';
   import type { Chapter, Quest } from './types';
 
   let {
@@ -13,6 +14,7 @@
     selected,
     marks,
     names,
+    reg = null,
     namespaces,
     defaultShape,
     readOnly = false,
@@ -28,6 +30,7 @@
     selected: string | null;
     marks: Map<string, 'error' | 'warn'>;
     names: Record<string, string>;
+    reg?: Reg | null;
     namespaces: Set<string> | null;
     defaultShape: string;
     readOnly?: boolean;
@@ -246,7 +249,8 @@
   {#each chapter.quests as q (q.id)}
     {@const size = u * 0.84 * (q.size || 1)}
     {@const mark = marks.get(q.id)}
-    {@const icon = q.icon?.id ?? q.tasks.find((t) => t.item)?.item?.id ?? null}
+    {@const icon = questIcon(q, reg)}
+    {@const name = questName(q, names)}
     <div
       class="q"
       class:sel={q.id === selected}
@@ -256,13 +260,14 @@
       tabindex="-1"
       onpointerdown={(e) => nodeDown(e, q)}
       ondblclick={(e) => e.stopPropagation()}
+      title={name}
     >
       <div class="sh {shapeOf(q)}" style="width:{size}px;height:{size}px">
-        <ItemIcon {slug} id={icon} size={Math.max(12, Math.round(size * 0.56))} missing={!!icon && !!namespaces && !namespaces.has(ns(icon))} />
+        <ItemIcon {slug} id={icon} size={Math.max(12, Math.round(size * 0.56))} missing={!!icon && !icon.startsWith('vorda_studio:') && !!namespaces && !namespaces.has(ns(icon))} fallback="quest" />
       </div>
       {#if mark}<span class="badge {mark}">!</span>{/if}
       {#if outside(q)}<span class="ext" title="Зависит от квестов из других глав: {outside(q)}">↪{outside(q)}</span>{/if}
-      {#if u > 26}<span class="t" class:opt={q.optional} style="max-width:{Math.max(60, u * 1.9)}px;font-size:{u < 44 ? 10.5 : 11.5}px">{questName(q, names)}</span>{/if}
+      {#if u > 26}<span class="t" class:opt={q.optional} style="width:{Math.max(64, u * 2.2)}px;font-size:{u < 44 ? 10.5 : 11.5}px">{name}</span>{/if}
     </div>
   {/each}
 
@@ -383,10 +388,17 @@
   .t {
     position: absolute;
     top: calc(100% + 4px);
-    white-space: nowrap;
-    max-width: 150px;
+    left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+    line-height: 1.2;
+    /* длинное название — в две строки, целиком — в подсказке при наведении */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
     font-size: 11.5px;
     font-weight: 650;
     color: var(--ink-2);

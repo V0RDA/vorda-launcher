@@ -6,8 +6,10 @@
 mod adv;
 mod book;
 mod draft;
+mod icons;
 mod json;
 mod legacy;
+mod reg;
 mod snbt;
 #[cfg(test)]
 mod tests;
@@ -391,6 +393,15 @@ pub fn load(layout: &crate::runtime::Layout, slug: &str, lang: Option<&str>) -> 
 }
 
 fn write_files(dir: &Path, writes: &[(String, Option<String>)], cancel: &Cancel) -> Res<String> {
+    let blobs: Vec<(String, Option<Vec<u8>>)> = writes
+        .iter()
+        .map(|(r, t)| (r.clone(), t.as_ref().map(|t| t.as_bytes().to_vec())))
+        .collect();
+    write_blobs(dir, &blobs, cancel)
+}
+
+/// Запись любых файлов (текст и картинки) с копией каждого до первой правки.
+fn write_blobs(dir: &Path, writes: &[(String, Option<Vec<u8>>)], cancel: &Cancel) -> Res<String> {
     let rels: Vec<String> = writes.iter().map(|w| w.0.clone()).collect();
     for r in &rels {
         safe_path(dir, r)?;
@@ -401,14 +412,14 @@ fn write_files(dir: &Path, writes: &[(String, Option<String>)], cancel: &Cancel)
         let path = safe_path(dir, rel)?;
         match text {
             Some(t) => {
-                if fs::read(&path).is_ok_and(|old| old == t.as_bytes()) {
+                if fs::read(&path).is_ok_and(|old| old == *t) {
                     continue;
                 }
                 if let Some(parent) = path.parent() {
                     fs::create_dir_all(parent)
                         .map_err(|e| format!("Не удалось создать папку для {rel} ({e})."))?;
                 }
-                util::atomic_write(&path, t.as_bytes())?;
+                util::atomic_write(&path, t)?;
             }
             None => {
                 if util::real_file(&path) {
@@ -690,12 +701,221 @@ pub fn names(
     Ok(out)
 }
 
+/// Иконки предметов (и свои картинки `vorda_studio:textures/icons/…`) — data URL. Кэш на диске сборки
+/// (`.vorda/studio-icons/<отпечаток модов>/`): второе открытие не читает JAR. Пустой файл — «иконки нет».
 pub fn icons(
     layout: &crate::runtime::Layout,
     slug: &str,
     ids: &[String],
 ) -> Res<BTreeMap<String, String>> {
-    studio_recipes::icons(layout, slug, ids)
+    let dir = library::instance_dir(layout, slug)?;
+    let mut out = BTreeMap::new();
+    let mut need = Vec::new();
+    for id in ids.iter().take(400) {
+        if let Some(files) = icons::files_of(id) {
+            if let Some(b) = files.iter().find_map(|f| fs::read(dir.join(f)).ok()) {
+                out.insert(id.clone(), format!("data:image/png;base64,{}", crate::museum::base64(&b)));
+            }
+            continue;
+        }
+        if !out.contains_key(id) && !need.contains(id) {
+            need.push(id.clone());
+        }
+    }
+    if need.is_empty() {
+        return Ok(out);
+    }
+    let cache = icon_cache_dir(layout, &dir);
+    let mut miss = Vec::new();
+    for id in need {
+        let p = cache.join(format!("{}.url", book::fnv(&id)));
+        match fs::read_to_string(&p) {
+            Ok(u) if u.is_empty() => {}
+            Ok(u) => {
+                out.insert(id, u);
+            }
+            Err(_) => miss.push(id),
+        }
+    }
+    for chunk in miss.chunks(120) {
+        let got = studio_recipes::icons(layout, slug, chunk)?;
+        for id in chunk {
+            let url = got.get(id.trim_start_matches('#')).cloned().unwrap_or_default();
+            let _ = fs::create_dir_all(&cache);
+            let _ = fs::write(cache.join(format!("{}.url", book::fnv(id))), &url);
+            if !url.is_empty() {
+                out.insert(id.clone(), url);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Отпечаток модов сборки: версия, загрузчик, JAR (имя, размер, дата), KubeJS и пак перевода.
+fn pack_fingerprint(dir: &Path) -> String {
+    let mut key = String::new();
+    if let Ok((mc, loader)) = pack_info(dir) {
+        key.push_str(&format!("{mc}|{loader}|"));
+    }
+    for (m, jar) in mods(dir) {
+        let meta = fs::metadata(&jar).ok();
+        let t = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        key.push_str(&format!("{}:{}:{t}|", m.id, meta.map(|m| m.len()).unwrap_or(0)));
+    }
+    for sub in ["kubejs/assets", "kubejs/data", "resourcepacks/vorda_studio_ru"] {
+        let t = fs::metadata(dir.join(sub))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        key.push_str(&format!("{sub}:{t}|"));
+    }
+    book::fnv(&key)
+}
+
+/// Папка кэша иконок под текущий набор модов; старые наборы убираются.
+fn icon_cache_dir(_layout: &crate::runtime::Layout, dir: &Path) -> PathBuf {
+    let root = dir.join(".vorda/studio-icons");
+    let fp = pack_fingerprint(dir);
+    let here = root.join(&fp);
+    if !here.is_dir() {
+        if let Ok(rd) = fs::read_dir(&root) {
+            for e in rd.flatten() {
+                if e.file_name() != fp.as_str() && e.path().is_dir() {
+                    let _ = util::remove_dir_all_retry(&e.path());
+                }
+            }
+        }
+    }
+    here
+}
+
+// ---------------------------------------------------------------------------------------------
+// Справочник сборки по-русски: мобы, достижения, биомы, постройки, измерения, статистика, названия предметов
+// ---------------------------------------------------------------------------------------------
+
+const REGISTRY_CACHE: &str = ".vorda/studio-quests-registry.json";
+
+/// `ru_ru` ванили — из ассетов игры (в client.jar только английский).
+fn vanilla_ru(layout: &crate::runtime::Layout, mc: &str) -> Option<String> {
+    let v: Value = util::read_json(&layout.minecraft.join("versions").join(mc).join(format!("{mc}.json")), 16 << 20).ok()??;
+    let idx = v.get("assetIndex")?.get("id")?.as_str()?.to_string();
+    if !util::valid_file_name(&idx) {
+        return None;
+    }
+    let index: Value = util::read_json(&layout.minecraft.join("assets/indexes").join(format!("{idx}.json")), 64 << 20).ok()??;
+    let hash = index.get("objects")?.get("minecraft/lang/ru_ru.json")?.get("hash")?.as_str()?.to_string();
+    if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes = fs::read(layout.minecraft.join("assets/objects").join(&hash[..2]).join(&hash)).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn feed_jar(c: &mut reg::Collector, jar: &Path) {
+    use std::io::Read;
+    let Ok(f) = fs::File::open(jar) else { return };
+    let Ok(mut zip) = zip::ZipArchive::new(std::io::BufReader::new(f)) else { return };
+    for i in 0..zip.len().min(200_000) {
+        let Ok(mut e) = zip.by_index(i) else { continue };
+        let name = e.name().to_string();
+        if !reg::Collector::wants(&name) || e.size() > 16 << 20 {
+            continue;
+        }
+        let mut buf = Vec::new();
+        if e.read_to_end(&mut buf).is_ok() {
+            c.add(&name, &String::from_utf8_lossy(&buf));
+        }
+    }
+}
+
+/// Папка с `assets/` и `data/` (kubejs, ресурспак): пути от неё.
+fn feed_dir(c: &mut reg::Collector, base: &Path) {
+    fn walk(c: &mut reg::Collector, base: &Path, p: &Path, depth: usize, n: &mut usize) {
+        if depth > 8 || *n > 50_000 {
+            return;
+        }
+        let Ok(rd) = fs::read_dir(p) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            *n += 1;
+            if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+                continue;
+            }
+            if p.is_dir() {
+                walk(c, base, &p, depth + 1, n);
+                continue;
+            }
+            let rel = p.strip_prefix(base).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+            if reg::Collector::wants(&rel) && fs::metadata(&p).is_ok_and(|m| m.len() <= 16 << 20) {
+                if let Ok(b) = fs::read(&p) {
+                    c.add(&rel, &String::from_utf8_lossy(&b));
+                }
+            }
+        }
+    }
+    let mut n = 0;
+    walk(c, base, base, 0, &mut n);
+}
+
+pub fn registry(layout: &crate::runtime::Layout, slug: &str) -> Res<Value> {
+    let dir = library::instance_dir(layout, slug)?;
+    let (mc, _) = pack_info(&dir)?;
+    let fp = format!("{}:{}", reg::VERSION, pack_fingerprint(&dir));
+    let cache = dir.join(REGISTRY_CACHE);
+    if let Ok(Some(v)) = util::read_json::<Value>(&cache, 64 << 20) {
+        if v.get("key").and_then(Value::as_str) == Some(fp.as_str()) {
+            if let Some(d) = v.get("data") {
+                return Ok(d.clone());
+            }
+        }
+    }
+    let mut c = reg::Collector::new();
+    c.mods.insert("minecraft".into(), "Minecraft".into());
+    // от слабого к сильному: ваниль → моды → KubeJS → перевод Студии
+    let client = layout.minecraft.join("versions").join(&mc).join(format!("{mc}.jar"));
+    if util::real_file(&client) {
+        feed_jar(&mut c, &client);
+    }
+    if let Some(ru) = vanilla_ru(layout, &mc) {
+        c.lang(&ru, true);
+    }
+    for (m, jar) in mods(&dir) {
+        for ns in jar_namespaces(&jar) {
+            c.mods.entry(ns).or_insert_with(|| m.name.clone());
+        }
+        feed_jar(&mut c, &jar);
+    }
+    feed_dir(&mut c, &dir.join("kubejs"));
+    feed_dir(&mut c, &dir.join("resourcepacks/vorda_studio_ru"));
+    let data = to_value(&c.finish())?;
+    let wrapped = serde_json::json!({ "key": fp, "data": data });
+    if let Ok(text) = serde_json::to_vec(&wrapped) {
+        let _ = util::atomic_write(&cache, &text);
+    }
+    Ok(data)
+}
+
+/// Своя картинка (PNG) → текстура `vorda_studio:textures/icons/<имя>.png` в KubeJS или ресурспаке сборки.
+pub fn icon_put(layout: &crate::runtime::Layout, slug: &str, title: &str, png: &[u8], cancel: &Cancel) -> Res<Value> {
+    let dir = library::instance_dir(layout, slug)?;
+    icons::check_png(png)?;
+    let (mc, _) = pack_info(&dir)?;
+    let kubejs = dir.join("kubejs").is_dir();
+    let file = icons::file_name(title, png);
+    let options = fs::read_to_string(dir.join("options.txt")).ok();
+    let writes = icons::plan(kubejs, &mc, &file, png, options.as_deref());
+    write_blobs(&dir, &writes, cancel)?;
+    Ok(serde_json::json!({
+        "texture": icons::texture(&file),
+        "place": if kubejs { "kubejs/assets" } else { "resourcepacks/vorda_studio_icons" },
+    }))
 }
 
 pub fn chapter_draft(
@@ -759,14 +979,42 @@ pub fn chapter_draft(
                         .collect()
                 })
                 .unwrap_or_default();
+            let in_count: u32 = row["inputs"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter(|i| !i["fluid"].as_bool().unwrap_or(false))
+                        .map(|i| i["count"].as_u64().unwrap_or(1).max(1) as u32)
+                        .sum()
+                })
+                .unwrap_or(0);
             if !outputs.is_empty() {
-                recipes.push(draft::Recipe { outputs, inputs });
+                recipes.push(draft::Recipe {
+                    id: row["id"].as_str().unwrap_or("").into(),
+                    kind: row["type"].as_str().unwrap_or("").into(),
+                    outputs,
+                    inputs,
+                    in_count,
+                    station: row["station"].as_str().map(String::from),
+                });
             }
         }
         names.extend(page.names.into_iter());
         offset += page.rows.len();
         if page.rows.is_empty() || offset >= page.total || offset >= 30_000 {
             break;
+        }
+    }
+    // названия — из справочника Студии (предмет раньше блока: «Пшеница», а не «Ростки пшеницы»), по-русски или по-английски
+    if let Ok(reg) = registry(layout, slug) {
+        for it in reg["items"].as_array().into_iter().flatten() {
+            let (Some(id), ru, en) = (it[0].as_str(), it[1].as_str().unwrap_or(""), it[2].as_str().unwrap_or("")) else {
+                continue;
+            };
+            let name = if russian && !ru.is_empty() { ru } else { en };
+            if !name.is_empty() {
+                names.insert(id.to_string(), name.to_string());
+            }
         }
     }
     let o = draft::Opts {
@@ -905,6 +1153,24 @@ pub async fn studio_quests_adv_save(
     let core = core.inner().clone();
     not_running(&core, &slug)?;
     crate::blocking(move || adv_save(&core.layout()?, &slug, &model, &target, &Cancel::new())).await
+}
+
+#[tauri::command]
+pub async fn studio_quests_registry(core: CoreState<'_>, slug: String) -> Res<Value> {
+    let core = core.inner().clone();
+    crate::blocking(move || registry(&core.layout()?, &slug)).await
+}
+
+#[tauri::command]
+pub async fn studio_quests_icon_put(
+    core: CoreState<'_>,
+    slug: String,
+    title: String,
+    png: Vec<u8>,
+) -> Res<Value> {
+    let core = core.inner().clone();
+    not_running(&core, &slug)?;
+    crate::blocking(move || icon_put(&core.layout()?, &slug, &title, &png, &Cancel::new())).await
 }
 
 #[cfg(test)]

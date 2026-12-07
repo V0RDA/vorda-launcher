@@ -3,10 +3,12 @@
 //! Из неё: компактная копия в сборке, части структуры для `place template` и превью VMUW для карты.
 //!
 //! Строго: каждая длина проверяется до чтения, размер постройки и число блок-сущностей ограничены, файл — до 32 МБ.
-//! Индекс 0 палитры — «пусто» (structure_void: блок мира не трогаем); воздух из файла — обычный блок `minecraft:air`.
+//! Индекс 0 палитры — «пусто» (structure_void: блок мира не трогаем, а при «Расчистить место» — воздух); воздух из
+//! файла — обычный блок `minecraft:air`.
 use crate::link::world::nbt::{self, Tag};
 use crate::museum;
 use crate::util::Res;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 
@@ -102,7 +104,7 @@ fn int(t: Option<&Tag>) -> Option<i64> {
         _ => None,
     }
 }
-fn list(t: Option<&Tag>) -> &[Tag] {
+pub fn list(t: Option<&Tag>) -> &[Tag] {
     match t {
         Some(Tag::List(_, items)) => items,
         _ => &[],
@@ -558,10 +560,51 @@ pub struct Part {
     pub nbt: Vec<u8>,
 }
 
-/// Режет постройку на части не больше PART по каждой стороне. `keep_air` — ставить и воздух (расчистить место);
-/// иначе воздух становится «пусто» и рельеф мира остаётся. Части, где нечего ставить, пропускаются.
+/// Известные переименования блоков: (старое имя, новое, версия игры, с которой действует новое).
+/// Сравниваем с версией игры, а не с DataVersion постройки: ИИ-строитель пишет 1.21 и для блоков 1.20.1,
+/// а для игры новее 1.21.8 мы сами пишем DataVersion 1.21.8.
+pub const RENAMES: &[(&str, &str, (u32, u32, u32))] = &[
+    ("minecraft:grass_path", "minecraft:dirt_path", (1, 17, 0)),
+    ("minecraft:grass", "minecraft:short_grass", (1, 20, 3)),
+    ("minecraft:chain", "minecraft:iron_chain", (1, 21, 9)),
+];
+
+/// Имя состояния блока для этой версии игры (свойства `[…]` сохраняются); `None` — переименовывать нечего.
+pub fn renamed(state: &str, game: (u32, u32, u32)) -> Option<String> {
+    let (name, props) = state.split_at(state.find('[').unwrap_or(state.len()));
+    RENAMES.iter().find_map(|&(old, new, since)| match (game >= since, name) {
+        (true, n) if n == old => Some(format!("{new}{props}")),
+        (false, n) if n == new => Some(format!("{old}{props}")),
+        _ => None,
+    })
+}
+
+/// Постройка с именами блоков той версии игры, куда её ставим. Чего в версии нет совсем (copper_bulb в 1.20.1),
+/// не трогаем — это предупреждение о версии.
+pub fn for_game<'a>(st: &'a Structure, mc: &str) -> Cow<'a, Structure> {
+    let game = super::pack::ver(mc);
+    if st.palette.iter().all(|p| renamed(p, game).is_none()) {
+        return Cow::Borrowed(st);
+    }
+    let mut out = st.clone();
+    for p in out.palette.iter_mut() {
+        if let Some(n) = renamed(p, game) {
+            *p = n;
+        }
+    }
+    Cow::Owned(out)
+}
+
+/// Режет постройку на части не больше PART по каждой стороне. `keep_air` — «Расчистить место»: всё, что не блок
+/// постройки (и воздух, и «пусто»), ставится воздухом — рельеф мира в её объёме убирается целиком. Без него воздух и
+/// «пусто» не пишутся и рельеф остаётся; части, где нечего ставить, пропускаются.
+///
+/// Раньше «пусто» при расчистке пропускалось: у ИИ-строителя пустые клетки хранятся именно так, и в обычном мире
+/// природная земля оставалась поверх его поля, а игрок появлялся внутри неё.
 pub fn split(st: &Structure, keep_air: bool, data_version: i32) -> Vec<Part> {
     let air = st.palette.iter().position(|p| p == AIR).map(|v| v as u16);
+    // Номер «воздуха» для «пусто» при расчистке, когда своего воздуха в палитре нет.
+    const CLEAR: u16 = u16::MAX;
     let mut out = Vec::new();
     let dv = if st.data_version > 0 { st.data_version } else { data_version };
     for y0 in (0..st.sy).step_by(PART) {
@@ -581,11 +624,14 @@ pub fn split(st: &Structure, keep_air: bool, data_version: i32) -> Vec<Part> {
                 for y in 0..size[1] {
                     for z in 0..size[2] {
                         for x in 0..size[0] {
-                            let b = st.blocks[st.idx(x0 + x, y0 + y, z0 + z)];
+                            let mut b = st.blocks[st.idx(x0 + x, y0 + y, z0 + z)];
+                            if b == 0 && keep_air {
+                                b = air.unwrap_or(CLEAR);
+                            }
                             if b == 0 || (!keep_air && Some(b) == air) {
                                 continue;
                             }
-                            solid |= Some(b) != air;
+                            solid |= b != CLEAR && Some(b) != air;
                             let n = pal.len() as i32;
                             let id = *local.entry(b).or_insert_with(|| {
                                 pal.push(b);
@@ -620,7 +666,7 @@ pub fn split(st: &Structure, keep_air: bool, data_version: i32) -> Vec<Part> {
                     10,
                     pal.iter()
                         .map(|&b| {
-                            let (name, props) = split_state(&st.palette[b as usize]);
+                            let (name, props) = if b == CLEAR { (AIR, Vec::new()) } else { split_state(&st.palette[b as usize]) };
                             let mut e = vec![("Name", s(name))];
                             if !props.is_empty() {
                                 e.push(("Properties", c(props.into_iter().map(|(k, v)| (k, s(v))).collect())));
@@ -641,6 +687,40 @@ pub fn split(st: &Structure, keep_air: bool, data_version: i32) -> Vec<Part> {
         }
     }
     out
+}
+
+/// Все ячейки сетки частей (сдвиг, размер) — и пустые: расчистке нужен весь объём постройки.
+pub fn grid(st: &Structure) -> Vec<([usize; 3], [usize; 3])> {
+    let mut out = Vec::new();
+    for y0 in (0..st.sy).step_by(PART) {
+        for z0 in (0..st.sz).step_by(PART) {
+            for x0 in (0..st.sx).step_by(PART) {
+                out.push(([x0, y0, z0], [PART.min(st.sx - x0), PART.min(st.sy - y0), PART.min(st.sz - z0)]));
+            }
+        }
+    }
+    out
+}
+
+/// Часть из одного воздуха размера `size` — первая фаза «Расчистить место».
+pub fn air_part(size: [usize; 3], data_version: i32) -> Vec<u8> {
+    let mut blocks = Vec::with_capacity(size[0] * size[1] * size[2]);
+    for y in 0..size[1] {
+        for z in 0..size[2] {
+            for x in 0..size[0] {
+                let pos = [x as i32, y as i32, z as i32];
+                blocks.push(c(vec![("pos", Tag::List(3, pos.iter().map(|v| Tag::Int(*v)).collect())), ("state", Tag::Int(0))]));
+            }
+        }
+    }
+    let root = c(vec![
+        ("DataVersion", Tag::Int(data_version)),
+        ("size", Tag::List(3, size.iter().map(|v| Tag::Int(*v as i32)).collect())),
+        ("palette", Tag::List(10, vec![c(vec![("Name", s(AIR))])])),
+        ("blocks", Tag::List(10, blocks)),
+        ("entities", Tag::List(10, Vec::new())),
+    ]);
+    nbt::write_gzip(b"", &root)
 }
 
 fn in_box(p: &[f64; 3], o: [usize; 3], s: [usize; 3]) -> bool {
@@ -805,6 +885,60 @@ mod tests {
         // Без воздуха: воздух не пишется, рельеф остаётся.
         let (_, r2) = nbt::read_gzip(&split(&st, false, 3955)[0].nbt).unwrap();
         assert_eq!(list(r2.get("blocks")).len(), st.solid());
+    }
+
+    /// Баг из теста «Мельницы»: поле ИИ-строителя на y=65, над ним «пусто» — в обычном мире там оставалась природная
+    /// земля (трава на 69), игрок появлялся внутри неё. Расчистка должна ставить воздух и на месте «пусто».
+    #[test]
+    fn renames_follow_game_version() {
+        assert_eq!(renamed("minecraft:short_grass", (1, 20, 1)).as_deref(), Some("minecraft:grass"));
+        assert_eq!(renamed("minecraft:grass", (1, 20, 3)).as_deref(), Some("minecraft:short_grass"));
+        assert_eq!(renamed("minecraft:short_grass", (1, 21, 1)), None);
+        assert_eq!(renamed("minecraft:grass", (1, 20, 2)), None);
+        assert_eq!(renamed("minecraft:grass_path", (1, 20, 1)).as_deref(), Some("minecraft:dirt_path"));
+        assert_eq!(renamed("minecraft:dirt_path", (1, 16, 5)).as_deref(), Some("minecraft:grass_path"));
+        assert_eq!(renamed("minecraft:chain[axis=y,waterlogged=false]", (1, 21, 9)).as_deref(), Some("minecraft:iron_chain[axis=y,waterlogged=false]"));
+        assert_eq!(renamed("minecraft:iron_chain[axis=x,waterlogged=false]", (1, 20, 1)).as_deref(), Some("minecraft:chain[axis=x,waterlogged=false]"));
+        assert_eq!(renamed("minecraft:grass_block[snowy=false]", (1, 20, 1)), None);
+        assert_eq!(renamed("minecraft:copper_bulb[lit=false]", (1, 20, 1)), None, "нового блока в старой версии нет — не переименование");
+        let mut st = Structure::empty(1, 1, 1).unwrap();
+        st.palette.push("minecraft:stone".into());
+        assert!(matches!(for_game(&st, "1.20.1"), Cow::Borrowed(_)));
+        st.palette.push("minecraft:short_grass".into());
+        let g = for_game(&st, "1.20.1");
+        assert_eq!(g.palette[1..], ["minecraft:stone".to_string(), "minecraft:grass".into()]);
+        assert_eq!(st.palette[2], "minecraft:short_grass", "исходная постройка не меняется");
+    }
+
+    #[test]
+    fn clearing_turns_void_into_air_everywhere() {
+        // 2×4×2: снизу земля, выше — только «пусто», своего воздуха в палитре нет (как у ИИ-строителя)
+        let mut st = Structure::empty(2, 4, 2).unwrap();
+        st.palette.push("minecraft:dirt".into());
+        for x in 0..2 {
+            for z in 0..2 {
+                let i = st.idx(x, 0, z);
+                st.blocks[i] = 1;
+            }
+        }
+        let parts = split(&st, true, 3465);
+        let (_, root) = nbt::read_gzip(&parts[0].nbt).unwrap();
+        let pal: Vec<String> = list(root.get("palette")).iter().filter_map(|p| p.get("Name").and_then(Tag::text)).collect();
+        let air = pal.iter().position(|n| n == AIR).expect("в палитре части есть воздух") as i32;
+        let blocks = list(root.get("blocks"));
+        assert_eq!(blocks.len(), 2 * 4 * 2, "каждая клетка объёма записана");
+        let airs = blocks.iter().filter(|b| b.get("state") == Some(&Tag::Int(air))).count();
+        assert_eq!(airs, 2 * 3 * 2);
+        // без расчистки «пусто» не трогает мир
+        let (_, keep) = nbt::read_gzip(&split(&st, false, 3465)[0].nbt).unwrap();
+        assert_eq!(list(keep.get("blocks")).len(), 4);
+
+        // Пустая сверху часть (над высокой постройкой) при расчистке тоже ставится, а без неё — пропускается.
+        let mut tall = Structure::empty(2, PART + 10, 2).unwrap();
+        tall.palette.push("minecraft:stone".into());
+        tall.blocks[0] = 1;
+        assert_eq!(split(&tall, true, 3465).len(), 2);
+        assert_eq!(split(&tall, false, 3465).len(), 1);
     }
 
     #[test]

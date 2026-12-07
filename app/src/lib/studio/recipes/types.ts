@@ -291,7 +291,10 @@ export interface ItemRow {
 export interface Page<T> {
   total: number;
   rows: T[];
+  /** Русские названия предметов и `#тегов` */
   names: Record<string, string>;
+  /** Русские названия остального: ключ `вид:id` — `loot:…`, `entity:…`, `feature:…`, `dimension:…`, `profession:…` */
+  titles?: Record<string, string>;
 }
 
 export interface PlannedFile {

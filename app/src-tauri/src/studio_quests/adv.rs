@@ -112,6 +112,12 @@ fn item_res(s: &str) -> bool {
 
 /// Иконка: до 1.20.5 — `{item}`, после — `{id, count}`.
 fn icon(mc: &str, n: Option<&Node>) -> Node {
+    // своя картинка — предмет FTB Quests `custom_icon` с NBT (есть только с FTB Quests, до 1.20.4)
+    if let Some(t) = n.and_then(|n| n.str_at("texture")).filter(|t| super::icons::files_of(t).is_some()) {
+        if ver(mc) < (1, 20, 5) {
+            return obj().s("item", "ftbquests:custom_icon").s("nbt", &format!("{{Icon:\"{t}\"}}")).done();
+        }
+    }
     let id = n
         .and_then(|n| n.str_at("id"))
         .filter(|i| valid_res(i))

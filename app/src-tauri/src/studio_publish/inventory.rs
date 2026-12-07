@@ -338,6 +338,21 @@ fn names(list: &[ModChange], limit: usize, with_versions: bool) -> String {
 }
 
 /// Черновик «Что нового» по-русски. Автор правит его словами — это только заготовка.
+/// Категория файла сборки для «Что нового» (как в интерфейсе, logic.ts → fileCategory).
+pub fn file_category(path: &str) -> &'static str {
+    match path.split('/').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "config" => "Настройки модов",
+        "defaultconfigs" => "Настройки модов для новых миров",
+        "kubejs" => "Скрипты KubeJS",
+        "scripts" => "Скрипты CraftTweaker",
+        "resourcepacks" => "Наборы ресурсов",
+        "shaderpacks" => "Шейдеры",
+        "datapacks" => "Наборы данных",
+        "global_packs" => "Наборы данных для всех миров",
+        _ => "Прочие файлы",
+    }
+}
+
 pub fn changelog(version: &str, changes: &Changes) -> String {
     let mut out = vec![format!("Что нового в {version}")];
     if let Some(base) = &changes.base {
@@ -352,9 +367,25 @@ pub fn changelog(version: &str, changes: &Changes) -> String {
     if !changes.updated.is_empty() {
         out.push(format!("• Обновлено: {}.", names(&changes.updated, 6, true)));
     }
-    let cfg = changes.files_changed.len() + changes.files_added.len() + changes.files_removed.len();
-    if cfg > 0 {
-        out.push(format!("• Настройки и скрипты: изменено файлов — {cfg}."));
+    // Файлы — по категориям, человеческими словами: «Настройки модов: изменено 2, добавлен 1.»
+    let mut cats: BTreeMap<&'static str, [usize; 3]> = BTreeMap::new();
+    for (i, list) in [&changes.files_added, &changes.files_changed, &changes.files_removed].into_iter().enumerate() {
+        for p in list {
+            cats.entry(file_category(p)).or_default()[i] += 1;
+        }
+    }
+    for (cat, [added, changed, removed]) in cats {
+        let mut parts = Vec::new();
+        if changed > 0 {
+            parts.push(format!("изменено {changed}"));
+        }
+        if added > 0 {
+            parts.push(format!("добавлено {added}"));
+        }
+        if removed > 0 {
+            parts.push(format!("убрано {removed}"));
+        }
+        out.push(format!("• {cat}: {}.", parts.join(", ")));
     }
     if out.len() == 1 {
         out.push("• Без изменений в модах и настройках.".into());
@@ -393,6 +424,7 @@ mod tests {
         assert_eq!(hint.major, "2.0.0");
         let text = changelog("2.0.0", &d);
         assert!(text.contains("Убрано: JOURNEYMAP"), "{text}");
+        assert!(text.contains("• Настройки модов: изменено 1."), "{text}");
         assert!(text.contains("CREATE 0.5.1e → 0.5.1f"), "{text}");
     }
 

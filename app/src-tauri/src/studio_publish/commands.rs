@@ -25,7 +25,12 @@ fn idle(core: &Core, slug: &str) -> Res<()> {
 #[tauri::command]
 pub(crate) async fn studio_publish_overview(core: C<'_>, slug: String) -> Res<Overview> {
     let core = core.inner().clone();
-    blocking(move || super::overview(&dir_of(&core, &slug)?)).await
+    blocking(move || {
+        // Папка Minecraft — для русских названий настроек и клавиш из ассетов версии; без неё — только из модов
+        let root = core.layout().ok().map(|l| l.minecraft.clone());
+        super::overview_named(&dir_of(&core, &slug)?, root.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -166,7 +171,7 @@ pub(crate) async fn studio_publish_first_run_preview(core: C<'_>, slug: String) 
         let author = crate::packtools::read_options(&dir);
         Ok(json!({
             "optionsTxt": first_run::options_txt(&state.first_run, &author, &mc, false),
-            "book": state.first_run.book.as_ref().map(|b| first_run::book_script(b, &mc)),
+            "book": state.first_run.book.as_ref().map(|b| first_run::book_script_with(b, &mc, super::menu_dir(&dir).join("book_icon.png").is_file())),
             "status": super::first_run_status(&dir, &state, &inv),
             "menu": super::menu_preview(&dir),
         }))

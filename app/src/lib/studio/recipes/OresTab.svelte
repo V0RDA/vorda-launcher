@@ -62,7 +62,7 @@
           <button class="chip" class:on={dim === d} onclick={() => (dim = d)}>{t}</button>
         {/each}
       </div>
-      <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Олово, diamond…" /></div>
+      <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Олово, diamond, мод…" /></div>
       <p class="small muted pad">Меняется только в новых чанках: уже открытая карта останется прежней. Работает с 1.18 и новее.</p>
       <div class="head small muted"><span></span><span>Руда</span><span>Жил на чанк</span><span>Высота, Y</span><span>Размер</span><span></span></div>
       {#each rows as o (o.id)}
@@ -70,7 +70,7 @@
         <div class="row" class:off={n.off} class:edited={n.edited}>
           <ItemIcon id={o.blocks[0] ?? ''} size={28} />
           <div class="nm">
-            <b>{c.name(o.blocks[0] ?? o.id)}</b>
+            <b>{c.title('feature', o.id)}</b>
             <small>{o.id}{o.known ? '' : ' · формат мода — частота примерная'}</small>
           </div>
           <div class="per">
@@ -102,7 +102,7 @@
         <div class="bars">
           {#each rows.slice(0, 14) as o (o.id)}
             {@const n = cur(o)}
-            <div class="col" title={c.name(o.blocks[0] ?? o.id)}>
+            <div class="col" title={c.title('feature', o.id)}>
               <i class="was" style:top={y(o.maxY)} style:height={h(o.minY, o.maxY)}></i>
               {#if !n.off}<i class="now" class:moved={n.min !== o.minY || n.max !== o.maxY} style:top={y(n.max)} style:height={h(n.min, n.max)}></i>{/if}
               <span class="ico"><ItemIcon id={o.blocks[0] ?? ''} size={16} /></span>

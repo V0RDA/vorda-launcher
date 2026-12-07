@@ -91,7 +91,7 @@
 <div class="split">
   <div class="card side">
     <div class="hd"><h3>Добыча</h3><span class="muted small">{c.o?.counts.loot ?? 0}</span></div>
-    <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Сундук, моб или предмет" /></div>
+    <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Сундук, моб или предмет — можно с опечаткой" /></div>
     <div class="kinds">
       {#each Object.entries(LOOT_KINDS) as [k, t] (k)}
         <button class="chip" class:on={kind === k} onclick={() => (kind = k)}>{t}</button>
@@ -101,7 +101,7 @@
       {#each rows as l (l.id)}
         <button class="tb" class:on={sel?.id === l.id} onclick={() => (sel = l)}>
           <span class="ics">{#each l.drops.slice(0, 3) as d (d.item)}<ItemIcon id={d.item} size={18} />{/each}</span>
-          <span class="nm"><b>{l.id.split(':')[1]?.split('/').pop()?.replace(/_/g, ' ')}</b><small>{l.id}</small></span>
+          <span class="nm"><b>{c.title('loot', l.id)}</b><small>{l.source} · {l.id}</small></span>
           {#if editedTables.has(l.id)}<i class="mark" title="Есть правки"></i>{/if}
         </button>
       {:else}
@@ -114,8 +114,8 @@
   <div class="card main">
     {#if sel}
       <div class="hd">
-        <h3>{sel.id}</h3>
-        <span class="muted small">{sel.source}</span>
+        <h3>{c.title('loot', sel.id)}</h3>
+        <span class="muted small">{sel.source} · <code>{sel.id}</code></span>
         <span class="grow"></span>
         {#if edit}<button class="btn sm ghost" onclick={reset}><Icon name="undo" size={13} />Как было</button>{/if}
       </div>
@@ -131,9 +131,9 @@
             {@const w = was.get(k) ?? 0}
             {@const n = now.get(k) ?? 0}
             <div class="row" class:off={ed?.remove} class:changed={!!ed}>
-              {#if e.kind === 'item'}<ItemIcon id={e.name} size={26} />{:else}<span class="blank">{e.kind === 'empty' ? '∅' : '#'}</span>{/if}
+              {#if e.kind === 'item'}<ItemIcon id={e.name} size={26} />{:else if e.kind === 'tag'}<ItemIcon id={`#${e.name.replace(/^#/, '')}`} size={26} />{:else}<span class="blank">{e.kind === 'empty' ? '∅' : '↳'}</span>{/if}
               <div class="nm">
-                <b>{e.kind === 'empty' ? 'Пусто' : e.kind === 'item' ? c.name(e.name) : e.name}</b>
+                <b>{e.kind === 'empty' ? 'Пусто' : e.kind === 'item' ? c.name(e.name) : e.kind === 'tag' ? c.name(`#${e.name.replace(/^#/, '')}`) : e.name ? `Таблица: ${c.title('loot', e.name)}` : 'Вложенный набор'}</b>
                 <small>{e.min === e.max ? e.max : `${ed?.min ?? e.min}–${ed?.max ?? e.max}`} шт.{e.player ? ' · только от игрока' : ''}</small>
               </div>
               <input class="range" type="range" min="0" max={Math.max(100, e.weight * 3)} value={weightNow(e)} disabled={ed?.remove || e.kind === 'nested'} oninput={(ev) => change(e, { weight: num(ev) })} aria-label="Вес" />

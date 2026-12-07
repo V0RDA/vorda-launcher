@@ -5,9 +5,12 @@
   import { toasts } from '$lib/state/toasts.svelte';
   import { api } from './api';
   import ItemIcon from './ItemIcon.svelte';
+  import EntryPicker from './EntryPicker.svelte';
   import ItemPicker from './ItemPicker.svelte';
+  import { iconId } from './picture';
+  import { nameIn, type Reg } from './registry';
   import { advTree, ns, prettyId, slugId } from './logic';
-  import type { AdvCriterion, AdvState, Advancement, AdvTab, ItemRef, ModInfo } from './types';
+  import type { AdvCriterion, AdvState, Advancement, AdvTab, ItemRef, ModInfo, RegEntry, RegKind } from './types';
 
   let {
     slug,
@@ -15,8 +18,20 @@
     mods,
     names,
     namespaces,
+    reg = null,
+    canPicture = false,
     onsaved,
-  }: { slug: string; adv: AdvState; mods: ModInfo[]; names: Record<string, string>; namespaces: Set<string> | null; onsaved: () => void } = $props();
+  }: {
+    slug: string;
+    adv: AdvState;
+    mods: ModInfo[];
+    names: Record<string, string>;
+    namespaces: Set<string> | null;
+    reg?: Reg | null;
+    /** своя картинка-иконка: нужен FTB Quests (предмет ftbquests:custom_icon) и Minecraft до 1.20.5 */
+    canPicture?: boolean;
+    onsaved: () => void;
+  } = $props();
 
   let tabIdx = $state(0);
   let sel = $state<string | null>(null); // null — корень вкладки
@@ -24,7 +39,8 @@
   let target = $state(adv.target || 'auto');
   let busy = $state(false);
   let error = $state('');
-  let picker = $state<{ title: string; initial: ItemRef | null; count: boolean; tags: boolean; done: (it: ItemRef) => void } | null>(null);
+  let picker = $state<{ title: string; initial: ItemRef | null; count: boolean; tags: boolean; picture?: string | null; done: (it: ItemRef) => void } | null>(null);
+  let entry = $state<{ kind: RegKind; title: string; initial: string; done: (e: RegEntry) => void } | null>(null);
 
   const tab = $derived<AdvTab | undefined>(adv.model.tabs[tabIdx]);
   const tree = $derived(tab ? advTree(tab.advs) : []);
@@ -41,6 +57,9 @@
           : 'миров ещё нет',
   );
   const itemName = (id: string) => names[id] ?? prettyId(id);
+  const critText = (c: AdvCriterion) =>
+    c.type === 'item' ? itemName(c.item ?? '') : c.type === 'kill' ? `убить: ${nameIn(reg, 'entities', c.entity ?? '')}` : c.type === 'dimension' ? nameIn(reg, 'dimensions', c.dimension ?? '') : 'командой';
+  const toIcon = (it: ItemRef) => (it.texture ? { id: it.id, texture: it.texture } : { id: it.id });
 
   function addTab() {
     const id = slugId('Вкладка', adv.model.tabs.map((t) => t.id));
@@ -78,7 +97,9 @@
       picker = { title: 'Предмет для условия', initial: null, count: true, tags: true, done: (it) => c.criteria!.push({ type: 'item', item: it.id, count: it.count }) };
       return;
     }
-    c.criteria.push(type === 'kill' ? { type, entity: 'minecraft:zombie' } : type === 'dimension' ? { type, dimension: 'minecraft:the_nether' } : { type });
+    if (type === 'kill') entry = { kind: 'entities', title: 'Кого убить', initial: '', done: (e) => c.criteria!.push({ type, entity: e.id }) };
+    else if (type === 'dimension') entry = { kind: 'dimensions', title: 'В какое измерение', initial: '', done: (e) => c.criteria!.push({ type, dimension: e.id }) };
+    else c.criteria.push({ type });
   }
 
   async function save() {
@@ -104,7 +125,7 @@
     <div class="lbl">Вкладки</div>
     {#each adv.model.tabs as t, i (t.id)}
       <button class="ch fx" class:on={i === tabIdx} onclick={() => ((tabIdx = i), (sel = null))}>
-        <span class="ico"><ItemIcon {slug} id={t.icon?.id} size={20} /></span><span class="nm">{t.title || t.id}</span><em>{t.advs.length}</em>
+        <span class="ico"><ItemIcon {slug} id={iconId(t.icon)} size={20} fallback="trophy" /></span><span class="nm">{t.title || t.id}</span><em>{t.advs.length}</em>
       </button>
     {/each}
     <button class="btn sm ghost fx" onclick={addTab}><Icon name="plus" size={14} />Вкладка</button>
@@ -115,13 +136,13 @@
   <div class="tree scroll">
     {#if tab}
       <button class="node root fx" class:on={isRoot} onclick={() => (sel = null)}>
-        <span class="an goal"><ItemIcon {slug} id={tab.icon?.id} size={24} /></span>
+        <span class="an goal"><ItemIcon {slug} id={iconId(tab.icon)} size={24} fallback="trophy" /></span>
         <span><b>{tab.title}</b><small>вкладка · открывается сразу</small></span>
       </button>
       {#each tree as { adv: a, depth } (a.id)}
         <button class="node fx" class:on={sel === a.id} style="margin-left:{depth * 26}px" onclick={() => (sel = a.id)}>
-          <span class="an {a.frame}"><ItemIcon {slug} id={a.icon?.id} size={24} /></span>
-          <span><b>{a.title}</b><small>{a.criteria.length ? a.criteria.map((c) => (c.type === 'item' ? itemName(c.item ?? '') : c.type === 'kill' ? `убить ${prettyId(c.entity ?? '')}` : c.type === 'dimension' ? prettyId(c.dimension ?? '') : 'командой')).join(a.mode === 'any' ? ' или ' : ' и ') : 'выдаётся командой'}{a.parent.includes(':') ? ` · после ${a.parent}` : ''}</small></span>
+          <span class="an {a.frame}"><ItemIcon {slug} id={iconId(a.icon)} size={24} fallback="trophy" /></span>
+          <span><b>{a.title}</b><small>{a.criteria.length ? a.criteria.map(critText).join(a.mode === 'any' ? ' или ' : ' и ') : 'выдаётся командой'}{a.parent.includes(':') ? ` · после «${nameIn(reg, 'advancements', a.parent)}»` : ''}</small></span>
         </button>
       {/each}
       <button class="btn sm ghost fx addn" onclick={() => addAdv(sel ?? '')}><Icon name="plus" size={14} />Достижение {sel ? 'после выбранного' : ''}</button>
@@ -134,7 +155,7 @@
     {#if tab && cur}
       <section>
         <div class="row">
-          <button class="big fx" onclick={() => (picker = { title: 'Иконка', initial: null, count: false, tags: false, done: (it) => (cur.icon = { id: it.id }) })}><ItemIcon {slug} id={cur.icon?.id} size={30} /></button>
+          <button class="big fx" title="Иконка" onclick={() => (picker = { title: 'Иконка', initial: null, count: false, tags: false, picture: canPicture ? cur.title || cur.id : null, done: (it) => (cur.icon = toIcon(it)) })}><ItemIcon {slug} id={iconId(cur.icon)} size={30} fallback="trophy" /></button>
           <div class="grow2"><span class="lbl">{isRoot ? 'Вкладка' : 'Достижение'}</span><input class="input mono sm" bind:value={cur.id} title="id: латиница, цифры, _" /></div>
         </div>
         <input class="input" bind:value={cur.title} placeholder="Название" />
@@ -157,23 +178,25 @@
           <select class="input sm" bind:value={a.parent}>
             <option value="">— начало вкладки —</option>
             {#each tab.advs.filter((x) => x.id !== a.id) as x (x.id)}<option value={x.id}>{x.title}</option>{/each}
-            {#if a.parent.includes(':')}<option value={a.parent}>{a.parent}</option>{/if}
+            {#if a.parent.includes(':')}<option value={a.parent}>{nameIn(reg, 'advancements', a.parent)} · {a.parent}</option>{/if}
           </select>
+          <button class="btn sm ghost fx" onclick={() => (entry = { kind: 'advancements', title: 'После достижения игры или мода', initial: a.parent.includes(':') ? a.parent : '', done: (e) => (a.parent = e.id) })}><Icon name="trophy" size={14} />После достижения игры или мода…</button>
         </section>
         <section>
           <div class="row"><span class="lbl">Условие</span>{#if a.criteria.length > 1}<select class="input sm mode" bind:value={a.mode}><option value="all">все сразу</option><option value="any">любое</option></select>{/if}</div>
           {#each a.criteria as c, i (i)}
             <div class="it" class:bad={c.type === 'item' && !!c.item && !!namespaces && !namespaces.has(ns(c.item))}>
               {#if c.type === 'item'}
-                <span class="ic"><ItemIcon {slug} id={c.item} size={22} /></span>
-                <div class="grow2"><b>Предмет в инвентаре</b><small>{itemName(c.item ?? '')}</small></div>
+                <button class="ic fx" onclick={() => (picker = { title: 'Предмет для условия', initial: { id: c.item ?? '', count: c.count ?? 1 }, count: true, tags: true, done: (it) => ((c.item = it.id), (c.count = it.count)) })}><ItemIcon {slug} id={c.item} size={22} /></button>
+                <div class="grow2"><b>В инвентаре: {itemName(c.item ?? '')}</b><small class="mono">{c.item}</small></div>
                 <input class="input num mono" type="number" min="1" bind:value={c.count} />
               {:else if c.type === 'kill'}
-                <span class="ic"><Icon name="sword" size={16} /></span>
-                <div class="grow2"><b>Убить</b><input class="input sm mono" bind:value={c.entity} /></div>
+                {@const e = reg?.get('entities', c.entity ?? '')}
+                <button class="ic fx" onclick={() => (entry = { kind: 'entities', title: 'Кого убить', initial: c.entity ?? '', done: (x) => (c.entity = x.id) })}>{#if e?.icon}<ItemIcon {slug} id={e.icon} size={22} />{:else}<Icon name="sword" size={16} />{/if}</button>
+                <div class="grow2"><b>Убить: {nameIn(reg, 'entities', c.entity ?? '')}</b><small class="mono">{c.entity}</small></div>
               {:else if c.type === 'dimension'}
-                <span class="ic"><Icon name="globe" size={16} /></span>
-                <div class="grow2"><b>Войти в измерение</b><input class="input sm mono" bind:value={c.dimension} /></div>
+                <button class="ic fx" onclick={() => (entry = { kind: 'dimensions', title: 'В какое измерение', initial: c.dimension ?? '', done: (x) => (c.dimension = x.id) })}><Icon name="globe" size={16} /></button>
+                <div class="grow2"><b>Войти: {nameIn(reg, 'dimensions', c.dimension ?? '')}</b><small class="mono">{c.dimension}</small></div>
               {:else}
                 <span class="ic"><Icon name="terminal" size={16} /></span>
                 <div class="grow2"><b>Только командой</b><small class="mono">/advancement grant</small></div>
@@ -219,10 +242,19 @@
 
 {#if picker}
   {@const p = picker}
-  <ItemPicker {slug} {mods} title={p.title} withCount={p.count} allowTags={p.tags} initial={p.initial} onclose={() => (picker = null)} onpick={(it) => {
+  <ItemPicker {slug} {mods} {reg} title={p.title} withCount={p.count} allowTags={p.tags} initial={p.initial} picture={p.picture ?? null} onclose={() => (picker = null)} onpick={(it) => {
       const done = p.done; // {@const} ленивый: после picker = null p уже null
       picker = null;
       done(it);
+    }} />
+{/if}
+
+{#if entry}
+  {@const p = entry}
+  <EntryPicker {slug} {reg} kind={p.kind} title={p.title} initial={p.initial} onclose={() => (entry = null)} onpick={(e) => {
+      const done = p.done;
+      entry = null;
+      done(e);
     }} />
 {/if}
 
@@ -445,6 +477,10 @@
     place-items: center;
     flex: none;
     color: var(--ink-3);
+    border: 0;
+  }
+  button.ic {
+    cursor: pointer;
   }
   .num {
     width: 70px;

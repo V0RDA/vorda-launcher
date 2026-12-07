@@ -1,11 +1,11 @@
 // Студия: publish — типы ядра (app/src-tauri/src/studio_publish*.rs, serde camelCase).
 
-export type Severity = "fatal" | "warning" | "info";
-export type Preset = "" | "weak" | "normal" | "pretty" | "mine";
-export type Target = "modrinth" | "curseforge";
-export type Decision = "link" | "embed" | "blocked" | "skip";
-export type LicenseClass = "open" | "closed" | "unknown";
-export type Badge = "verified" | "stale" | "none";
+export type Severity = 'fatal' | 'warning' | 'info';
+export type Preset = '' | 'weak' | 'normal' | 'pretty' | 'mine';
+export type Target = 'modrinth' | 'curseforge';
+export type Decision = 'link' | 'embed' | 'blocked' | 'skip';
+export type LicenseClass = 'open' | 'closed' | 'unknown';
+export type Badge = 'verified' | 'stale' | 'none';
 
 export interface Server {
   name: string;
@@ -32,7 +32,7 @@ export interface Trial {
   launcher: string;
   fingerprint: string;
   /** author — запуск автора; bench — стенд команды */
-  kind: "author" | "bench";
+  kind: 'author' | 'bench';
   reachedMenu: boolean;
   secondsToMenu: number | null;
   crashed: boolean;
@@ -63,19 +63,7 @@ export interface PublishState {
   trials: Trial[];
 }
 
-export type Patch = Partial<
-  Pick<
-    PublishState,
-    | "name"
-    | "summary"
-    | "description"
-    | "author"
-    | "versionDraft"
-    | "changelogDraft"
-    | "firstRun"
-    | "ownMods"
-  >
->;
+export type Patch = Partial<Pick<PublishState, 'name' | 'summary' | 'description' | 'author' | 'versionDraft' | 'changelogDraft' | 'firstRun' | 'ownMods'>>;
 
 export interface ModChange {
   name: string;
@@ -97,7 +85,7 @@ export interface VersionHint {
   patch: string;
   minor: string;
   major: string;
-  suggest: "patch" | "minor" | "major";
+  suggest: 'patch' | 'minor' | 'major';
   why: string;
 }
 
@@ -115,8 +103,15 @@ export interface FirstRunStatus {
   panoramaFaces: number;
   music: boolean;
   logo: boolean;
+  /** своя иконка сборки и иконка стартовой книги */
+  icon: boolean;
+  bookIcon: boolean;
+  /** настройки автора без клавиш и личного: [ключ options.txt, значение] */
+  authorOptions: [string, string][];
   authorKeys: [string, string][];
   keyConflicts: [string, string[]][];
+  /** Клавиши, которые стоит назначить новичку: [ключ, значение, зачем] — например, книга FTB Quests */
+  suggestKeys: [string, string, string][];
   ships: string[];
   notes: string[];
 }
@@ -139,6 +134,10 @@ export interface Overview {
   changelogSuggestion: string;
   firstRun: FirstRunStatus;
   launcher: string;
+  /** lang-ключ → название из ru_ru игры и модов (английское, если русского нет) */
+  names: Record<string, string>;
+  /** клавиша мода → название мода */
+  keyMods: Record<string, string>;
 }
 
 export interface Finding {
@@ -148,12 +147,12 @@ export interface Finding {
   detail: string;
   mods: string[];
   /** mods — вкладка «Моды»; export — таблица прав; none */
-  action: "mods" | "export" | "none";
+  action: 'mods' | 'export' | 'none';
 }
 
 export interface Diagnosis {
   findings: Finding[];
-  verdict: "ok" | "warning" | "fatal";
+  verdict: 'ok' | 'warning' | 'fatal';
   checkedAt: string;
   fingerprint: string;
   mods: number;
@@ -167,7 +166,7 @@ export interface PlanFile {
   size: number;
   license: string | null;
   licenseClass: LicenseClass;
-  foundOn: "modrinth" | "curseforge" | "both" | "none";
+  foundOn: 'modrinth' | 'curseforge' | 'both' | 'none';
   decision: Decision;
   reason: string;
 }
@@ -185,6 +184,8 @@ export interface ExportResult {
   path: string;
   bytes: number;
   plan: Plan;
+  /** своя иконка рядом с архивом — для страницы на площадке */
+  icon: string | null;
 }
 
 export interface PageDraft {
@@ -218,15 +219,7 @@ export interface FirstRunPreview {
   book: string | null;
   status: FirstRunStatus;
   /** data: URL; стороны 0–3 — кольцо панорамы вокруг игрока; null — картинки нет или она больше 3 МБ */
-  menu: { panorama: (string | null)[]; logo: string | null };
+  menu: { panorama: (string | null)[]; logo: string | null; icon: string | null; bookIcon: string | null };
 }
 
-export type MenuKind =
-  | "panorama_0"
-  | "panorama_1"
-  | "panorama_2"
-  | "panorama_3"
-  | "panorama_4"
-  | "panorama_5"
-  | "music"
-  | "logo";
+export type MenuKind = 'panorama_0' | 'panorama_1' | 'panorama_2' | 'panorama_3' | 'panorama_4' | 'panorama_5' | 'music' | 'logo' | 'icon' | 'book_icon';

@@ -28,7 +28,7 @@ export function questName(q: Quest, names: Record<string, string> = {}): string 
   const it = q.tasks.find((x) => x.item)?.item ?? q.icon;
   if (it) return names[it.id] ?? prettyId(it.id);
   const k = q.tasks[0];
-  if (k?.target) return prettyId(k.target);
+  if (k?.target) return names[k.target] ?? prettyId(k.target);
   return 'Квест без названия';
 }
 

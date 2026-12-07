@@ -2,7 +2,7 @@
 // Общие файлы моста не трогаем: вызовы модуля живут здесь, как у world и publish.
 import { isTauri } from '$lib/bridge';
 import { createMock } from './mock';
-import type { AdvModel, AdvSaveResult, Book, Chapter, DraftOptions, ItemPage, LoadResult, SaveResult } from './types';
+import type { AdvModel, AdvSaveResult, Book, Chapter, DraftOptions, ItemPage, LoadResult, Registry, SaveResult } from './types';
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 let invokeP: Promise<Invoke> | null = null;
@@ -26,6 +26,9 @@ const tauri = {
   names: (slug: string, ids: string[]) => invoke<Record<string, string>>('studio_quests_names', { slug, ids }),
   draft: (slug: string, o: DraftOptions) => invoke<Chapter>('studio_quests_draft', { slug, namespace: o.namespace, title: o.title, size: o.size, rewards: o.rewards, russian: o.russian }),
   advSave: (slug: string, model: AdvModel, target: string) => invoke<AdvSaveResult>('studio_quests_adv_save', { slug, model, target }),
+  registry: (slug: string) => invoke<Registry>('studio_quests_registry', { slug }),
+  /** Своя картинка PNG → текстура `vorda_studio:textures/icons/….png` в сборке */
+  iconPut: (slug: string, title: string, png: Uint8Array) => invoke<{ texture: string; place: string }>('studio_quests_icon_put', { slug, title, png: Array.from(png) }),
 };
 
 export type QuestsApi = typeof tauri;
@@ -35,12 +38,20 @@ export const api: QuestsApi = isTauri ? tauri : ((mock ??= createMock()) as unkn
 
 // Иконки предметов: общий кэш на панель, просим пачками (ядро отдаёт до 120 за раз)
 const cache = new Map<string, string | null>();
+/** Иконки, которые ещё грузятся (показываем пустую клетку слота) */
+const pending = new Set<string>();
 let queue = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
 const waiters = new Set<() => void>();
 
 export function iconOf(id: string): string | null | undefined {
-  return cache.get(id.replace(/^#/, ''));
+  const k = id.replace(/^#/, '');
+  return pending.has(k) ? undefined : cache.get(k);
+}
+
+/** Своя картинка только что записана — сбросить её из кэша, чтобы перечитать. */
+export function forgetIcon(id: string): void {
+  cache.delete(id);
 }
 
 /** Попросить иконки; `done` вызывается, когда пачка пришла */
@@ -50,6 +61,9 @@ export function wantIcons(slug: string, ids: Iterable<string>, done: () => void)
     const id = raw.replace(/^#/, '');
     if (!cache.has(id) && /^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id)) {
       queue.add(id);
+      pending.add(id);
+      any = true;
+    } else if (pending.has(id)) {
       any = true;
     }
   }
@@ -71,8 +85,9 @@ async function flush(slug: string): Promise<void> {
     const got = await api.icons(slug, batch);
     for (const [k, v] of Object.entries(got)) cache.set(k, v);
   } catch {
-    /* без иконок — плитки с буквой */
+    /* без иконок — пустые клетки */
   }
+  for (const id of batch) pending.delete(id);
   const ws = [...waiters];
   waiters.clear();
   ws.forEach((w) => w());

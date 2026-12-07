@@ -6,7 +6,8 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { api } from './api';
   import type { FirstRun, FirstRunPreview, Overview } from './types';
-  import { optionsSummary, pagesFromText } from './logic';
+  import { pagesFromText } from './logic';
+  import { optionsSummary } from './names';
 
   let { slug, o, fr, bookText, loader }: { slug: string; o: Overview; fr: FirstRun; bookText: string; loader: string } = $props();
 
@@ -25,7 +26,9 @@
   const ring = $derived(fr.menu.panorama && p ? p.menu.panorama.filter((x): x is string => !!x) : []);
   const logo = $derived(fr.menu.logo && p ? p.menu.logo : null);
   const music = $derived(fr.menu.music && o.firstRun.music);
-  const rows = $derived(p ? optionsSummary(p.optionsTxt) : []);
+  const rows = $derived(p ? optionsSummary(p.optionsTxt, o.names) : []);
+  const bookIcon = $derived(p?.menu.bookIcon ?? null);
+  const packIcon = $derived(p?.menu.icon ?? null);
   const pages = $derived(pagesFromText(bookText));
   const presetUnsaved = $derived(fr.preset !== o.state.firstRun.preset || fr.authorKeys !== o.state.firstRun.authorKeys);
   const servers = $derived(fr.servers.filter((s) => s.address.trim()));
@@ -59,6 +62,7 @@
       <span class="chips">
         {#if ring.length === 0}<span class="tag">{fr.menu.panorama ? `панорама: выбрано ${o.firstRun.panoramaFaces} из 6 — пока стандартная` : 'стандартная панорама'}</span>{/if}
         <span class="tag" class:gold={music}><Icon name="music" size={12} />{music ? 'своя музыка меню' : 'музыка Minecraft'}</span>
+        {#if packIcon}<span class="tag gold"><img class="pi" src={packIcon} alt="" />иконка сборки</span>{/if}
       </span>
     </div>
 
@@ -91,7 +95,7 @@
     </section>
 
     <section class="card">
-      <div class="hd"><h4>Книга в руках</h4><span class="grow"></span>{#if !o.firstRun.kubejs}<span class="tag warn">нужен KubeJS</span>{/if}</div>
+      <div class="hd">{#if bookIcon}<img class="bi" src={bookIcon} alt="Иконка книги" />{/if}<h4>Книга в руках</h4><span class="grow"></span>{#if !o.firstRun.kubejs}<span class="tag warn">нужен KubeJS</span>{/if}</div>
       {#if pages.length === 0}
         <p class="pad small muted">Книги нет — игрок появится с пустыми руками.</p>
       {:else}
@@ -115,6 +119,17 @@
 </div>
 
 <style>
+  .pi {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+  }
+  .bi {
+    width: 20px;
+    height: 20px;
+    image-rendering: pixelated;
+    margin-right: 6px;
+  }
   .cols {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));

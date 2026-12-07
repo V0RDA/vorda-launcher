@@ -303,6 +303,9 @@ pub struct Pack {
     pub items: BTreeSet<String>,
     pub english: HashMap<String, String>,
     pub russian: HashMap<String, String>,
+    /// Прочие строки языка целиком по ключу (`entity.minecraft.zombie`, `biome.…`, `tag.item.…`, `advancements.…`)
+    pub lang_en: HashMap<String, String>,
+    pub lang_ru: HashMap<String, String>,
     /// Ресурсы для иконок: `ns:items/x` | `ns:models/item/x` | `ns:textures/item/x` → корень
     pub assets: HashMap<String, u16>,
     /// Биомы: id → корень/файл (для правок спавна)

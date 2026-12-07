@@ -1962,7 +1962,7 @@ fn folder_pack_meta(path: &Path, kind: ContentKind) -> Meta {
     meta
 }
 
-fn png_data_url(bytes: &[u8]) -> Option<String> {
+pub(crate) fn png_data_url(bytes: &[u8]) -> Option<String> {
     let png = bytes.len() as u64 <= ICON_LIMIT && bytes.starts_with(b"\x89PNG\r\n\x1a\n");
     png.then(|| format!("data:image/png;base64,{}", base64(bytes)))
 }

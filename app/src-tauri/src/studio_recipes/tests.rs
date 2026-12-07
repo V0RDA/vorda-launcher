@@ -437,3 +437,50 @@ fn trades_on_26() {
     assert_eq!(edited["wants"]["count"], 1);
     assert!(build(&spec, &ctx(&p, &Fmt::of("1.21.1"), "neoforge", Mode::Datapack)).is_err(), "до 26.1 — честное «пока нет»");
 }
+
+/// Картинки: PNG туда и обратно, кубик блока 2N×2N с прозрачными углами.
+#[test]
+fn png_and_block_cube() {
+    use super::img::*;
+    let mut px = Vec::new();
+    for i in 0..16 * 16 {
+        px.extend_from_slice(&[(i % 16 * 16) as u8, 100, 200, 255]);
+    }
+    let tex = Img { w: 16, h: 16, px };
+    let back = decode(&encode(&tex)).unwrap();
+    assert_eq!(back, tex);
+    let cube = cube(&tex, &tex, &tex, None);
+    assert_eq!((cube.w, cube.h), (32, 32));
+    assert_eq!(cube.get(0, 0)[3], 0, "угол прозрачный");
+    assert_eq!(cube.get(16, 4)[3], 255, "верх закрашен");
+    assert!(cube.get(4, 20)[2] < 200 && cube.get(28, 20)[2] < cube.get(4, 20)[2], "левая грань темнее верха, правая — ещё темнее");
+    let strip = Img { w: 16, h: 64, px: vec![255; 16 * 64 * 4] }.first_frame();
+    assert_eq!((strip.w, strip.h), (16, 16));
+}
+
+/// Иконки ванили: блок — кубиком, предмет — плоский; названия таблиц, руд, тегов — по-русски.
+#[test]
+fn vanilla_icons_and_russian_names() {
+    use super::img::decode;
+    use super::names;
+    if let Some(p) = vanilla("1.20.1", None) {
+        let planks = decode(&scan::icon(&p, "minecraft:oak_planks").unwrap()).unwrap();
+        assert_eq!((planks.w, planks.h), (32, 32), "доски — кубик");
+        let grass = decode(&scan::icon(&p, "minecraft:grass_block").unwrap()).unwrap();
+        assert_eq!(grass.w, 32, "трава — кубик из слоёв");
+        let wheat = decode(&scan::icon(&p, "minecraft:wheat").unwrap()).unwrap();
+        assert_eq!((wheat.w, wheat.h), (16, 16), "пшеница — плоская");
+        assert!(!p.items.contains("minecraft:generated"), "шаблон модели — не предмет");
+        assert_eq!(names::loot(&p, "minecraft:chests/village/village_butcher", ""), "Деревня: дом мясника");
+        assert_eq!(names::loot(&p, "minecraft:chests/bastion_hoglin_stable", ""), "Бастион: загон хоглинов");
+        assert_eq!(names::loot(&p, "minecraft:gameplay/fishing/junk", ""), "Рыбалка: мусор");
+        assert_eq!(names::loot(&p, "farmersdelight:chests/fd_end_city_treasure", "Farmer's Delight"), "Город Края · дополнение Farmer's Delight");
+        assert!(names::loot(&p, "minecraft:entities/zombie", "").starts_with("Zombie") || names::loot(&p, "minecraft:entities/zombie", "").starts_with("Зомби"));
+        assert_eq!(names::dimension(&p, "minecraft:the_nether"), "Незер");
+        assert_eq!(names::tag(&p, "#minecraft:planks"), "Доски (тег)");
+        let ore = p.ores.iter().find(|o| o.id == "minecraft:ore_diamond").unwrap();
+        assert_eq!(ore.blocks[0], "minecraft:diamond_ore", "обычная руда раньше глубинносланцевой");
+        assert!(names::feature(&p, "minecraft:ore_iron_upper", &["minecraft:iron_ore".into()]).ends_with("верхние жилы"));
+    }
+    assert_eq!(names::words("ancient_city_ice_box"), "Древний город ice box");
+}

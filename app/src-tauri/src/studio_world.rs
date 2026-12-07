@@ -323,6 +323,41 @@ pub struct WorldState {
     pub template_bytes: Option<u64>,
     pub played: Option<Played>,
     pub can_undo: bool,
+    /// Русские названия правил мира из ru_ru этой версии игры, как в её меню: `doDaylightCycle` → «Смена дня и ночи».
+    pub rule_names: BTreeMap<String, String>,
+}
+
+/// Строки языка игры (`ru_ru`) из её ассетов: версия → индекс ассетов → объект по хэшу. Нет файлов — None.
+fn game_lang(minecraft_root: &Path, mc: &str, lang: &str) -> Option<serde_json::Map<String, Value>> {
+    let read = |p: &Path, limit: u64| util::read_limited(p, limit).ok().flatten();
+    if !util::valid_file_name(mc) {
+        return None;
+    }
+    let profile: Value = serde_json::from_slice(&read(&minecraft_root.join("versions").join(mc).join(format!("{mc}.json")), 4 << 20)?).ok()?;
+    let id = profile.get("assetIndex")?.get("id")?.as_str()?;
+    if !util::valid_file_name(id) {
+        return None;
+    }
+    let index: Value = serde_json::from_slice(&read(&minecraft_root.join("assets").join("indexes").join(format!("{id}.json")), 32 << 20)?).ok()?;
+    let hash = index.get("objects")?.get(format!("minecraft/lang/{lang}.json"))?.get("hash")?.as_str()?;
+    if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let bytes = read(&minecraft_root.join("assets").join("objects").join(&hash[..2]).join(hash), 8 << 20)?;
+    serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).ok()
+}
+
+/// Правило → русское название из игры (только сами правила, без описаний и категорий).
+pub fn rule_names(minecraft_root: &Path, mc: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for (k, v) in game_lang(minecraft_root, mc, "ru_ru").unwrap_or_default() {
+        if let (Some(rule), Some(text)) = (k.strip_prefix("gamerule."), v.as_str()) {
+            if !rule.contains('.') && !text.trim().is_empty() && text.chars().count() <= 80 {
+                out.insert(rule.to_string(), text.trim().to_string());
+            }
+        }
+    }
+    out
 }
 
 fn level_name(world: &Path) -> Option<String> {
@@ -356,6 +391,7 @@ pub fn state(dir: &Path, layout: &crate::runtime::Layout) -> Res<WorldState> {
         p
     });
     Ok(WorldState {
+        rule_names: rule_names(&layout.minecraft, &mc),
         config: read_config(dir),
         supports_structure: pack::supports_structure(&mc),
         supports_surface: pack::supports_surface(&mc),
@@ -421,6 +457,42 @@ pub fn missing_mods(dir: &Path, st: &Structure) -> Vec<String> {
     left.into_iter().collect()
 }
 
+/// Блоки ванили из постройки, которых нет в этой версии игры: сверка с `assets/minecraft/blockstates/` клиентского
+/// JAR. None — JAR не найден (тогда судим только по версии файла).
+pub fn unknown_vanilla_blocks(minecraft_root: &Path, mc: &str, st: &Structure) -> Option<Vec<String>> {
+    if !util::valid_file_name(mc) {
+        return None;
+    }
+    let file = fs::File::open(minecraft_root.join("versions").join(mc).join(format!("{mc}.jar"))).ok()?;
+    let z = zip::ZipArchive::new(file).ok()?;
+    let known: BTreeSet<&str> = z.file_names().filter_map(|n| n.strip_prefix("assets/minecraft/blockstates/")?.strip_suffix(".json")).collect();
+    if known.is_empty() {
+        return None;
+    }
+    // переименованные блоки (short_grass в 1.20.1 — это grass) игра получит под своим именем — их не считаем
+    let game = pack::ver(mc);
+    let names: Vec<String> = st.palette.iter().skip(1).map(|p| formats::renamed(p, game).unwrap_or_else(|| p.clone())).collect();
+    let used: BTreeSet<&str> = names.iter().filter_map(|p| formats::split_state(p).0.strip_prefix("minecraft:")).collect();
+    Some(used.into_iter().filter(|b| !known.contains(b)).map(String::from).collect())
+}
+
+/// Постройка из версии новее сборки. Блоки сверяем с игрой: ИИ-строитель и редакторы пишут номер версии новее,
+/// хотя все блоки есть и в 1.20.1, — тогда молчим. Новых блоков нет в JAR — называем их.
+fn newer_version_warning(minecraft_root: &Path, mc: &str, st: &Structure) -> Option<String> {
+    let (dv, _) = pack::data_version(mc);
+    if st.data_version <= dv || pack::ver(mc) > (1, 21, 8) {
+        return None;
+    }
+    match unknown_vanilla_blocks(minecraft_root, mc, st) {
+        Some(list) if list.is_empty() => None,
+        Some(list) => {
+            let more = if list.len() > 6 { format!(" и ещё {}", list.len() - 6) } else { String::new() };
+            Some(format!("В постройке блоки новее Minecraft {mc}: {}{more} — игра заменит их воздухом.", list.iter().take(6).cloned().collect::<Vec<_>>().join(", ")))
+        }
+        None => Some(format!("Постройка сохранена в более новой версии Minecraft, чем {mc}: новые блоки могут пропасть.")),
+    }
+}
+
 fn missing_mods_warning(dir: &Path, st: &Structure) -> Option<String> {
     let miss = missing_mods(dir, st);
     if miss.is_empty() {
@@ -434,23 +506,95 @@ fn missing_mods_warning(dir: &Path, st: &Structure) -> Option<String> {
     Some(format!("В постройке блоки {word} {list} — в сборке {} нет, игра заменит их воздухом.", if miss.len() == 1 { "его" } else { "их" }))
 }
 
-/// Подсказка спавна: у «фасада» (юг) по центру — на верхнем блоке внутри, если там есть земля, иначе перед постройкой.
-fn suggest(st: &Structure, place: [i32; 3]) -> [i32; 3] {
-    let x = st.sx / 2;
-    let air = st.palette.iter().position(|p| p == formats::AIR);
-    let solid = |x: usize, y: usize, z: usize| {
-        let b = st.blocks[st.idx(x, y, z)];
-        b != 0 && Some(b as usize) != air
+/// Точка появления внутри блока постройки (ноги или голова)? Тогда в игре игрока поднимет наверх — говорим автору.
+fn spawn_buried_warning(cfg: &WorldConfig, st: &Structure) -> Option<String> {
+    let q = ((cfg.rotation / 90) % 4) as u8;
+    let turned;
+    let st = if q == 0 {
+        st
+    } else {
+        turned = formats::rotated(st, q);
+        &turned
     };
-    let z_in = st.sz.saturating_sub(3);
-    if st.sz > 6 {
-        if let Some(y) = (0..st.sy).rev().find(|&y| solid(x, y, z_in)) {
-            if y + 1 < st.sy.saturating_sub(4) || !solid(x, st.sy - 1, z_in) {
-                return [place[0] + x as i32, place[1] + y as i32 + 1, place[2] + z_in as i32];
+    let air = st.palette.iter().position(|p| p == formats::AIR);
+    let rel = |i: usize| cfg.spawn[i] - cfg.place[i];
+    let (x, y, z) = (rel(0), rel(1), rel(2));
+    if x < 0 || z < 0 || x >= st.sx as i32 || z >= st.sz as i32 {
+        return None;
+    }
+    let solid = |y: i32| {
+        y >= 0 && y < st.sy as i32 && {
+            let b = st.blocks[st.idx(x as usize, y as usize, z as usize)];
+            b != 0 && Some(b as usize) != air
+        }
+    };
+    if !solid(y) && !solid(y + 1) {
+        return None;
+    }
+    // Как подъём в игре: первая высота, где свободны и ноги, и голова.
+    let free = (y..=st.sy as i32).find(|&y| !solid(y) && !solid(y + 1)).unwrap_or(st.sy as i32);
+    Some(format!(
+        "Точка появления внутри блоков постройки — в игре игрока поднимет на y = {}. Лучше перенеси её туда на карте.",
+        cfg.place[1] + free
+    ))
+}
+
+/// Подсказка спавна: у «фасада» (юг) по центру — на верхнем блоке внутри, если там есть земля, иначе перед постройкой.
+/// Ищем от южного края к центру (игрок смотрит на север, на постройку) открытое место на земле: верхний блок
+/// столбца — не листва, не дерево и не вода, над ним небо. У сцен ИИ-строителя по краю часто свой лес — раньше
+/// подсказка ставила игрока под его кроны (тест «Мельницы»).
+fn suggest(st: &Structure, place: [i32; 3]) -> [i32; 3] {
+    let air = st.palette.iter().position(|p| p == formats::AIR);
+    let top = |x: usize, z: usize| {
+        (0..st.sy).rev().find_map(|y| {
+            let b = st.blocks[st.idx(x, y, z)] as usize;
+            (b != 0 && Some(b) != air).then_some((y, b))
+        })
+    };
+    // Земля, на которую можно встать: не крона, не крыша (ступени, плиты), не вода, не грядка (растоптать посевы).
+    const NOT_GROUND: &[&str] = &[
+        "leaves", "log", "wood", "stem", "hyphae", "water", "lava", "fence", "wall", "glass", "pane", "slab", "stairs", "door", "bars", "chain", "lantern",
+        "torch", "wheat", "carrots", "potatoes", "beetroots", "farmland", "crop",
+    ];
+    let ground = |b: usize| {
+        let name = formats::split_state(&st.palette[b]).0;
+        !NOT_GROUND.iter().any(|w| name.contains(w))
+    };
+    // Кроны рядом (в квадрате 7×7 выше ног) нависают над игроком, даже если его столбец открыт.
+    let tree = st.palette.iter().map(|p| {
+        let n = formats::split_state(p).0;
+        ["leaves", "log", "wood"].iter().any(|w| n.contains(w))
+    }).collect::<Vec<bool>>();
+    let under_crowns = |x: usize, y: usize, z: usize| {
+        (x.saturating_sub(3)..(x + 4).min(st.sx)).any(|xx| {
+            (z.saturating_sub(3)..(z + 4).min(st.sz)).any(|zz| (y + 1..st.sy).any(|yy| tree[st.blocks[st.idx(xx, yy, zz)] as usize]))
+        })
+    };
+    // трава и цветы: встаём в них, а не над ними
+    let soft = |b: usize| {
+        let name = formats::split_state(&st.palette[b]).0;
+        (name.ends_with("grass") || name.ends_with("fern") || name.contains("flower") || name.ends_with("bush")) && !name.ends_with("grass_block")
+    };
+    if st.sz > 6 && st.sx > 0 {
+        let cx = st.sx / 2;
+        // не дальше половины глубины: дальше — уже сама постройка
+        for d in 0..st.sz / 2 {
+            let z = st.sz - 3 - d.min(st.sz - 3);
+            for dx in [0i32, 2, -2, 4, -4, 6, -6, 8, -8] {
+                let x = cx as i32 + dx;
+                if x < 0 || x >= st.sx as i32 {
+                    continue;
+                }
+                if let Some((y, b)) = top(x as usize, z) {
+                    if ground(b) && !under_crowns(x as usize, y, z) {
+                        let feet = if soft(b) { y } else { y + 1 };
+                        return [place[0] + x, place[1] + feet as i32, place[2] + z as i32];
+                    }
+                }
             }
         }
     }
-    [place[0] + x as i32, place[1], place[2] + st.sz as i32 + 3]
+    [place[0] + (st.sx / 2) as i32, place[1], place[2] + st.sz as i32 + 3]
 }
 
 pub fn pick(dir: &Path, layout: &crate::runtime::Layout, kind: &str, reference: &str, name: &str, data: Option<&str>) -> Res<Picked> {
@@ -498,14 +642,12 @@ pub fn pick(dir: &Path, layout: &crate::runtime::Layout, kind: &str, reference: 
     }
     let mut warnings = Vec::new();
     let (dv, _) = pack::data_version(&mc);
-    if st.data_version > dv && pack::ver(&mc) <= (1, 21, 8) {
-        warnings.push(format!("Постройка сохранена в более новой версии Minecraft, чем {mc}: новые блоки могут пропасть."));
-    }
+    warnings.extend(newer_version_warning(&layout.minecraft, &mc, &st));
     if !st.entities.is_empty() || !st.block_nbt.is_empty() {
         warnings.push(format!("Сундуков и табличек: {}, сущностей: {} — переносятся вместе с постройкой.", st.block_nbt.len(), st.entities.len()));
     }
     warnings.extend(missing_mods_warning(dir, &st));
-    let parts = formats::split(&st, true, dv).len();
+    let parts = formats::split(&st, false, dv).len();
     let place = [-(st.sx as i32 / 2), 64, -(st.sz as i32 / 2)];
     let spawn = suggest(&st, place);
     let source = SourceInfo { kind: kind.into(), reference, title: clean_text(&title, 80), size: [st.sx, st.sy, st.sz], blocks: st.solid() };
@@ -648,6 +790,7 @@ fn build_template(dir: &Path, cfg: &mut WorldConfig, mc: &str) -> Res<(u64, usiz
             zip.start_file("level.dat", zip_opts("level.dat")).map_err(|e| e.to_string())?;
             zip.write_all(&pack::new_level(cfg, mc, pack::seed_of(&cfg.seed))).map_err(|e| e.to_string())?;
             let mut w = dp.warnings.clone();
+            w.extend(spawn_buried_warning(cfg, &st));
             w.extend(missing_mods_warning(dir, &st));
             (dp, w)
         };
@@ -788,8 +931,21 @@ fn extract(dir: &Path, folder: &str) -> Res<()> {
     util::retry_busy(|| fs::rename(&tmp, saves.join(folder))).map_err(|e| format!("Не создать мир ({e})."))
 }
 
-fn mark_old(world: &Path, name: &str) {
+/// Имя прежней версии в списке миров: номер версии карты и дата, когда мир создан, — чтобы старые миры различались.
+fn old_name(world: &Path, name: &str, version: u32) -> String {
+    let date = util::read_json::<Value>(&world.join(MARK), 16 * 1024)
+        .ok()
+        .flatten()
+        .and_then(|m| m.get("createdAt").and_then(Value::as_str).map(str::to_owned))
+        .filter(|d| d.len() >= 10 && d.is_char_boundary(10))
+        .map(|d| format!(" от {}.{}", &d[8..10], &d[5..7]))
+        .unwrap_or_default();
+    format!("{name} (версия карты {version}{date})")
+}
+
+fn mark_old(world: &Path, name: &str, version: u32) {
     // Только имя в списке миров; файл level.dat перед правкой — копией рядом.
+    let title = old_name(world, name, version);
     let lvl = world.join("level.dat");
     let Ok(Some(raw)) = util::read_limited(&lvl, 16 * 1024 * 1024) else { return };
     let Ok((root_name, mut root)) = crate::link::world::nbt::read_gzip(&raw) else { return };
@@ -798,7 +954,7 @@ fn mark_old(world: &Path, name: &str) {
     }
     if let Some(crate::link::world::nbt::Tag::Compound(e)) = root.get_mut("Data") {
         e.retain(|(k, _)| k != b"LevelName");
-        e.push((b"LevelName".to_vec(), formats::s(&format!("{name} (прежняя версия)"))));
+        e.push((b"LevelName".to_vec(), formats::s(&title)));
         let _ = util::atomic_write(&lvl, &crate::link::world::nbt::write_gzip(&root_name, &root));
     }
 }
@@ -820,7 +976,7 @@ pub fn prepare(dir: &Path, choice: Option<&str>) -> Res<PlayPrep> {
                 util::write_json(&dir.join(PLAYED), &Played { folder: p.folder.clone(), version: cfg.version, exists: true })?;
                 return Ok(prep("ready", &p.folder, false, p.version));
             }
-            Some("new") => mark_old(&dir.join("saves").join(&p.folder), &cfg.name),
+            Some("new") => mark_old(&dir.join("saves").join(&p.folder), &cfg.name, p.version),
             Some(_) => return Err("Неизвестный ответ.".into()),
         }
     }
@@ -1004,6 +1160,131 @@ mod tests {
         assert!(missing_mods_warning(dir, &st).is_none(), "ванильные блоки — без предупреждения");
     }
 
+    /// Тест «Мельницы»: подсказка ставила спавн у южного края — под кроны леса самой сцены.
+    #[test]
+    fn suggested_spawn_avoids_trees_and_crops() {
+        // 5×8×12: земля на y=1 везде; у южного края (z 8..11) — ели, в z=6..7 — пшеница, в z=5 — трава
+        let mut st = Structure::empty(5, 8, 12).unwrap();
+        st.palette.extend(["minecraft:grass_block".to_string(), "minecraft:spruce_leaves[distance=1]".into(), "minecraft:wheat[age=7]".into(), "minecraft:short_grass".into()]);
+        for x in 0..5 {
+            for z in 0..12 {
+                let i = st.idx(x, 1, z);
+                st.blocks[i] = 1;
+                if z >= 8 {
+                    let i = st.idx(x, 6, z);
+                    st.blocks[i] = 2;
+                } else if z >= 6 {
+                    let i = st.idx(x, 2, z);
+                    st.blocks[i] = 3;
+                } else if z == 5 {
+                    let i = st.idx(x, 2, z);
+                    st.blocks[i] = 4;
+                }
+            }
+        }
+        // z=5 открыт сверху, но кроны в трёх блоках (z=8) нависают; z=4 — чистая земля, не грядка
+        assert_eq!(suggest(&st, [100, 64, 200]), [102, 66, 204]);
+        // без леса — сразу у южного края (z = 12 − 3), на земле
+        let mut open = st.clone();
+        for b in open.blocks.iter_mut() {
+            if *b == 2 {
+                *b = 0;
+            }
+        }
+        assert_eq!(suggest(&open, [100, 64, 200]), [102, 66, 209]);
+        // весь край — лес до середины: тогда перед постройкой
+        for z in 0..12 {
+            for x in 0..5 {
+                let i = st.idx(x, 6, z);
+                st.blocks[i] = 2;
+            }
+        }
+        assert_eq!(suggest(&st, [100, 64, 200]), [102, 64, 215]);
+    }
+
+    /// Тест «Мельницы»: ИИ-строитель пишет DataVersion 1.21, хотя все блоки есть в 1.20.1, — лишнего предупреждения нет.
+    #[test]
+    fn newer_version_warns_only_about_really_new_blocks() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let mut st = Structure::empty(2, 1, 1).unwrap();
+        st.palette.extend(["minecraft:stone".to_string(), "minecraft:oak_stairs[facing=east]".into()]);
+        st.blocks = vec![1, 2];
+        st.data_version = 3955;
+        // JAR нет — судим по версии файла
+        assert!(newer_version_warning(root, "1.20.1", &st).unwrap().contains("более новой версии"));
+        fs::create_dir_all(root.join("versions/1.20.1")).unwrap();
+        let mut z = zip::ZipWriter::new(fs::File::create(root.join("versions/1.20.1/1.20.1.jar")).unwrap());
+        for b in ["stone", "oak_stairs", "air", "grass"] {
+            z.start_file(format!("assets/minecraft/blockstates/{b}.json"), zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"{}").unwrap();
+        }
+        z.finish().unwrap();
+        assert_eq!(newer_version_warning(root, "1.20.1", &st), None, "все блоки есть в 1.20.1");
+        // short_grass (1.20.3+) в 1.20.1 ставится как grass — это не «новый блок»
+        st.palette.push("minecraft:short_grass".into());
+        assert_eq!(unknown_vanilla_blocks(root, "1.20.1", &st).unwrap(), Vec::<String>::new());
+        st.palette.pop();
+        st.palette.push("minecraft:copper_bulb[lit=false]".into());
+        st.blocks = vec![1, 3];
+        assert_eq!(unknown_vanilla_blocks(root, "1.20.1", &st).unwrap(), vec!["copper_bulb".to_string()]);
+        let w = newer_version_warning(root, "1.20.1", &st).unwrap();
+        assert_eq!(w, "В постройке блоки новее Minecraft 1.20.1: copper_bulb — игра заменит их воздухом.");
+        st.data_version = 3465;
+        assert_eq!(newer_version_warning(root, "1.20.1", &st), None, "та же версия — молчим");
+    }
+
+    #[test]
+    fn rule_names_come_from_game_russian() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path();
+        let ru = r#"{"gamerule.doDaylightCycle":"Смена дня и ночи","gamerule.doDaylightCycle.description":"x","gamerule.category.mobs":"Мобы","item.minecraft.bread":"Хлеб"}"#;
+        let hash = "0123456789abcdef0123456789abcdef01234567";
+        fs::create_dir_all(root.join("versions/1.20.1")).unwrap();
+        fs::write(root.join("versions/1.20.1/1.20.1.json"), r#"{"assetIndex":{"id":"5"}}"#).unwrap();
+        fs::create_dir_all(root.join("assets/indexes")).unwrap();
+        fs::write(root.join("assets/indexes/5.json"), format!(r#"{{"objects":{{"minecraft/lang/ru_ru.json":{{"hash":"{hash}"}}}}}}"#)).unwrap();
+        fs::create_dir_all(root.join("assets/objects/01")).unwrap();
+        fs::write(root.join("assets/objects/01").join(hash), [b"\xEF\xBB\xBF".as_slice(), ru.as_bytes()].concat()).unwrap();
+        let names = rule_names(root, "1.20.1");
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert_eq!(names["doDaylightCycle"], "Смена дня и ночи");
+        assert!(rule_names(root, "1.21.1").is_empty(), "нет ассетов — пусто, без ошибки");
+        assert!(rule_names(root, "../x").is_empty());
+    }
+
+    #[test]
+    fn spawn_inside_structure_blocks_is_reported() {
+        // столбец 1×6×1: земля y 0..2, дальше «пусто»; постройка на y=64
+        let mut st = Structure::empty(1, 6, 1).unwrap();
+        st.palette.push("minecraft:dirt".into());
+        for y in 0..3 {
+            let i = st.idx(0, y, 0);
+            st.blocks[i] = 1;
+        }
+        let mut c = WorldConfig::default();
+        c.place = [10, 64, 20];
+        c.spawn = [10, 67, 20];
+        assert!(spawn_buried_warning(&c, &st).is_none(), "стоит на земле");
+        c.spawn = [10, 65, 20];
+        let w = spawn_buried_warning(&c, &st).unwrap();
+        assert!(w.contains("y = 67"), "{w}");
+        c.spawn = [10, 66, 20];
+        assert!(spawn_buried_warning(&c, &st).is_some(), "голова в земле — тоже");
+        c.spawn = [30, 60, 20];
+        assert!(spawn_buried_warning(&c, &st).is_none(), "вне постройки не знаем рельеф — поднимет датапак");
+        // поворот: полоса 3×1×1 (земля только у x=0) на 90° по часовой становится 1×1×3, земля — у z=0
+        let mut row = Structure::empty(3, 1, 1).unwrap();
+        row.palette.push("minecraft:dirt".into());
+        row.blocks[0] = 1;
+        c.place = [0, 64, 0];
+        c.rotation = 90;
+        c.spawn = [0, 64, 0];
+        assert!(spawn_buried_warning(&c, &row).is_some());
+        c.spawn = [0, 64, 2];
+        assert!(spawn_buried_warning(&c, &row).is_none());
+    }
+
     #[test]
     fn base64_roundtrip() {
         let data: Vec<u8> = (0..=255).collect();
@@ -1060,7 +1341,15 @@ mod tests {
         let n = prepare(dir, Some("new")).unwrap();
         assert_ne!(n.world, p.world);
         assert!(w.join("region.marker").is_file() && w.join("level.dat.vorda-bak").is_file());
-        assert_eq!(level_name(&w).unwrap(), "Мельница (прежняя версия)");
+        // прежние версии различаются: номер версии карты и дата создания мира
+        let made: Value = util::read_json(&w.join(MARK), 16 * 1024).unwrap().unwrap();
+        let d = made["createdAt"].as_str().unwrap();
+        let date = format!("{}.{}", &d[8..10], &d[5..7]);
+        assert_eq!(level_name(&w).unwrap(), format!("Мельница (версия карты 2 от {date})"));
+        save(dir, r.config.clone()).unwrap();
+        prepare(dir, Some("new")).unwrap();
+        let w2 = dir.join("saves").join(&n.world);
+        assert_eq!(level_name(&w2).unwrap(), format!("Мельница (версия карты 3 от {date})"));
     }
 
     #[test]
@@ -1118,6 +1407,9 @@ mod tests {
             pitch,
             gamemode,
             day_time: 6000,
+            // VORDA_STUDIO_DEMO_SEED — сид (как у агента теста: 20261207), VORDA_STUDIO_DEMO_STRUCTURES=0 — без деревень
+            seed: std::env::var("VORDA_STUDIO_DEMO_SEED").unwrap_or_default(),
+            structures: std::env::var("VORDA_STUDIO_DEMO_STRUCTURES").map(|v| v != "0").unwrap_or(true),
             kit: vec![KitItem { id: "minecraft:lantern".into(), count: 1 }, KitItem { id: "minecraft:bread".into(), count: 8 }],
             ..Default::default()
         };

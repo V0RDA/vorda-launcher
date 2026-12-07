@@ -7,7 +7,8 @@
   import { api, fileBase64 } from './api';
   import PlayerView from './PlayerView.svelte';
   import type { FirstRun, MenuKind, Overview } from './types';
-  import { PRESETS, actionLabel, changedKeys, keyLabel, pagesFromText, pagesToText, shipTitle, validAddress } from './logic';
+  import { PRESETS, changedKeys, pagesFromText, pagesToText, shipTitle, validAddress } from './logic';
+  import { keyAction, keyButton, keyGroup, optionLabel, optionValue, searchList } from './names';
 
   let { slug, o, onchange }: { slug: string; o: Overview; onchange: () => void } = $props();
 
@@ -20,8 +21,30 @@
   let view = $state<'setup' | 'player'>('setup');
 
   const st = $derived(o.firstRun);
-  const keys = $derived(changedKeys(st.authorKeys));
+  const changed = $derived(new Set(changedKeys(st.authorKeys).map(([k]) => k)));
   const conflictKeys = $derived(new Set(st.keyConflicts.map(([k]) => k)));
+  // Поиск: по-русски, по-английски, по id и моду; опечатки и не та раскладка прощаются
+  let keyQuery = $state('');
+  let onlyChanged = $state(true);
+  let optQuery = $state('');
+  let showKeys = $state(12);
+  let showOpts = $state(12);
+  const keyRows = $derived(
+    searchList(
+      st.authorKeys.filter(([k]) => !onlyChanged || keyQuery.trim() || changed.has(k)),
+      keyQuery,
+      ([k, v]) => [keyAction(k, o.names), k.replace(/^key_/, ''), keyButton(v, o.names), keyGroup(k, o.names, o.keyMods)],
+      ([k]) => changed.has(k),
+    ),
+  );
+  const optRows = $derived(
+    searchList(st.authorOptions, optQuery, ([k, v]) => [optionLabel(k, o.names), k, optionValue(k, v, o.names)], ([k]) => k in fr.overrides),
+  );
+
+  function toggleOverride(k: string, v: string, on: boolean) {
+    if (on) fr.overrides[k] = v;
+    else delete fr.overrides[k];
+  }
   const badServer = $derived(fr.servers.find((s) => s.address.trim() && !validAddress(s.address)));
 
   async function save() {
@@ -54,6 +77,15 @@
     }
   }
 
+  async function clearMenu(kind: MenuKind) {
+    try {
+      await api.menuFile(slug, kind, null);
+      onchange();
+    } catch (e) {
+      toasts.error('Не получилось убрать файл', (e as Error).message);
+    }
+  }
+
   function ensureBook() {
     fr.book ??= { title: 'Добро пожаловать', author: o.state.author, pages: [] };
   }
@@ -83,20 +115,65 @@
 
   <section class="card">
     <div class="hd">
+      <h4>Отдельные настройки</h4><span class="grow"></span>
+      <span class="small muted">{Object.keys(fr.overrides).filter((k) => !k.startsWith('key_')).length || 'ничего'} в выпуск</span>
+    </div>
+    {#if st.authorOptions.length === 0}
+      <p class="pad small muted">В твоей игре пока нет файла настроек — запусти сборку один раз.</p>
+    {:else}
+      <div class="pad find">
+        <input class="input" type="search" placeholder="Найти настройку: прорисовка, fov, звук…" bind:value={optQuery} oninput={() => (showOpts = 12)} />
+      </div>
+      <p class="pad small muted hint">Отметь, что взять из твоей игры поверх пресета. Отмеченные — наверху.</p>
+      {#each optRows.slice(0, showOpts) as [k, v] (k)}
+        <label class="line opt">
+          <input type="checkbox" checked={k in fr.overrides} onchange={(e) => toggleOverride(k, v, (e.currentTarget as HTMLInputElement).checked)} />
+          <div><b>{optionLabel(k, o.names)}</b><small class="id">{k}</small></div>
+          <span class="val">{optionValue(k, v, o.names)}</span>
+        </label>
+      {:else}
+        <p class="pad small muted">Ничего не нашлось.</p>
+      {/each}
+      {#if optRows.length > showOpts}<button class="btn sm ghost more" onclick={() => (showOpts += 30)}>Показать ещё {Math.min(30, optRows.length - showOpts)}</button>{/if}
+    {/if}
+  </section>
+
+  <section class="card">
+    <div class="hd">
       <h4>Клавиши</h4><span class="grow"></span>
       <label class="row small"><input type="checkbox" bind:checked={fr.authorKeys} /> Взять мои клавиши</label>
     </div>
-    {#if keys.length === 0}
-      <p class="pad small muted">Ты не менял клавиши — у игроков будут стандартные.</p>
+    {#each st.suggestKeys.filter(([k]) => !(k in fr.overrides)) as [k, v, why] (k)}
+      <div class="line sug">
+        <span class="key">{keyButton(v, o.names)}</span>
+        <div><b>{keyAction(k, o.names)} — назначить новичку?</b><small>{why}</small><small class="id">{k.replace(/^key_/, '')}</small></div>
+        <button class="btn sm" onclick={() => (fr.overrides[k] = v)}>Назначить {keyButton(v, o.names)}</button>
+      </div>
+    {/each}
+    {#if st.authorKeys.length === 0}
+      <p class="pad small muted">В твоей игре пока нет файла настроек — запусти сборку один раз.</p>
     {:else}
-      {#each keys.slice(0, 12) as [k, v] (k)}
+      <div class="pad find row">
+        <input class="input" type="search" placeholder="Найти клавишу: прыжок, квесты, F5…" bind:value={keyQuery} oninput={() => (showKeys = 12)} />
+        <label class="row small nowrap"><input type="checkbox" bind:checked={onlyChanged} /> Только изменённые</label>
+      </div>
+      {#if !keyQuery.trim() && onlyChanged && changed.size === 0}
+        <p class="pad small muted">Ты не менял клавиши — у игроков будут стандартные.</p>
+      {/if}
+      {#each keyRows.slice(0, showKeys) as [k, v] (k)}
         <div class="line">
-          <span class="key">{keyLabel(v)}</span>
-          <div><b>{actionLabel(k)}</b>{#if conflictKeys.has(v)}<small>На этой клавише ещё одно действие — игроки запутаются</small>{/if}</div>
-          {#if conflictKeys.has(v)}<span class="tag warn">конфликт</span>{:else}<span class="tag">{fr.authorKeys ? 'уйдёт в выпуск' : 'только у тебя'}</span>{/if}
+          <span class="key">{keyButton(v, o.names)}</span>
+          <div>
+            <b>{keyAction(k, o.names)}</b>
+            <small>{keyGroup(k, o.names, o.keyMods)}{#if conflictKeys.has(v)} · на этой клавише ещё одно действие — игроки запутаются{/if}</small>
+            <small class="id">{k.replace(/^key_/, '')}</small>
+          </div>
+          {#if conflictKeys.has(v)}<span class="tag warn">конфликт</span>{:else if k in fr.overrides}<span class="tag ok">уйдёт в выпуск: {keyButton(fr.overrides[k], o.names)}</span>{:else if changed.has(k)}<span class="tag">{fr.authorKeys ? 'уйдёт в выпуск' : 'только у тебя'}</span>{:else}<span class="small muted">как обычно</span>{/if}
         </div>
+      {:else}
+        {#if keyQuery.trim()}<p class="pad small muted">Ничего не нашлось.</p>{/if}
       {/each}
-      {#if keys.length > 12}<p class="pad small muted">и ещё {keys.length - 12}</p>{/if}
+      {#if keyRows.length > showKeys}<button class="btn sm ghost more" onclick={() => (showKeys += 30)}>Показать ещё {Math.min(30, keyRows.length - showKeys)}</button>{/if}
     {/if}
   </section>
 
@@ -124,10 +201,19 @@
     </div>
     <div class="line">
       <span class="ico" class:ok={st.logo}><Icon name="texture" size={14} /></span>
-      <div><b>Логотип</b><small>PNG вместо надписи Minecraft. Раскладка картинки разная в разных версиях игры — проверь в пробном запуске</small></div>
+      <div><b>Логотип</b><small>PNG шире, чем выше, от 64 до 4096 точек, до 4 МБ — вместо надписи Minecraft. Раскладка картинки разная в разных версиях игры — проверь в пробном запуске</small></div>
       <div class="row">
+        {#if st.logo}<button class="btn sm ghost" aria-label="Убрать логотип" onclick={() => clearMenu('logo')}><Icon name="x" size={14} /></button>{/if}
         <label class="btn sm ghost">Файл<input type="file" accept="image/png" hidden onchange={(e) => pickMenu('logo', (e.currentTarget as HTMLInputElement).files?.[0])} /></label>
         <label class="row small"><input type="checkbox" bind:checked={fr.menu.logo} /> В выпуск</label>
+      </div>
+    </div>
+    <div class="line">
+      <span class="ico" class:ok={st.icon}><Icon name="image" size={14} /></span>
+      <div><b>Иконка сборки</b><small>Квадратный PNG от 64 до 1024 точек, до 1 МБ. Ляжет рядом с архивом выпуска и станет значком ресурспака меню</small></div>
+      <div class="row">
+        {#if st.icon}<button class="btn sm ghost" aria-label="Убрать иконку" onclick={() => clearMenu('icon')}><Icon name="x" size={14} /></button>{/if}
+        <label class="btn sm ghost">{st.icon ? 'Заменить' : 'Файл'}<input type="file" accept="image/png" hidden onchange={(e) => pickMenu('icon', (e.currentTarget as HTMLInputElement).files?.[0])} /></label>
       </div>
     </div>
     <p class="pad small muted">Панорама, музыка и логотип работают без модов — ресурспаком, который включится у игрока сам. {st.menuMod ? `Кнопки и картинку на фоне настраивай в ${st.menuMod} прямо в игре — его настройки уйдут в выпуск вместе с config/.` : 'Кнопки меню, картинка вместо панорамы и видео — только с модом FancyMenu.'}</p>
@@ -155,6 +241,12 @@
       </div>
       <textarea class="input" placeholder={'Текст первой страницы\n---\nВторая страница'} bind:value={bookText}></textarea>
       <p class="small muted">Страницы разделяй строкой из трёх дефисов: ---</p>
+      <div class="row">
+        <span class="ico" class:ok={st.bookIcon}><Icon name="quest" size={14} /></span>
+        <span class="small grow">{st.bookIcon ? 'Своя иконка книги выбрана — у игрока книга будет с ней' : 'Иконка книги — обычная. Своя: квадратный PNG 16, 32, 64 или 128 точек, до 256 КБ'}</span>
+        {#if st.bookIcon}<button class="btn sm ghost" aria-label="Убрать иконку книги" onclick={() => clearMenu('book_icon')}><Icon name="x" size={14} /></button>{/if}
+        <label class="btn sm ghost">{st.bookIcon ? 'Заменить' : 'Иконка'}<input type="file" accept="image/png" hidden onchange={(e) => pickMenu('book_icon', (e.currentTarget as HTMLInputElement).files?.[0])} /></label>
+      </div>
     </div>
   </section>
 
@@ -189,6 +281,38 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+  }
+  .find {
+    padding-bottom: 6px;
+  }
+  .find .input {
+    flex: 1;
+    min-width: 0;
+  }
+  .hint {
+    padding-top: 0;
+    padding-bottom: 4px;
+  }
+  .nowrap {
+    white-space: nowrap;
+  }
+  .opt {
+    cursor: pointer;
+  }
+  .sug {
+    background: var(--fill);
+  }
+  .val {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  small.id {
+    color: var(--ink-4);
+    font-family: var(--f-mono);
+    font-size: 11px;
+  }
+  .more {
+    margin: 4px 12px 10px;
   }
   .notes p {
     display: flex;

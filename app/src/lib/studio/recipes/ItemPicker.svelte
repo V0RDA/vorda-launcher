@@ -1,8 +1,10 @@
 <script lang="ts">
-  // Студия: recipes — выбор предмета: поиск по названию и id, фильтр по моду, сетка иконок из модов сборки. Теги — «любой из…».
+  // Студия: recipes — выбор предмета: поиск по русскому и английскому названию, id, моду (с опечатками и в другой
+  // раскладке), фильтр по моду, сетка иконок из модов сборки, недавние наверху. Теги — «любой из…».
   import Icon from '$lib/icons/Icon.svelte';
   import { useCtx } from './ctx.svelte';
   import ItemIcon from './ItemIcon.svelte';
+  import { recentFirst, recentItems, rememberItem } from './recent';
   import type { ItemRow } from './types';
 
   let {
@@ -21,6 +23,13 @@
   let hover = $state<string | null>(null);
   let input: HTMLInputElement | undefined = $state();
   let seq = 0;
+  let recent = $state<string[]>(recentItems(c.slug));
+  const recentShown = $derived(text.trim() || mod ? [] : recent.filter((id) => tags || !id.startsWith('#')).slice(0, 12));
+
+  function pick(id: string) {
+    recent = rememberItem(c.slug, id);
+    onpick(id);
+  }
 
   async function search() {
     const my = ++seq;
@@ -28,9 +37,10 @@
     try {
       const p = await c.query<ItemRow>({ what: 'items', text, filter: mod, limit: 144 });
       if (my !== seq) return;
-      rows = tags ? p.rows : p.rows.filter((r) => !r.id.startsWith('#'));
+      const list = tags ? p.rows : p.rows.filter((r) => !r.id.startsWith('#'));
+      rows = text.trim() ? recentFirst(list, (r) => r.id, recent) : list;
       total = p.total;
-      void c.need(rows.flatMap((r) => (r.id.startsWith('#') ? r.items.slice(0, 1) : [r.id])));
+      c.need(recent);
     } catch {
       rows = [];
     } finally {
@@ -51,7 +61,7 @@
 
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape') onclose();
-    if (e.key === 'Enter' && rows[0]) onpick(rows[0].id);
+    if (e.key === 'Enter' && rows[0]) pick(rows[0].id);
   }
 </script>
 
@@ -66,7 +76,7 @@
     </div>
     <div class="search">
       <Icon name="search" size={15} />
-      <input bind:this={input} class="input" bind:value={text} onkeydown={key} placeholder={tags ? 'Название, id или #тег' : 'Название или id'} />
+      <input bind:this={input} class="input" bind:value={text} onkeydown={key} placeholder={tags ? 'Название по-русски или по-английски, id, мод, #тег' : 'Название по-русски или по-английски, id, мод'} />
     </div>
     <div class="mods">
       <button class="chip" class:on={!mod} onclick={() => (mod = '')}>Все</button>
@@ -74,11 +84,21 @@
         <button class="chip" class:on={mod === id} onclick={() => (mod = id)}>{name}</button>
       {/each}
     </div>
+    {#if recentShown.length}
+      <div class="recent">
+        <span class="lbl">Недавние</span>
+        {#each recentShown as id (id)}
+          <button class="cell" class:tagcell={id.startsWith('#')} onclick={() => pick(id)} onmouseenter={() => (hover = id)} onfocus={() => (hover = id)}>
+            <ItemIcon {id} size={28} />
+          </button>
+        {/each}
+      </div>
+    {/if}
     <div class="grid" class:busy>
       {#each rows as r (r.id)}
-        <button class="cell" class:tagcell={r.id.startsWith('#')} onclick={() => onpick(r.id)} onmouseenter={() => (hover = r.id)} onfocus={() => (hover = r.id)}>
+        <button class="cell" class:tagcell={r.id.startsWith('#')} onclick={() => pick(r.id)} onmouseenter={() => (hover = r.id)} onfocus={() => (hover = r.id)}>
           {#if r.id.startsWith('#')}
-            <ItemIcon id={r.items[0] ?? r.id} size={28} />
+            <ItemIcon id={r.id} size={28} />
             <i>#{r.tagSize}</i>
           {:else}
             <ItemIcon id={r.id} size={32} />
@@ -147,6 +167,28 @@
   }
   .mods .chip {
     flex: none;
+  }
+  .recent {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 16px;
+    border-top: 1px solid var(--line);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .recent .lbl {
+    flex: none;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    margin-right: 6px;
+  }
+  .recent .cell {
+    flex: none;
+    width: 40px;
   }
   .grid {
     flex: 1;

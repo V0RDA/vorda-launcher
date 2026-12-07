@@ -55,7 +55,7 @@
     <div class="hd">
       <h3>Мобы</h3>
       <span class="grow"></span>
-      <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Зомби, cow…" /></div>
+      <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Зомби, cow, мод…" /></div>
     </div>
     <div class="cats">
       {#each Object.entries(SPAWN_CATEGORIES) as [k, t] (k)}
@@ -71,7 +71,7 @@
       <div class="row" class:off={n.off} class:edited={n.edited}>
         <ItemIcon id={`${s.entity}_spawn_egg`} size={28} />
         <div class="nm">
-          <b>{c.name(s.entity)}</b>
+          <b>{c.title('entity', s.entity)}</b>
           <small>{s.biomes} {s.biomes === 1 ? 'биом' : 'биомов'}{s.weightMin !== s.weightMax ? ` · вес от ${s.weightMin} до ${s.weightMax}` : ''}{s.rules.some((r) => r.fileKind === 'modifier') ? ' · есть правила модов' : ''}</small>
         </div>
         <div class="w">

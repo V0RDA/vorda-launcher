@@ -674,3 +674,114 @@ fn real_books_from_env() {
     }
     assert!(n > 0);
 }
+
+// ------------------------------------------------------------------ новые виды задач и свои картинки (07.12)
+
+/// Первый квест первой главы: правка через замыкание, запись, перечитанный квест.
+fn edit_first_quest(name: &str, f: impl FnOnce(&mut Node)) -> Result<(PathBuf, Node, String), String> {
+    let dir = scratch(name);
+    let mut b = Book::load(&dir).unwrap();
+    let mut m = b.model("en_us");
+    let id;
+    {
+        let mut chs = m.get_mut("chapters").unwrap().items_mut();
+        let mut qs = chs[0].get_mut("quests").unwrap().items_mut();
+        id = qs[0].str_at("id").unwrap().to_string();
+        f(&mut qs[0]);
+    }
+    let plan = b.apply(&m)?;
+    book::write_plan(&dir, &b.base, &plan).unwrap();
+    let m2 = Book::load(&dir).unwrap().model("en_us");
+    let q = find(&m2, &id).unwrap().clone();
+    let text = plan.writes.iter().filter_map(|w| w.1.clone()).collect::<Vec<_>>().join("\n");
+    Ok((dir, q, text))
+}
+
+#[test]
+fn writes_observation_location_and_stat_tasks() {
+    let (dir, q, text) = edit_first_quest("atm9-1.20", |q| {
+        let tasks = q.get_mut("tasks").unwrap();
+        tasks.push(json::parse(r#"{"id":"new:o","type":"observation","target":"create:mechanical_press","observe":0,"timer":40,"count":1,"title":""}"#).unwrap());
+        tasks.push(json::parse(r#"{"id":"new:l","type":"location","target":"minecraft:the_nether","pos":[10,64,-5],"size":[8,4,8],"ignoreDim":false,"count":1,"title":""}"#).unwrap());
+        tasks.push(json::parse(r#"{"id":"new:s","type":"stat","target":"minecraft:walk_one_cm","count":100000,"title":""}"#).unwrap());
+    })
+    .unwrap();
+    let t = text.replace("\r\n", "\n");
+    assert!(t.contains("type: \"observation\"") && t.contains("to_observe: \"create:mechanical_press\"") && t.contains("observe_type: 0") && t.contains("timer: 40L"), "{t}");
+    assert!(t.contains("position: [I;10,64,-5]") && t.contains("size: [I;8,4,8]") && t.contains("dimension: \"minecraft:the_nether\""), "{t}");
+    assert!(t.contains("stat: \"minecraft:walk_one_cm\"") && t.contains("value: 100000"), "{t}");
+    let by = |ty: &str| q.list_at("tasks").into_iter().find(|t| t.str_at("type") == Some(ty)).unwrap().clone();
+    let o = by("observation");
+    assert_eq!((o.str_at("target"), o.i64_at("timer"), o.bool_at("known")), (Some("create:mechanical_press"), Some(40), Some(true)));
+    let l = by("location");
+    assert_eq!(l.list_at("pos").iter().map(|v| v.as_i64().unwrap()).collect::<Vec<_>>(), [10, 64, -5]);
+    assert_eq!(l.str_at("target"), Some("minecraft:the_nether"));
+    assert_eq!(by("stat").i64_at("count"), Some(100000));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn custom_picture_icons() {
+    let tex = "vorda_studio:textures/icons/melnik_0a1b2c3d.png";
+    let (dir, q, text) = edit_first_quest("atm9-1.20", |q| {
+        q.set("icon", json::parse(&format!(r#"{{"id":"ftbquests:custom_icon","count":1,"texture":"{tex}"}}"#)).unwrap());
+    })
+    .unwrap();
+    assert!(text.contains("id: \"ftbquests:custom_icon\"") && text.contains(&format!("tag: {{ Icon: \"{tex}\" }}")), "{text}");
+    assert_eq!(q.get("icon").unwrap().str_at("texture"), Some(tex));
+    // та же картинка второй раз — без записи
+    let mut b = Book::load(&dir).unwrap();
+    let m = json::parse(&json::write(&b.model("en_us"))).unwrap();
+    assert!(b.apply(&m).unwrap().writes.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+    // 1.21: FTB хранит иначе — честный отказ
+    let e = edit_first_quest("atm10-1.21", |q| {
+        q.set("icon", json::parse(&format!(r#"{{"id":"ftbquests:custom_icon","count":1,"texture":"{tex}"}}"#)).unwrap());
+    })
+    .err()
+    .unwrap();
+    assert!(e.contains("1.20.4"), "{e}");
+}
+
+/// Правка книги из модели целиком: подзаголовок и название главы, название книги, квест без названия.
+fn edit_book(name: &str, f: impl FnOnce(&mut Node)) -> (PathBuf, book::Plan, Node) {
+    let dir = scratch(name);
+    let mut b = Book::load(&dir).unwrap();
+    let mut m = b.model("en_us");
+    f(&mut m);
+    let plan = b.apply(&m).unwrap();
+    book::write_plan(&dir, &b.base, &plan).unwrap();
+    let m2 = Book::load(&dir).unwrap().model("en_us");
+    (dir, plan, m2)
+}
+
+fn chapter_texts(m: &mut Node) {
+    m.set("title", Node::str("Моя книга"));
+    let mut chs = m.get_mut("chapters").unwrap().items_mut();
+    chs[0].set("title", Node::str("Ферма и огород"));
+    chs[0].set("subtitle", Node::list(vec![Node::str("Всё о еде")]));
+    let mut qs = chs[0].get_mut("quests").unwrap().items_mut();
+    qs[0].set("title", Node::str(""));
+    qs[0].set("label", Node::str("2× Хлеб"));
+    let x = qs[0].f64_at("x").unwrap_or(0.0) + 1.0;
+    qs[0].set("x", json::num(x));
+}
+
+#[test]
+fn chapter_subtitle_book_title_and_summary() {
+    for name in ["atm9-1.20", "atm10-1.21"] {
+        let (dir, plan, m2) = edit_book(name, chapter_texts);
+        let ch = &m2.list_at("chapters")[0];
+        assert_eq!(ch.strings_at("subtitle").unwrap_or_default(), ["Всё о еде"], "{name}: подзаголовок главы сохранился");
+        assert_eq!(ch.str_at("title"), Some("Ферма и огород"));
+        assert_eq!(m2.str_at("title"), Some("Моя книга"), "{name}: название книги");
+        let c = plan.changes.join("\n");
+        assert!(c.contains("переименована в «Ферма и огород»") || c.contains("Глава названа «Ферма и огород»"), "{name}: {c}");
+        assert!(c.contains("Название книги: «Моя книга»") && c.contains("Квест «2× Хлеб» изменён"), "{name}: {c}");
+        // второй раз то же самое — ничего не пишется
+        let mut b = Book::load(&dir).unwrap();
+        let again = b.apply(&b.model("en_us")).unwrap();
+        assert!(again.writes.is_empty() && again.changes.is_empty(), "{name}: {:?} {:?}", again.changes, again.writes.iter().map(|w| &w.0).collect::<Vec<_>>());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

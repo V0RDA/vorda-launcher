@@ -6,9 +6,11 @@ export interface ItemRef {
   count: number;
   /** У предмета есть NBT/компоненты — ядро их сохранит, если предмет не меняли */
   nbt?: boolean;
+  /** Своя картинка: текстура `vorda_studio:textures/icons/….png` (предмет ftbquests:custom_icon) */
+  texture?: string;
 }
 
-export type TaskType = 'item' | 'kill' | 'advancement' | 'dimension' | 'checkmark' | 'structure' | 'biome' | 'xp' | string;
+export type TaskType = 'item' | 'kill' | 'advancement' | 'dimension' | 'checkmark' | 'structure' | 'biome' | 'xp' | 'observation' | 'location' | 'stat' | string;
 export type RewardType = 'item' | 'xp' | 'xp_levels' | 'command' | 'random' | 'loot' | 'choice' | 'all_table' | string;
 
 export interface Task {
@@ -25,6 +27,13 @@ export interface Task {
   title: string;
   /** 1.12: ещё столько предметов в задаче — Студия меняет только первый */
   more?: number;
+  /** observation: 0 — блок, 1 — тег блоков, 5 — существо; timer — сколько тиков смотреть */
+  observe?: number;
+  timer?: number;
+  /** location: угол области и её размер (x, y, z), измерение — в target */
+  pos?: number[];
+  size?: number[];
+  ignoreDim?: boolean;
 }
 
 export interface Reward {
@@ -52,6 +61,8 @@ export interface Quest {
   /** Как название покажет игра (если в книге ключ перевода `{…}`) */
   shown?: string | null;
   subtitle: string;
+  /** только при сохранении: как квест подписан в интерфейсе — для сводки «Квест «…» изменён» */
+  label?: string;
   description: string[];
   deps: string[];
   icon: ItemRef | null;
@@ -140,7 +151,7 @@ export interface Advancement {
   parent: string;
   title: string;
   description: string;
-  icon: { id: string; count?: number } | null;
+  icon: { id: string; count?: number; texture?: string } | null;
   frame: AdvFrame;
   hidden?: boolean;
   toast?: boolean;
@@ -158,7 +169,7 @@ export interface AdvTab {
   id: string;
   title: string;
   description: string;
-  icon: { id: string; count?: number } | null;
+  icon: { id: string; count?: number; texture?: string } | null;
   background: string;
   criteria?: AdvCriterion[];
   advs: Advancement[];
@@ -243,15 +254,39 @@ export const SHAPE_NAMES: Record<string, string> = {
 };
 
 export const TASK_NAMES: Record<string, string> = {
-  item: 'Принести предмет',
+  item: 'Предмет',
   kill: 'Убить',
-  advancement: 'Достижение',
+  advancement: 'Получить достижение',
   dimension: 'Попасть в измерение',
   checkmark: 'Галочка',
-  structure: 'Найти структуру',
-  biome: 'Найти биом',
+  structure: 'Найти постройку',
+  biome: 'Побывать в биоме',
   xp: 'Набрать опыт',
+  observation: 'Построить или поставить механизм',
+  location: 'Дойти до места',
+  stat: 'Статистика',
+  // задачи FTB, которые Студия показывает, но не правит
+  fluid: 'Жидкость',
+  forge_energy: 'Энергия (FE)',
+  energy: 'Энергия',
+  tr_energy: 'Энергия (Tech Reborn)',
+  gamestage: 'Стадия игры',
+  custom: 'Своя проверка (скрипт)',
 };
+
+/** Виды задач для «+ Задача»: что делает игрок, пример. */
+export const TASK_KINDS: { type: string; name: string; hint: string; example: string }[] = [
+  { type: 'item', name: 'Предмет', hint: 'Принести или собрать предметы — можно не забирать их у игрока.', example: '16 пшеницы' },
+  { type: 'kill', name: 'Убить', hint: 'Победить мобов из списка сборки.', example: '10 зомби' },
+  { type: 'observation', name: 'Построить или поставить механизм', hint: 'Игрок смотрит на поставленный блок — так засчитывается постройка.', example: 'Механический пресс Create' },
+  { type: 'advancement', name: 'Получить достижение', hint: 'Засчитывается, когда игрок получил достижение игры, мода или своё.', example: '«Каменный век»' },
+  { type: 'structure', name: 'Найти постройку', hint: 'Зайти внутрь постройки мира.', example: 'Деревня, крепость Незера' },
+  { type: 'biome', name: 'Побывать в биоме', hint: 'Оказаться в биоме или любом из группы.', example: 'Любые джунгли' },
+  { type: 'dimension', name: 'Попасть в измерение', hint: 'Перейти в другое измерение.', example: 'Незер' },
+  { type: 'location', name: 'Дойти до места', hint: 'Прийти в область с координатами.', example: 'Спавн: 0 64 0, 16×8×16' },
+  { type: 'stat', name: 'Статистика', hint: 'Счётчик игры: пройти, прыгнуть, поймать рыбу.', example: 'Пройти 1000 м' },
+  { type: 'checkmark', name: 'Галочка', hint: 'Игрок сам отмечает, что прочитал или сделал.', example: '«Прочитал правила»' },
+];
 
 export const REWARD_NAMES: Record<string, string> = {
   item: 'Предмет',
@@ -262,4 +297,46 @@ export const REWARD_NAMES: Record<string, string> = {
   loot: 'Сундук из таблицы',
   choice: 'Выбор из таблицы',
   all_table: 'Всё из таблицы',
+  advancement: 'Достижение',
+  toast: 'Сообщение',
+  custom: 'Своя награда (скрипт)',
+  gamestage: 'Стадия игры',
+  stage: 'Стадия игры',
 };
+
+// ---------- справочник сборки (studio_quests_registry) ----------
+
+export interface RegEntry {
+  id: string;
+  /** по-русски, иначе по-английски */
+  name: string;
+  en: string;
+  /** пространство имён — мод */
+  mod: string;
+  /** предмет-иконка (яйцо призыва, иконка достижения) */
+  icon?: string;
+  desc?: string;
+  /** вкладка достижения */
+  tab?: string;
+  frame?: string;
+  criteria?: string[];
+  tag?: boolean;
+  /** статистика: cm | ticks | '' */
+  unit?: string;
+}
+
+export interface Registry {
+  version: number;
+  /** [id, русское, английское] */
+  items: [string, string, string][];
+  entities: RegEntry[];
+  advancements: RegEntry[];
+  biomes: RegEntry[];
+  structures: RegEntry[];
+  dimensions: RegEntry[];
+  stats: RegEntry[];
+  /** пространство имён → название мода */
+  mods: Record<string, string>;
+}
+
+export type RegKind = 'entities' | 'advancements' | 'biomes' | 'structures' | 'dimensions' | 'stats';

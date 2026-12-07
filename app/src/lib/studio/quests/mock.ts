@@ -1,6 +1,6 @@
 // Студия: quests — мок для браузерного превью (скриншоты владельцу): Forge 1.20.1, книга с тремя главами,
 // одна с проблемами (предмет из отсутствующего мода, квест без награды). Сохранение и откат живут в памяти.
-import type { AdvModel, AdvSaveResult, Book, Chapter, DraftOptions, ItemPage, LoadResult, Quest, SaveResult } from './types';
+import type { AdvModel, AdvSaveResult, Book, Chapter, DraftOptions, ItemPage, LoadResult, Quest, RegEntry, Registry, SaveResult } from './types';
 
 const ITEMS: [string, string][] = [
   ['minecraft:oak_log', 'Дубовое бревно'],
@@ -37,6 +37,50 @@ const ITEMS: [string, string][] = [
   ['ae2:me_controller', 'МЭ-контроллер'],
 ];
 const NAMES: Record<string, string> = Object.fromEntries(ITEMS);
+const EN: Record<string, string> = {
+  'minecraft:oak_log': 'Oak Log', 'minecraft:iron_ingot': 'Iron Ingot', 'minecraft:iron_pickaxe': 'Iron Pickaxe', 'minecraft:diamond': 'Diamond',
+  'minecraft:bread': 'Bread', 'create:mechanical_press': 'Mechanical Press', 'create:shaft': 'Shaft', 'create:cogwheel': 'Cogwheel',
+};
+
+const e = (id: string, name: string, en: string, extra: Partial<RegEntry> = {}): RegEntry => ({ id, name, en, mod: id.replace(/^#/, '').split(':')[0], ...extra });
+const REGISTRY: Registry = {
+  version: 1,
+  items: ITEMS.map(([id, ru]) => [id, ru, EN[id] ?? '']),
+  entities: [
+    e('minecraft:zombie', 'Зомби', 'Zombie', { icon: 'minecraft:zombie_spawn_egg' }),
+    e('minecraft:skeleton', 'Скелет', 'Skeleton', { icon: 'minecraft:skeleton_spawn_egg' }),
+    e('minecraft:creeper', 'Крипер', 'Creeper', { icon: 'minecraft:creeper_spawn_egg' }),
+    e('minecraft:spider', 'Паук', 'Spider', { icon: 'minecraft:spider_spawn_egg' }),
+    e('minecraft:enderman', 'Эндермен', 'Enderman', { icon: 'minecraft:enderman_spawn_egg' }),
+    e('minecraft:blaze', 'Всполох', 'Blaze', { icon: 'minecraft:blaze_spawn_egg' }),
+    e('minecraft:wither_skeleton', 'Визер-скелет', 'Wither Skeleton', { icon: 'minecraft:wither_skeleton_spawn_egg' }),
+    e('minecraft:ender_dragon', 'Эндер-дракон', 'Ender Dragon', { icon: 'minecraft:dragon_head' }),
+    e('minecraft:cow', 'Корова', 'Cow', { icon: 'minecraft:cow_spawn_egg' }),
+  ],
+  advancements: [
+    e('minecraft:story/root', 'Minecraft', 'Minecraft', { icon: 'minecraft:grass_block', tab: 'Minecraft', desc: 'Сердце и история игры', criteria: ['crafting_table'] }),
+    e('minecraft:story/mine_stone', 'Каменный век', 'Stone Age', { icon: 'minecraft:wooden_pickaxe', tab: 'Minecraft', desc: 'Добудьте камень новой киркой', criteria: ['get_stone'] }),
+    e('minecraft:story/smelt_iron', 'Куй железо', 'Acquire Hardware', { icon: 'minecraft:iron_ingot', tab: 'Minecraft', desc: 'Выплавьте железный слиток', criteria: ['iron'] }),
+    e('minecraft:nether/root', 'Незер', 'Nether', { icon: 'minecraft:red_nether_bricks', tab: 'Незер', desc: 'Возьмите с собой летнюю одежду', criteria: ['entered_nether'] }),
+    e('create:andesite_alloy', 'Андезитовый сплав', 'Andesite Alloy', { icon: 'create:andesite_alloy', tab: 'Create', desc: 'Главный материал Create', criteria: ['0'] }),
+  ],
+  biomes: [
+    e('minecraft:plains', 'Равнины', 'Plains'), e('minecraft:jungle', 'Джунгли', 'Jungle'), e('minecraft:desert', 'Пустыня', 'Desert'),
+    e('#minecraft:is_forest', 'Любой лес', 'Is Forest', { tag: true }),
+  ],
+  structures: [
+    e('minecraft:village_plains', 'Деревня (равнины)', 'Village Plains'), e('minecraft:fortress', 'Крепость Незера', 'Fortress'),
+    e('minecraft:mineshaft', 'Заброшенная шахта', 'Mineshaft'), e('minecraft:stronghold', 'Крепость с порталом в Энд', 'Stronghold'),
+  ],
+  dimensions: [e('minecraft:overworld', 'Верхний мир', 'Overworld'), e('minecraft:the_nether', 'Незер', 'The Nether'), e('minecraft:the_end', 'Энд', 'The End')],
+  stats: [
+    e('minecraft:walk_one_cm', 'Преодолено пешком', 'Distance Walked', { unit: 'cm' }),
+    e('minecraft:jump', 'Прыжков', 'Jumps', { unit: '' }),
+    e('minecraft:fish_caught', 'Поймано рыбы', 'Fish Caught', { unit: '' }),
+    e('minecraft:play_time', 'Проведено в игре', 'Time Played', { unit: 'ticks' }),
+  ],
+  mods: { minecraft: 'Minecraft', create: 'Create', mekanism: 'Mekanism', ae2: 'Applied Energistics 2' },
+};
 
 let n = 0;
 const hex = () => (0x6d6e07564d8f0000n + BigInt(++n)).toString(16).toUpperCase().padStart(16, '0');
@@ -168,6 +212,7 @@ export function createMock() {
   let saved = clone(book);
   let adv = advSeed();
   let undo: { book: Book; adv: AdvModel } | null = null;
+  const uploads: Record<string, string> = {};
   const wait = (ms = 220) => new Promise((r) => setTimeout(r, ms));
   let next = 0;
   const realId = () => (0x3a000000000000n + BigInt(++next)).toString(16).toUpperCase().padStart(16, '0');
@@ -237,8 +282,22 @@ export function createMock() {
     async names(_slug: string, ids: string[]): Promise<Record<string, string>> {
       return Object.fromEntries(ids.filter((i) => NAMES[i]).map((i) => [i, NAMES[i]]));
     },
-    async icons(_slug: string, _ids: string[]): Promise<Record<string, string>> {
-      return {};
+    async icons(_slug: string, ids: string[]): Promise<Record<string, string>> {
+      await wait(200);
+      return Object.fromEntries(ids.filter((i) => uploads[i]).map((i) => [i, uploads[i]]));
+    },
+    async registry(_slug: string): Promise<Registry> {
+      await wait(250);
+      return REGISTRY;
+    },
+    async iconPut(_slug: string, title: string, png: Uint8Array): Promise<{ texture: string; place: string }> {
+      await wait(150);
+      const name = title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24) || 'icon';
+      const texture = `vorda_studio:textures/icons/${name}_${png.length.toString(16)}.png`;
+      let bin = '';
+      png.forEach((b) => (bin += String.fromCharCode(b)));
+      uploads[texture] = `data:image/png;base64,${btoa(bin)}`;
+      return { texture, place: 'kubejs/assets' };
     },
     async draft(_slug: string, o: DraftOptions): Promise<Chapter> {
       await wait(500);

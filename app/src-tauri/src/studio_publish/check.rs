@@ -64,16 +64,20 @@ pub fn release_findings(dir: &Path, inv: &Inventory, disabled: usize) -> Vec<Fin
     if !big.is_empty() {
         out.push(f("info", "big", "Тяжёлые моды", "Игроки будут дольше скачивать сборку. Проверь, все ли нужны.".into(), big, "mods"));
     }
-    let (mut closed, mut unknown) = (Vec::new(), Vec::new());
+    let (mut closed, mut unknown, mut cf_only) = (Vec::new(), Vec::new(), Vec::new());
     for m in &inv.mods {
         if super::inventory::ours(&m.file) || super::export::is_optifine(&m.file) {
             continue;
         }
         match super::license::classify(super::license::read(&dir.join("mods").join(&m.file)).as_deref()) {
+            super::license::Class::Closed if curseforge_only(m) => cf_only.push(m.name.clone()),
             super::license::Class::Closed => closed.push(m.name.clone()),
             super::license::Class::Unknown => unknown.push(m.name.clone()),
             super::license::Class::Open => {}
         }
+    }
+    if !cf_only.is_empty() {
+        out.push(f("warning", "curseforge-only", "На Modrinth эту сборку не выпустить", "Эти моды есть только на CurseForge, а лицензия запрещает класть их в архив. Выпускай для CurseForge — там они пойдут ссылками. Для Modrinth их пришлось бы убрать или заменить.".into(), cf_only, "export"));
     }
     if !closed.is_empty() {
         out.push(f("info", "license-closed", "Моды с закрытой лицензией", "Для Modrinth и CurseForge они пойдут только ссылкой на площадку. Если файла там нет — выпустить его внутри архива нельзя. Подробно — в «Экспорт».".into(), closed, "export"));
@@ -88,6 +92,14 @@ pub fn release_findings(dir: &Path, inv: &Inventory, disabled: usize) -> Vec<Fin
         out.push(f("info", "skipped", "Не все файлы попадут в выпуск", "Слишком большие, ссылки на другие папки или нечитаемые.".into(), inv.skipped.iter().take(20).cloned().collect(), "none"));
     }
     out
+}
+
+/// Моды, которых заведомо нет на Modrinth: FTB (Quests, Library, Teams, Chunks, Ultimine…) выкладывает их только на
+/// CurseForge, лицензия закрытая. Проверено на двух сборках 07.12 (docs/reports/studio-test, пункт 9).
+pub fn curseforge_only(m: &super::inventory::ModEntry) -> bool {
+    let id = m.mod_id.as_deref().unwrap_or("").to_ascii_lowercase();
+    let file = m.file.to_ascii_lowercase();
+    id.starts_with("ftb") || file.starts_with("ftb-") || file.starts_with("ftb_")
 }
 
 pub fn verdict(findings: &[Finding]) -> &'static str {
@@ -248,6 +260,14 @@ mod tests {
         let t = trial_from_files(dir.path(), 0, &inv, "2.0.24").unwrap();
         assert!(t.reached_menu && !t.crashed && t.seconds_to_menu == Some(30));
         assert!(trial_from_files(dir.path(), crate::util::time_ms() + 60_000, &inv, "2.0.24").is_err());
+    }
+
+    #[test]
+    fn ftb_is_curseforge_only() {
+        let m = |id: &str, file: &str| super::super::inventory::ModEntry { file: file.into(), name: id.into(), mod_id: Some(id.into()), ..Default::default() };
+        assert!(curseforge_only(&m("ftbquests", "ftb-quests-fabric-2001.4.22.jar")));
+        assert!(curseforge_only(&m("ftblibrary", "ftb-library-fabric-2001.2.13.jar")));
+        assert!(!curseforge_only(&m("jade", "Jade-1.20.1-fabric-11.13.3.jar")));
     }
 
     #[test]

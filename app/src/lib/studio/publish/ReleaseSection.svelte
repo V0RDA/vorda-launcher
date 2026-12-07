@@ -7,11 +7,13 @@
   import { api } from './api';
   import type { Overview, PageDraft, Plan, Target } from './types';
   import { bytes, foundText, licenseText, planGroups } from './logic';
+  import { searchList } from './names';
   import { loadCatalogCard } from './flag';
 
-  let { slug, o, locked }: { slug: string; o: Overview; locked: boolean } = $props();
+  // cfOnly — моды только с CurseForge (FTB и т. п., из диагностики): с ними .mrpack для Modrinth не выпустить
+  let { slug, o, locked, cfOnly = [] }: { slug: string; o: Overview; locked: boolean; cfOnly?: string[] } = $props();
 
-  let target = $state<Target>('modrinth');
+  let target = $state<Target>(untrack(() => (cfOnly.length ? 'curseforge' : 'modrinth')));
   let plan = $state<Plan | null>(null);
   let planBusy = $state(false);
   let busy = $state<string | null>(null);
@@ -20,7 +22,13 @@
   let description = $state(untrack(() => o.state.description));
   let author = $state(untrack(() => o.state.author));
 
-  const groups = $derived(plan ? planGroups(plan) : []);
+  let query = $state('');
+  // Поиск по модам: название, файл, id, лицензия, где нашёлся — с опечатками
+  const groups = $derived(
+    (plan ? planGroups(plan) : [])
+      .map((g) => ({ ...g, files: searchList(g.files, query, (f) => [f.name, f.file, f.license, licenseText(f), foundText(f), f.reason]) }))
+      .filter((g) => g.files.length || !query.trim()),
+  );
 
   async function check(t: Target) {
     target = t;
@@ -50,7 +58,7 @@
   const save = (personal: boolean) =>
     run(personal ? 'personal' : 'export', async () => {
       const r = await api.export(slug, target, personal);
-      return `${r.path} · ${bytes(r.bytes)}`;
+      return `${r.path} · ${bytes(r.bytes)}${r.icon ? ' · иконка рядом' : ''}`;
     }, personal ? 'Личная копия сохранена — выкладывать её нельзя' : `Файл для ${target === 'modrinth' ? 'Modrinth' : 'CurseForge'} готов`);
 
   async function savePage() {
@@ -88,6 +96,9 @@
         <button aria-pressed={target === 'curseforge'} onclick={() => check('curseforge')}>CurseForge .zip</button>
       </div>
     </div>
+    {#if cfOnly.length}
+      <p class="pad warnline"><Icon name="alert" size={14} /> <span><b>На Modrinth эту сборку не выпустить.</b> {cfOnly.join(', ')} — только на CurseForge, а лицензия не даёт класть такие моды в архив. Выпускай для CurseForge: там они пойдут ссылками.</span></p>
+    {/if}
     <p class="pad small muted">Чужие моды в архив не кладём: в файле — ссылки на них, игрок скачает их с площадки. Внутрь идут конфиги, твои моды и моды, лицензия которых разрешает раздавать. Пак из «Перевода» и другие паки с пометкой «только для себя» не попадают даже в личную копию.</p>
     {#if !plan}
       <div class="pad"><button class="btn sm" disabled={planBusy} onclick={() => check(target)}><Icon name="shield" size={14} />{planBusy ? 'Ищу каждый мод на площадках…' : 'Проверить права и ссылки'}</button></div>
@@ -95,14 +106,17 @@
       <div class="pad row">
         <span class="tag ok">ссылкой {plan.links}</span><span class="tag sky">внутри {plan.embedded}</span>{#if plan.blocked}<span class="tag bad">мешают {plan.blocked}</span>{/if}
         {#if !plan.online}<span class="tag warn">нет связи с площадками — всё «не найдено»</span>{/if}
+        <span class="grow"></span>
+        <input class="input find" type="search" placeholder="Найти мод: название, файл, лицензия…" bind:value={query} />
       </div>
+      {#if query.trim() && groups.length === 0}<p class="pad small muted">Ничего не нашлось.</p>{/if}
       {#each groups as g (g.decision)}
-        {#if g.decision !== 'link' || g.files.length <= 30}
+        {#if g.decision !== 'link' || g.files.length <= 30 || query.trim()}
           <table class="t">
             <thead><tr><th>{g.title} · {g.files.length}</th><th>Где есть</th><th>Лицензия</th><th>Почему</th></tr></thead>
             <tbody>
               {#each g.files as f (f.file)}
-                <tr><td>{f.name}{f.version ? ` ${f.version}` : ''}</td><td>{foundText(f)}</td><td>{licenseText(f)}</td><td class="muted">{f.reason}</td></tr>
+                <tr><td>{f.name}{f.version ? ` ${f.version}` : ''}<small class="id">{f.file}</small></td><td>{foundText(f)}</td><td>{licenseText(f)}</td><td class="muted">{f.reason}</td></tr>
               {/each}
             </tbody>
           </table>
@@ -138,6 +152,25 @@
 </div>
 
 <style>
+  .warnline {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    margin: 0;
+    color: var(--gold);
+  }
+  .warnline span {
+    color: var(--ink-2);
+  }
+  .find {
+    width: min(280px, 100%);
+  }
+  small.id {
+    display: block;
+    color: var(--ink-4);
+    font-family: var(--f-mono);
+    font-size: 11px;
+  }
   .md {
     margin: 0;
     max-height: 280px;

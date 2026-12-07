@@ -185,6 +185,23 @@ pub fn author_keys(author: &BTreeMap<String, String>) -> Vec<(String, String)> {
     author.iter().filter(|(k, _)| k.starts_with("key_")).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
+/// Клавиши, которые стоит назначить новичку: (ключ options.txt, значение, зачем). FTB Quests на 1.20.1 не назначает
+/// клавишу книги квестов (в коде мода −1) — без неё игрок книгу клавишей не откроет (docs/reports/studio-test, пункт 8).
+/// Предлагаем, только если в выпуске её ещё нет: ни в «отдельных настройках», ни среди клавиш автора.
+pub fn suggest_keys(mod_ids: &[String], author: &BTreeMap<String, String>, cfg: &FirstRun) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    if mod_ids.iter().any(|i| i == "ftbquests") {
+        let id = "key_key.ftbquests.quests";
+        let bound = |v: Option<&String>| v.is_some_and(|v| !v.trim().is_empty() && v != "key.keyboard.unknown");
+        let ships = bound(cfg.overrides.get(id)) || cfg.author_keys && bound(author.get(id));
+        if !ships {
+            let value = author.get(id).filter(|v| bound(Some(v))).cloned().unwrap_or_else(|| "key.keyboard.grave.accent".into());
+            out.push((id.to_string(), value, "В FTB Quests клавиша книги квестов по умолчанию не назначена — новичок не откроет книгу с клавиатуры.".into()));
+        }
+    }
+    out
+}
+
 /// Две и больше привязок на одну клавишу (кроме «не назначено») — конфликт, как подсвечивает игра.
 pub fn key_conflicts(keys: &[(String, String)]) -> Vec<(String, Vec<String>)> {
     let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -233,6 +250,16 @@ fn js_string(text: &str) -> String {
 /// Форматы предмета разные: до 1.20.4 — NBT, с 1.20.5 — компоненты. До 1.16 KubeJS нет — `Err`.
 /// Проверено по документации KubeJS; в игре нужно проверить на каждой версии (записка, «что осталось»).
 pub fn book_script(book: &Book, minecraft: &str) -> Result<String, String> {
+    book_script_with(book, minecraft, false)
+}
+
+/// Номер модели стартовой книги (`CustomModelData`): по нему ресурспак сборки рисует свою иконку книги, остальные
+/// подписанные книги остаются обычными.
+pub const BOOK_MODEL: u32 = 7301;
+
+/// `icon` — у книги своя картинка: предмету ставится `CustomModelData` (1.14+ — NBT, 1.20.5+ — компонент,
+/// 1.21.4+ — компонент со списком чисел), а модель лежит в ресурспаке сборки (см. `menu_pack`).
+pub fn book_script_with(book: &Book, minecraft: &str, icon: bool) -> Result<String, String> {
     if book.pages.is_empty() {
         return Err("В книге нет ни одной страницы.".into());
     }
@@ -242,12 +269,13 @@ pub fn book_script(book: &Book, minecraft: &str) -> Result<String, String> {
     // Страница книги — текстовый компонент JSON в строке.
     let page_json: Vec<String> = pages.iter().map(|p| serde_json::to_string(&serde_json::json!({"text": p})).unwrap_or_default()).collect();
     let head = "// VORDA Студия: стартовая книга. Файл создан лаунчером — правь в Студии, а не здесь.\n";
+    let cmd = if icon { format!(", CustomModelData: {BOOK_MODEL}") } else { String::new() };
     if !mc_at_least(minecraft, (1, 16, 0)) {
         return Err("Стартовая книга через KubeJS — для Minecraft 1.16 и новее.".into());
     }
     if !mc_at_least(minecraft, (1, 19, 0)) {
         // KubeJS 1605/1802: onEvent
-        let nbt = format!("{{title: {}, author: {}, pages: [{}]}}", js_string(&title), js_string(&author), page_json.iter().map(|p| js_string(p)).collect::<Vec<_>>().join(", "));
+        let nbt = format!("{{title: {}, author: {}, pages: [{}]{cmd}}}", js_string(&title), js_string(&author), page_json.iter().map(|p| js_string(p)).collect::<Vec<_>>().join(", "));
         return Ok(format!(
             "{head}onEvent('player.logged_in', event => {{\n  const player = event.player\n  if (player.stages.has('vorda_studio_book')) return\n  player.stages.add('vorda_studio_book')\n  player.give(Item.of('minecraft:written_book', {nbt}))\n}})\n"
         ));
@@ -255,10 +283,15 @@ pub fn book_script(book: &Book, minecraft: &str) -> Result<String, String> {
     let give = if mc_at_least(minecraft, (1, 20, 5)) {
         // Компоненты: written_book_content{title, author, pages: [JSON-текст]}
         let pages = page_json.iter().map(|p| format!("'{}'", p.replace('\\', "\\\\").replace('\'', "\\'"))).collect::<Vec<_>>().join(",");
-        let id = format!("minecraft:written_book[written_book_content={{title:{},author:{},pages:[{}]}}]", js_string(&title), js_string(&author), pages);
+        let model = match (icon, mc_at_least(minecraft, (1, 21, 4))) {
+            (false, _) => String::new(),
+            (true, false) => format!(",custom_model_data={BOOK_MODEL}"),
+            (true, true) => format!(",custom_model_data={{floats:[{BOOK_MODEL}f]}}"),
+        };
+        let id = format!("minecraft:written_book[written_book_content={{title:{},author:{},pages:[{}]}}{model}]", js_string(&title), js_string(&author), pages);
         format!("player.give(Item.of({}))", js_string(&id))
     } else {
-        let nbt = format!("{{title: {}, author: {}, pages: [{}]}}", js_string(&title), js_string(&author), page_json.iter().map(|p| js_string(p)).collect::<Vec<_>>().join(", "));
+        let nbt = format!("{{title: {}, author: {}, pages: [{}]{cmd}}}", js_string(&title), js_string(&author), page_json.iter().map(|p| js_string(p)).collect::<Vec<_>>().join(", "));
         format!("player.give(Item.of('minecraft:written_book', {nbt}))")
     };
     Ok(format!(
@@ -302,10 +335,15 @@ pub fn pack_format(minecraft: &str) -> u32 {
     TABLE.iter().find(|(v, _)| mc_at_least(minecraft, *v)).map(|(_, f)| *f).unwrap_or(1)
 }
 
+#[derive(Default)]
 pub struct MenuFiles {
     pub panorama: Option<[Vec<u8>; 6]>,
     pub music: Option<Vec<u8>>,
     pub logo: Option<Vec<u8>>,
+    /// Иконка стартовой книги (16–128 px, квадрат).
+    pub book_icon: Option<Vec<u8>>,
+    /// Иконка сборки — `pack.png` ресурспака.
+    pub icon: Option<Vec<u8>>,
 }
 
 /// Ресурспак меню. Панорама — `textures/gui/title/background/panorama_0..5.png`; музыка — замена события
@@ -313,14 +351,14 @@ pub struct MenuFiles {
 /// автору показываем шаблон своей версии).
 pub fn menu_pack(files: &MenuFiles, minecraft: &str, name: &str) -> Result<Vec<u8>, String> {
     use zip::write::SimpleFileOptions;
-    if files.panorama.is_none() && files.music.is_none() && files.logo.is_none() {
-        return Err("Для меню не выбрано ни панорамы, ни музыки, ни логотипа.".into());
+    if files.panorama.is_none() && files.music.is_none() && files.logo.is_none() && files.book_icon.is_none() {
+        return Err("Для ресурспака сборки не выбрано ни панорамы, ни музыки, ни логотипа, ни иконки книги.".into());
     }
     let format = pack_format(minecraft);
     let mcmeta = serde_json::json!({
         "pack": {
             "pack_format": format,
-            "description": format!("Меню сборки «{}» (VORDA Студия)", name.chars().take(40).collect::<String>()),
+            "description": format!("Сборка «{}»: меню и картинки (VORDA Студия)", name.chars().take(40).collect::<String>()),
             "supported_formats": [format.min(15), 99],
             "min_format": format.min(15),
             "max_format": 99
@@ -345,7 +383,80 @@ pub fn menu_pack(files: &MenuFiles, minecraft: &str, name: &str) -> Result<Vec<u
     if let Some(logo) = &files.logo {
         put(&mut zip, "assets/minecraft/textures/gui/title/minecraft.png", logo)?;
     }
+    if let Some(icon) = &files.icon {
+        put(&mut zip, "pack.png", icon)?;
+    }
+    if let Some(book) = &files.book_icon {
+        let json = |v: serde_json::Value| serde_json::to_string_pretty(&v).unwrap_or_default();
+        put(&mut zip, "assets/vorda_studio/textures/item/starter_book.png", book)?;
+        put(&mut zip, "assets/vorda_studio/models/item/starter_book.json", json(serde_json::json!({"parent": "minecraft:item/generated", "textures": {"layer0": "vorda_studio:item/starter_book"}})).as_bytes())?;
+        if mc_at_least(minecraft, (1, 21, 4)) {
+            // 1.21.4+: описание предмета (items/), выбор модели по custom_model_data
+            let def = serde_json::json!({"model": {
+                "type": "minecraft:range_dispatch", "property": "minecraft:custom_model_data", "index": 0,
+                "entries": [{"threshold": BOOK_MODEL as f32, "model": {"type": "minecraft:model", "model": "vorda_studio:item/starter_book"}}],
+                "fallback": {"type": "minecraft:model", "model": "minecraft:item/written_book"}
+            }});
+            put(&mut zip, "assets/minecraft/items/written_book.json", json(def).as_bytes())?;
+        } else {
+            let model = serde_json::json!({
+                "parent": "minecraft:item/generated", "textures": {"layer0": "minecraft:item/written_book"},
+                "overrides": [{"predicate": {"custom_model_data": BOOK_MODEL}, "model": "vorda_studio:item/starter_book"}]
+            });
+            put(&mut zip, "assets/minecraft/models/item/written_book.json", json(model).as_bytes())?;
+        }
+    }
     zip.finish().map(|c| c.into_inner()).map_err(|e| e.to_string())
+}
+
+/// Ширина и высота PNG из заголовка IHDR (без декодирования).
+pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if !is_png(bytes) || bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let be = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    Some((be(&bytes[16..20]), be(&bytes[20..24])))
+}
+
+/// Проверка картинки автора по назначению: формат, размер файла и стороны. Ошибки — человеческими словами.
+pub fn check_image(kind: &str, bytes: &[u8]) -> Result<(u32, u32), String> {
+    let Some((w, h)) = png_size(bytes) else { return Err("Нужна картинка PNG. JPG, WebP и GIF Minecraft не читает — пересохрани в PNG.".into()) };
+    let kb = bytes.len() / 1024;
+    let limit_kb = |max: usize| if kb > max { Err(format!("Файл весит {kb} КБ, а можно до {max} КБ — уменьши картинку.")) } else { Ok(()) };
+    match kind {
+        "icon" => {
+            limit_kb(1024)?;
+            if w != h {
+                return Err(format!("Иконка сборки должна быть квадратной, а у этой {w}×{h}."));
+            }
+            if !(64..=1024).contains(&w) {
+                return Err(format!("Иконка сборки — от 64×64 до 1024×1024, а у этой {w}×{h}. Лучше всего 256×256 или 512×512."));
+            }
+        }
+        "book_icon" => {
+            limit_kb(256)?;
+            if w != h || !matches!(w, 16 | 32 | 64 | 128) {
+                return Err(format!("Иконка книги — квадрат 16×16, 32×32, 64×64 или 128×128 (как текстуры предметов), а у этой {w}×{h}."));
+            }
+        }
+        "logo" => {
+            limit_kb(4096)?;
+            if !(64..=4096).contains(&w) || h == 0 || h > w {
+                return Err(format!("Логотип — шире, чем выше, шириной от 64 до 4096 точек, а у этого {w}×{h}."));
+            }
+        }
+        k if k.starts_with("panorama_") => {
+            limit_kb(8192)?;
+            if w != h {
+                return Err(format!("Сторона панорамы должна быть квадратной, а у этой {w}×{h}."));
+            }
+            if !(256..=4096).contains(&w) {
+                return Err(format!("Сторона панорамы — от 256×256 до 4096×4096, а у этой {w}×{h}. В игре обычно 1024×1024."));
+            }
+        }
+        _ => return Err("Неизвестная картинка.".into()),
+    }
+    Ok((w, h))
 }
 
 /// PNG ли это (по сигнатуре) и OGG ли.
@@ -370,6 +481,24 @@ pub fn menu_mod(mod_ids: &[String]) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quests_key_suggested_until_shipped() {
+        use super::*;
+        let ids = vec!["ftbquests".to_string()];
+        let mut author = BTreeMap::new();
+        let mut cfg = FirstRun::default();
+        let s = suggest_keys(&ids, &author, &cfg);
+        assert_eq!((s[0].0.as_str(), s[0].1.as_str()), ("key_key.ftbquests.quests", "key.keyboard.grave.accent"));
+        author.insert("key_key.ftbquests.quests".to_string(), "key.keyboard.j".to_string());
+        assert_eq!(suggest_keys(&ids, &author, &cfg)[0].1, "key.keyboard.j", "клавиша автора — в подсказку");
+        cfg.author_keys = true;
+        assert!(suggest_keys(&ids, &author, &cfg).is_empty(), "клавиши автора уже идут в выпуск");
+        cfg.author_keys = false;
+        cfg.overrides.insert("key_key.ftbquests.quests".into(), "key.keyboard.grave.accent".into());
+        assert!(suggest_keys(&ids, &author, &cfg).is_empty());
+        assert!(suggest_keys(&["jade".to_string()], &BTreeMap::new(), &FirstRun::default()).is_empty());
+    }
+
     use super::*;
 
     fn author() -> BTreeMap<String, String> {
@@ -456,6 +585,36 @@ mod tests {
         assert!(s.contains("written_book_content"), "{s}");
         assert!(book_script(&book, "1.12.2").is_err());
         assert!(book_script(&Book::default(), "1.20.1").is_err());
+        assert!(book_script_with(&book, "1.18.2", true).unwrap().contains("CustomModelData: 7301"));
+        assert!(book_script_with(&book, "1.20.1", true).unwrap().contains("CustomModelData: 7301"));
+        assert!(book_script_with(&book, "1.21.1", true).unwrap().contains(",custom_model_data=7301]"));
+        assert!(book_script_with(&book, "1.21.4", true).unwrap().contains("custom_model_data={floats:[7301f]}"));
+        assert!(!book_script(&book, "1.21.4").unwrap().contains("custom_model_data"));
+    }
+
+    fn png(w: u32, h: u32, extra: usize) -> Vec<u8> {
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        b.extend_from_slice(&w.to_be_bytes());
+        b.extend_from_slice(&h.to_be_bytes());
+        b.resize(b.len() + extra, 0);
+        b
+    }
+
+    #[test]
+    fn images_checked_by_purpose() {
+        assert_eq!(png_size(&png(256, 128, 0)), Some((256, 128)));
+        assert!(png_size(b"GIF89a....").is_none());
+        assert!(check_image("icon", &png(256, 256, 10)).is_ok());
+        assert!(check_image("icon", &png(256, 200, 10)).unwrap_err().contains("квадратной"));
+        assert!(check_image("icon", &png(32, 32, 10)).unwrap_err().contains("от 64×64"));
+        assert!(check_image("book_icon", &png(16, 16, 10)).is_ok());
+        assert!(check_image("book_icon", &png(48, 48, 10)).is_err());
+        assert!(check_image("book_icon", &png(64, 64, 300 * 1024)).unwrap_err().contains("КБ"));
+        assert!(check_image("logo", &png(1024, 256, 10)).is_ok());
+        assert!(check_image("logo", &png(256, 1024, 10)).is_err());
+        assert!(check_image("panorama_3", &png(1024, 1024, 10)).is_ok());
+        assert!(check_image("panorama_3", &png(1024, 512, 10)).is_err());
+        assert!(check_image("icon", b"\xff\xd8\xff jpeg").unwrap_err().contains("PNG"));
     }
 
     #[test]
@@ -463,10 +622,23 @@ mod tests {
         assert_eq!(pack_format("1.20.1"), 15);
         assert_eq!(pack_format("1.21.1"), 34);
         assert_eq!(pack_format("1.16.5"), 6);
-        let bytes = menu_pack(&MenuFiles { panorama: None, music: Some(b"OggS....".to_vec()), logo: None }, "1.20.1", "Заря").unwrap();
+        let bytes = menu_pack(&MenuFiles { music: Some(b"OggS....".to_vec()), icon: Some(png(256, 256, 0)), ..Default::default() }, "1.20.1", "Заря").unwrap();
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         assert!(zip.by_name("pack.mcmeta").is_ok());
+        assert!(zip.by_name("pack.png").is_ok());
         assert!(zip.by_name("assets/minecraft/sounds.json").is_ok());
-        assert!(menu_pack(&MenuFiles { panorama: None, music: None, logo: None }, "1.20.1", "x").is_err());
+        assert!(menu_pack(&MenuFiles::default(), "1.20.1", "x").is_err());
+        assert!(menu_pack(&MenuFiles { icon: Some(png(256, 256, 0)), ..Default::default() }, "1.20.1", "x").is_err(), "одна иконка — не повод для ресурспака");
+        // Иконка книги: 1.20.1 — overrides в модели, 1.21.4+ — описание предмета
+        let old = menu_pack(&MenuFiles { book_icon: Some(png(16, 16, 0)), ..Default::default() }, "1.20.1", "x").unwrap();
+        let mut z = zip::ZipArchive::new(Cursor::new(old)).unwrap();
+        let mut model = String::new();
+        std::io::Read::read_to_string(&mut z.by_name("assets/minecraft/models/item/written_book.json").unwrap(), &mut model).unwrap();
+        assert!(model.contains("\"custom_model_data\": 7301"), "{model}");
+        assert!(z.by_name("assets/vorda_studio/textures/item/starter_book.png").is_ok());
+        let new = menu_pack(&MenuFiles { book_icon: Some(png(16, 16, 0)), ..Default::default() }, "1.21.4", "x").unwrap();
+        let mut z = zip::ZipArchive::new(Cursor::new(new)).unwrap();
+        assert!(z.by_name("assets/minecraft/items/written_book.json").is_ok());
+        assert!(z.by_name("assets/minecraft/models/item/written_book.json").is_err());
     }
 }

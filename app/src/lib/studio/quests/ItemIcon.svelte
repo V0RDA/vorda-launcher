@@ -1,8 +1,17 @@
-<!-- Иконка предмета из JAR мода (через ядро «Рецептов»); пока нет — плитка с буквой мода. -->
+<!-- Иконка предмета из JAR мода или своя картинка (vorda_studio:textures/…). Пока грузится — серая клетка слота,
+     иконки нет — та же клетка с буквой мода (или значок fallback). -->
 <script lang="ts">
+  import Icon from '$lib/icons/Icon.svelte';
+  import type { IconName } from '$lib/icons/icons';
   import { iconOf, wantIcons } from './api';
 
-  let { slug, id, size = 24, missing = false }: { slug: string; id: string | null | undefined; size?: number; missing?: boolean } = $props();
+  let {
+    slug,
+    id,
+    size = 24,
+    missing = false,
+    fallback = '',
+  }: { slug: string; id: string | null | undefined; size?: number; missing?: boolean; fallback?: IconName | '' } = $props();
   let tick = $state(0);
 
   $effect(() => {
@@ -13,14 +22,17 @@
     void tick; // перечитать кэш, когда пришла пачка иконок
     return id ? iconOf(id) : null;
   });
-  const letter = $derived(((id ?? '?').replace(/^#/, '').split(':').pop() ?? '?').charAt(0).toUpperCase());
-  const hue = $derived([...(id ?? '').split(':')[0]].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7));
+  const letter = $derived(((id ?? '').replace(/^#/, '').split(':').pop() ?? '').charAt(0).toUpperCase());
 </script>
 
 {#if src}
   <img class="px" {src} width={size} height={size} alt="" draggable="false" />
 {:else}
-  <span class="tile" class:missing style="width:{size}px;height:{size}px;font-size:{Math.round(size * 0.5)}px;--h:{hue}">{id ? letter : ''}</span>
+  <span class="slot" class:missing class:wait={src === undefined && !!id} style="width:{size}px;height:{size}px;font-size:{Math.round(size * 0.45)}px">
+    {#if src === null || !id}
+      {#if fallback}<Icon name={fallback} size={Math.round(size * 0.6)} />{:else}{letter}{/if}
+    {/if}
+  </span>
 {/if}
 
 <style>
@@ -29,18 +41,35 @@
     display: block;
     pointer-events: none;
   }
-  .tile {
+  /* клетка инвентаря Minecraft */
+  .slot {
     display: grid;
     place-items: center;
-    border-radius: 5px;
-    background: hsl(var(--h) 30% 24%);
-    color: hsl(var(--h) 60% 80%);
+    background: #8b8b8b;
+    box-shadow:
+      inset 2px 2px 0 #373737,
+      inset -2px -2px 0 #fff;
+    color: #3a3a3a;
     font-weight: 800;
     font-family: var(--f-mono);
     pointer-events: none;
+    border-radius: 1px;
   }
-  .tile.missing {
-    background: rgba(255, 107, 107, 0.18);
-    color: #ff9b9b;
+  .slot.wait {
+    animation: slot 1.2s ease-in-out infinite;
+  }
+  @keyframes slot {
+    50% {
+      background: #9a9a9a;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .slot.wait {
+      animation: none;
+    }
+  }
+  .slot.missing {
+    background: #a06060;
+    color: #fff;
   }
 </style>
