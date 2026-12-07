@@ -67,7 +67,12 @@ pub struct File {
 
 impl File {
     fn create(rel: String, dialect: Dialect, crlf: bool) -> File {
-        File { rel, doc: Doc::new(dialect, crlf), rev: String::new(), new: true }
+        File {
+            rel,
+            doc: Doc::new(dialect, crlf),
+            rev: String::new(),
+            new: true,
+        }
     }
 }
 
@@ -119,20 +124,29 @@ fn list_files(dir: &Path, ext: &[&str], depth: usize, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = rd.filter_map(Result::ok).map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
-        let Ok(meta) = fs::symlink_metadata(&p) else { continue };
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
         if meta.file_type().is_symlink() {
             continue;
         }
         if meta.is_dir() {
             list_files(&p, ext, depth + 1, out);
-        } else if p.extension().and_then(|e| e.to_str()).is_some_and(|e| ext.contains(&e)) {
+        } else if p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| ext.contains(&e))
+        {
             out.push(p);
         }
     }
 }
 
 fn rel_of(dir: &Path, p: &Path) -> String {
-    p.strip_prefix(dir).unwrap_or(p).to_string_lossy().replace('\\', "/")
+    p.strip_prefix(dir)
+        .unwrap_or(p)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 /// Корень книги внутри сборки и её формат (None — FTB Quests в сборке нет).
@@ -142,8 +156,12 @@ pub fn locate(dir: &Path) -> Option<(String, Format)> {
     if chapters.is_dir() {
         let mut files = Vec::new();
         list_files(&chapters, &["snbt", "json5"], 0, &mut files);
-        let json5 = files.iter().any(|f| f.extension().is_some_and(|e| e == "json5"));
-        let folders = files.iter().any(|f| f.file_name().is_some_and(|n| n == "chapter.snbt"));
+        let json5 = files
+            .iter()
+            .any(|f| f.extension().is_some_and(|e| e == "json5"));
+        let folders = files
+            .iter()
+            .any(|f| f.file_name().is_some_and(|n| n == "chapter.snbt"));
         let format = if json5 {
             Format::Json5
         } else if folders {
@@ -154,7 +172,11 @@ pub fn locate(dir: &Path) -> Option<(String, Format)> {
         return Some(("config/ftbquests/quests".into(), format));
     }
     if q.join("data.snbt").is_file() || q.join("data.json5").is_file() {
-        let format = if q.join("data.json5").is_file() { Format::Json5 } else { Format::Snbt };
+        let format = if q.join("data.json5").is_file() {
+            Format::Json5
+        } else {
+            Format::Snbt
+        };
         return Some(("config/ftbquests/quests".into(), format));
     }
     let n = dir.join("config/ftbquests/normal");
@@ -190,7 +212,8 @@ impl Book {
     // ------------------------------------------------------------------ чтение
 
     pub fn load(dir: &Path) -> Result<Book, String> {
-        let (base, format) = locate(dir).ok_or("В сборке нет книги FTB Quests (папка config/ftbquests).")?;
+        let (base, format) =
+            locate(dir).ok_or("В сборке нет книги FTB Quests (папка config/ftbquests).")?;
         let root = dir.join(&base);
         let mut book = Book {
             dir: dir.to_path_buf(),
@@ -215,7 +238,12 @@ impl Book {
                 return Ok(book);
             }
             Format::Folder116 => {
-                book.legacy = Some(folder_116(&root, &base, &mut book.problems, &book.resource_lang));
+                book.legacy = Some(folder_116(
+                    &root,
+                    &base,
+                    &mut book.problems,
+                    &book.resource_lang,
+                ));
                 return Ok(book);
             }
             _ => {}
@@ -224,9 +252,18 @@ impl Book {
         let load = |p: &Path, problems: &mut Vec<(String, String)>| -> Option<File> {
             let text = read_text(p)?;
             let rel = rel_of(dir, p);
-            let dialect = if ext == "json5" { Dialect::Json5 } else { snbt::guess_dialect(&rel, &text) };
+            let dialect = if ext == "json5" {
+                Dialect::Json5
+            } else {
+                snbt::guess_dialect(&rel, &text)
+            };
             match snbt::parse(&text, dialect) {
-                Ok(doc) => Some(File { rev: fnv(&text), rel, doc, new: false }),
+                Ok(doc) => Some(File {
+                    rev: fnv(&text),
+                    rel,
+                    doc,
+                    new: false,
+                }),
                 Err(e) => {
                     problems.push((rel, format!("Файл не читается: {e}")));
                     None
@@ -255,11 +292,17 @@ impl Book {
         // тексты
         let lang_dir = root.join("lang");
         if lang_dir.is_dir() {
-            let Ok(rd) = fs::read_dir(&lang_dir) else { return Ok(book) };
+            let Ok(rd) = fs::read_dir(&lang_dir) else {
+                return Ok(book);
+            };
             let mut names: Vec<PathBuf> = rd.filter_map(Result::ok).map(|e| e.path()).collect();
             names.sort();
             for p in names {
-                let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+                let name = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default()
+                    .to_string();
                 if !valid_lang(&name) {
                     continue;
                 }
@@ -273,14 +316,26 @@ impl Book {
                     }
                     files.push(p.clone());
                 }
-                let docs: Vec<File> = files.iter().filter_map(|f| load(f, &mut problems)).collect();
+                let docs: Vec<File> = files
+                    .iter()
+                    .filter_map(|f| load(f, &mut problems))
+                    .collect();
                 book.lang.entry(name).or_default().extend(docs);
             }
         }
         book.problems = problems;
-        book.crlf = book.chapters.first().map(|c| c.doc.write().contains("\r\n")).unwrap_or(cfg!(windows) && false);
+        book.crlf = book
+            .chapters
+            .first()
+            .map(|c| c.doc.write().contains("\r\n"))
+            .unwrap_or(cfg!(windows) && false);
         book.item_style = detect_item_style(&book);
-        book.chapters.sort_by_key(|c| (c.doc.root.i64_at("order_index").unwrap_or(i64::MAX), c.rel.clone()));
+        book.chapters.sort_by_key(|c| {
+            (
+                c.doc.root.i64_at("order_index").unwrap_or(i64::MAX),
+                c.rel.clone(),
+            )
+        });
         Ok(book)
     }
 
@@ -308,18 +363,29 @@ impl Book {
             return node.strings_at(inline_key).map(|l| l.join("\n"));
         }
         // книга с lang/: старые тексты прямо в файле тоже читаются (FTB берёт их, если ключа нет)
-        self.lang_get(lang, lang_key).and_then(|n| match &n.val {
-            Val::List { .. } => Some(n.items().iter().filter_map(|i| i.as_str()).collect::<Vec<_>>().join("\n")),
-            _ => n.as_str().map(str::to_string),
-        })
-        .or_else(|| node.strings_at(inline_key).map(|l| l.join("\n")))
+        self.lang_get(lang, lang_key)
+            .and_then(|n| match &n.val {
+                Val::List { .. } => Some(
+                    n.items()
+                        .iter()
+                        .filter_map(|i| i.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                _ => n.as_str().map(str::to_string),
+            })
+            .or_else(|| node.strings_at(inline_key).map(|l| l.join("\n")))
     }
 
     fn lines(&self, lang: &str, node: &Node, inline_key: &str, lang_key: &str) -> Vec<String> {
         if self.lang_mode != LangMode::Inline {
             if let Some(n) = self.lang_get(lang, lang_key) {
                 return match &n.val {
-                    Val::List { .. } => n.items().iter().filter_map(|i| i.as_str().map(str::to_string)).collect(),
+                    Val::List { .. } => n
+                        .items()
+                        .iter()
+                        .filter_map(|i| i.as_str().map(str::to_string))
+                        .collect(),
                     _ => n.as_str().map(|s| vec![s.to_string()]).unwrap_or_default(),
                 };
             }
@@ -348,9 +414,19 @@ impl Book {
         let mut groups = Vec::new();
         if let Some(g) = &self.groups {
             for n in g.doc.root.list_at("chapter_groups") {
-                let Some(id) = n.str_at("id").and_then(norm_id) else { continue };
-                let title = self.text(lang, n, "title", &format!("chapter_group.{id}.title")).unwrap_or_default();
-                groups.push(obj().s("id", &id).s("title", &title).so("shown", self.shown(&title).as_deref()).done());
+                let Some(id) = n.str_at("id").and_then(norm_id) else {
+                    continue;
+                };
+                let title = self
+                    .text(lang, n, "title", &format!("chapter_group.{id}.title"))
+                    .unwrap_or_default();
+                groups.push(
+                    obj()
+                        .s("id", &id)
+                        .s("title", &title)
+                        .so("shown", self.shown(&title).as_deref())
+                        .done(),
+                );
             }
         }
         let mut chapters = Vec::new();
@@ -360,41 +436,77 @@ impl Book {
         let mut tables = Vec::new();
         for t in &self.tables {
             let r = &t.doc.root;
-            let Some(id) = r.str_at("id").and_then(norm_id).or_else(|| table_id_from_file(&t.rel)) else { continue };
-            let title = self.text(lang, r, "title", &format!("reward_table.{id}.title")).unwrap_or_default();
+            let Some(id) = r
+                .str_at("id")
+                .and_then(norm_id)
+                .or_else(|| table_id_from_file(&t.rel))
+            else {
+                continue;
+            };
+            let title = self
+                .text(lang, r, "title", &format!("reward_table.{id}.title"))
+                .unwrap_or_default();
             let mut items = Vec::new();
             for rw in r.list_at("rewards") {
                 if let Some(it) = item_of(rw.get("item")) {
                     items.push(it);
                 }
             }
-            tables.push(obj().s("id", &id).s("title", &title).so("shown", self.shown(&title).as_deref()).s("file", &t.rel).n("size", r.list_at("rewards").len() as f64).v("items", Node::list(items.into_iter().take(12).collect())).done());
+            tables.push(
+                obj()
+                    .s("id", &id)
+                    .s("title", &title)
+                    .so("shown", self.shown(&title).as_deref())
+                    .s("file", &t.rel)
+                    .n("size", r.list_at("rewards").len() as f64)
+                    .v("items", Node::list(items.into_iter().take(12).collect()))
+                    .done(),
+            );
         }
         let mut revs = Node::compound();
         for f in self.all_files() {
             revs.set(&f.rel, Node::str(&f.rev));
         }
-        let problems: Vec<Node> = self.problems.iter().map(|(f, e)| obj().s("file", f).s("error", e).done()).collect();
+        let problems: Vec<Node> = self
+            .problems
+            .iter()
+            .map(|(f, e)| obj().s("file", f).s("error", e).done())
+            .collect();
         let data = self.data.as_ref().map(|d| &d.doc.root);
-        let title = data.and_then(|d| self.text(lang, d, "title", "file.0000000000000001.title")).unwrap_or_default();
+        let title = data
+            .and_then(|d| self.text(lang, d, "title", "file.0000000000000001.title"))
+            .unwrap_or_default();
         obj()
             .s("format", self.format.id())
             .null("readOnly")
-            .n("version", data.and_then(|d| d.i64_at("version")).unwrap_or(0) as f64)
-            .s("langMode", match self.lang_mode {
-                LangMode::Inline => "inline",
-                LangMode::Single => "single",
-                LangMode::Split => "split",
-            })
+            .n(
+                "version",
+                data.and_then(|d| d.i64_at("version")).unwrap_or(0) as f64,
+            )
+            .s(
+                "langMode",
+                match self.lang_mode {
+                    LangMode::Inline => "inline",
+                    LangMode::Single => "single",
+                    LangMode::Split => "split",
+                },
+            )
             .s("lang", lang)
             .strs("languages", &self.languages())
-            .s("itemStyle", match self.item_style {
-                ItemStyle::Plain => "plain",
-                ItemStyle::Legacy => "legacy",
-                ItemStyle::Modern => "modern",
-            })
+            .s(
+                "itemStyle",
+                match self.item_style {
+                    ItemStyle::Plain => "plain",
+                    ItemStyle::Legacy => "legacy",
+                    ItemStyle::Modern => "modern",
+                },
+            )
             .s("title", &title)
-            .s("defaultShape", data.and_then(|d| d.str_at("default_quest_shape")).unwrap_or("circle"))
+            .s(
+                "defaultShape",
+                data.and_then(|d| d.str_at("default_quest_shape"))
+                    .unwrap_or("circle"),
+            )
             .v("groups", Node::list(groups))
             .v("chapters", Node::list(chapters))
             .v("tables", Node::list(tables))
@@ -406,9 +518,19 @@ impl Book {
     fn chapter_model(&self, c: &File, lang: &str) -> Node {
         let r = &c.doc.root;
         let id = r.str_at("id").and_then(norm_id).unwrap_or_default();
-        let filename = r.str_at("filename").map(str::to_string).unwrap_or_else(|| file_stem(&c.rel));
-        let title = self.text(lang, r, "title", &format!("chapter.{id}.title")).unwrap_or_default();
-        let subtitle = self.lines(lang, r, "subtitle", &format!("chapter.{id}.chapter_subtitle"));
+        let filename = r
+            .str_at("filename")
+            .map(str::to_string)
+            .unwrap_or_else(|| file_stem(&c.rel));
+        let title = self
+            .text(lang, r, "title", &format!("chapter.{id}.title"))
+            .unwrap_or_default();
+        let subtitle = self.lines(
+            lang,
+            r,
+            "subtitle",
+            &format!("chapter.{id}.chapter_subtitle"),
+        );
         let mut quests = Vec::new();
         for q in r.list_at("quests") {
             if let Some(m) = self.quest_model(q, lang) {
@@ -419,7 +541,14 @@ impl Book {
             .list_at("quest_links")
             .iter()
             .filter_map(|l| {
-                Some(obj().s("id", &norm_id(l.str_at("id")?)?).s("linked", &norm_id(l.str_at("linked_quest")?)?).n("x", l.f64_at("x").unwrap_or(0.0)).n("y", l.f64_at("y").unwrap_or(0.0)).done())
+                Some(
+                    obj()
+                        .s("id", &norm_id(l.str_at("id")?)?)
+                        .s("linked", &norm_id(l.str_at("linked_quest")?)?)
+                        .n("x", l.f64_at("x").unwrap_or(0.0))
+                        .n("y", l.f64_at("y").unwrap_or(0.0))
+                        .done(),
+                )
             })
             .collect();
         obj()
@@ -429,10 +558,16 @@ impl Book {
             .s("title", &title)
             .so("shown", self.shown(&title).as_deref())
             .strs("subtitle", &subtitle)
-            .s("group", r.str_at("group").and_then(norm_id).as_deref().unwrap_or(""))
+            .s(
+                "group",
+                r.str_at("group").and_then(norm_id).as_deref().unwrap_or(""),
+            )
             .v("icon", item_of(r.get("icon")).unwrap_or_else(json::null))
             .n("order", r.i64_at("order_index").unwrap_or(0) as f64)
-            .s("defaultShape", r.str_at("default_quest_shape").unwrap_or(""))
+            .s(
+                "defaultShape",
+                r.str_at("default_quest_shape").unwrap_or(""),
+            )
             .n("images", r.list_at("images").len() as f64)
             .v("links", Node::list(links))
             .v("quests", Node::list(quests))
@@ -441,13 +576,33 @@ impl Book {
 
     fn quest_model(&self, q: &Node, lang: &str) -> Option<Node> {
         let id = norm_id(q.str_at("id")?)?;
-        let title = self.text(lang, q, "title", &format!("quest.{id}.title")).unwrap_or_default();
-        let subtitle = self.text(lang, q, "subtitle", &format!("quest.{id}.quest_subtitle")).unwrap_or_default();
+        let title = self
+            .text(lang, q, "title", &format!("quest.{id}.title"))
+            .unwrap_or_default();
+        let subtitle = self
+            .text(lang, q, "subtitle", &format!("quest.{id}.quest_subtitle"))
+            .unwrap_or_default();
         let desc = self.lines(lang, q, "description", &format!("quest.{id}.quest_desc"));
-        let deps: Vec<String> = q.list_at("dependencies").iter().filter_map(|d| d.as_str().and_then(norm_id)).collect();
-        let tasks: Vec<Node> = q.list_at("tasks").iter().filter_map(|t| self.task_model(t, lang)).collect();
-        let rewards: Vec<Node> = q.list_at("rewards").iter().filter_map(|t| self.reward_model(t, lang)).collect();
-        let extra = q.entries().iter().filter(|e| !KNOWN_QUEST.contains(&e.key.as_str())).count();
+        let deps: Vec<String> = q
+            .list_at("dependencies")
+            .iter()
+            .filter_map(|d| d.as_str().and_then(norm_id))
+            .collect();
+        let tasks: Vec<Node> = q
+            .list_at("tasks")
+            .iter()
+            .filter_map(|t| self.task_model(t, lang))
+            .collect();
+        let rewards: Vec<Node> = q
+            .list_at("rewards")
+            .iter()
+            .filter_map(|t| self.reward_model(t, lang))
+            .collect();
+        let extra = q
+            .entries()
+            .iter()
+            .filter(|e| !KNOWN_QUEST.contains(&e.key.as_str()))
+            .count();
         Some(
             obj()
                 .s("id", &id)
@@ -462,7 +617,10 @@ impl Book {
                 .strs("deps", &deps)
                 .v("icon", item_of(q.get("icon")).unwrap_or_else(json::null))
                 .b("optional", q.bool_at("optional").unwrap_or(false))
-                .b("hideLines", q.bool_at("hide_dependency_lines").unwrap_or(false))
+                .b(
+                    "hideLines",
+                    q.bool_at("hide_dependency_lines").unwrap_or(false),
+                )
                 .v("tasks", Node::list(tasks))
                 .v("rewards", Node::list(rewards))
                 .n("extra", extra as f64)
@@ -473,13 +631,25 @@ impl Book {
     fn task_model(&self, t: &Node, lang: &str) -> Option<Node> {
         let id = norm_id(t.str_at("id")?)?;
         let ty = short_type(t.str_at("type").unwrap_or("item"));
-        let title = self.text(lang, t, "title", &format!("task.{id}.title")).unwrap_or_default();
+        let title = self
+            .text(lang, t, "title", &format!("task.{id}.title"))
+            .unwrap_or_default();
         let count = match ty.as_str() {
             "item" => t.i64_at("count").unwrap_or(1),
             "kill" | "xp" | "stat" => t.i64_at("value").unwrap_or(1),
             _ => t.i64_at("count").or_else(|| t.i64_at("value")).unwrap_or(1),
         };
-        let target = ["entity", "dimension", "advancement", "structure", "biome", "stat"].iter().find_map(|k| t.str_at(k)).unwrap_or("");
+        let target = [
+            "entity",
+            "dimension",
+            "advancement",
+            "structure",
+            "biome",
+            "stat",
+        ]
+        .iter()
+        .find_map(|k| t.str_at(k))
+        .unwrap_or("");
         Some(
             obj()
                 .s("id", &id)
@@ -498,13 +668,19 @@ impl Book {
     fn reward_model(&self, r: &Node, lang: &str) -> Option<Node> {
         let id = norm_id(r.str_at("id")?)?;
         let ty = short_type(r.str_at("type").unwrap_or("item"));
-        let title = self.text(lang, r, "title", &format!("reward.{id}.title")).unwrap_or_default();
+        let title = self
+            .text(lang, r, "title", &format!("reward.{id}.title"))
+            .unwrap_or_default();
         let amount = match ty.as_str() {
             "xp" => r.i64_at("xp").unwrap_or(0),
             "xp_levels" => r.i64_at("xp_levels").unwrap_or(0),
             _ => r.i64_at("count").unwrap_or(1),
         };
-        let table = r.get("table_id").and_then(|n| n.as_i64()).map(|v| format!("{:016X}", v as u64)).unwrap_or_default();
+        let table = r
+            .get("table_id")
+            .and_then(|n| n.as_i64())
+            .map(|v| format!("{:016X}", v as u64))
+            .unwrap_or_default();
         Some(
             obj()
                 .s("id", &id)
@@ -520,16 +696,56 @@ impl Book {
     }
 
     fn all_files(&self) -> impl Iterator<Item = &File> {
-        self.data.iter().chain(self.groups.iter()).chain(self.chapters.iter()).chain(self.tables.iter()).chain(self.lang.values().flatten())
+        self.data
+            .iter()
+            .chain(self.groups.iter())
+            .chain(self.chapters.iter())
+            .chain(self.tables.iter())
+            .chain(self.lang.values().flatten())
     }
 }
 
-pub const KNOWN_QUEST: &[&str] = &["id", "x", "y", "size", "shape", "title", "subtitle", "description", "dependencies", "icon", "optional", "hide_dependency_lines", "tasks", "rewards"];
-pub const KNOWN_TASKS: &[&str] = &["item", "kill", "advancement", "dimension", "checkmark", "structure", "biome", "xp"];
-pub const KNOWN_REWARDS: &[&str] = &["item", "xp", "xp_levels", "command", "random", "loot", "choice", "all_table"];
+pub const KNOWN_QUEST: &[&str] = &[
+    "id",
+    "x",
+    "y",
+    "size",
+    "shape",
+    "title",
+    "subtitle",
+    "description",
+    "dependencies",
+    "icon",
+    "optional",
+    "hide_dependency_lines",
+    "tasks",
+    "rewards",
+];
+pub const KNOWN_TASKS: &[&str] = &[
+    "item",
+    "kill",
+    "advancement",
+    "dimension",
+    "checkmark",
+    "structure",
+    "biome",
+    "xp",
+];
+pub const KNOWN_REWARDS: &[&str] = &[
+    "item",
+    "xp",
+    "xp_levels",
+    "command",
+    "random",
+    "loot",
+    "choice",
+    "all_table",
+];
 
 fn valid_lang(s: &str) -> bool {
-    (2..=12).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
+    (2..=12).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
 }
 
 /// id FTB: 1–16 hex → 16 знаков в верхнем регистре (как пишет FTB).
@@ -546,7 +762,13 @@ fn short_type(t: &str) -> String {
 }
 
 fn file_stem(rel: &str) -> String {
-    rel.rsplit('/').next().unwrap_or(rel).rsplit_once('.').map(|(a, _)| a).unwrap_or(rel).to_string()
+    rel.rsplit('/')
+        .next()
+        .unwrap_or(rel)
+        .rsplit_once('.')
+        .map(|(a, _)| a)
+        .unwrap_or(rel)
+        .to_string()
 }
 
 fn table_id_from_file(rel: &str) -> Option<String> {
@@ -560,7 +782,9 @@ pub fn item_of(n: Option<&Node>) -> Option<Node> {
         Val::Compound { .. } => {
             let id = n.str_at("id").or_else(|| n.str_at("item"))?;
             let count = n.i64_at("count").or_else(|| n.i64_at("Count")).unwrap_or(1);
-            let nbt = n.get("tag").is_some_and(|t| !t.entries().is_empty()) || n.get("components").is_some_and(|t| !t.entries().is_empty()) || n.get("nbt").is_some();
+            let nbt = n.get("tag").is_some_and(|t| !t.entries().is_empty())
+                || n.get("components").is_some_and(|t| !t.entries().is_empty())
+                || n.get("nbt").is_some();
             (id.to_string(), count, nbt)
         }
         _ => {
@@ -575,7 +799,13 @@ pub fn item_of(n: Option<&Node>) -> Option<Node> {
     if id.is_empty() || id == "minecraft:air" {
         return None;
     }
-    Some(obj().s("id", &id).n("count", count as f64).b("nbt", nbt).done())
+    Some(
+        obj()
+            .s("id", &id)
+            .n("count", count as f64)
+            .b("nbt", nbt)
+            .done(),
+    )
 }
 
 fn detect_item_style(book: &Book) -> ItemStyle {
@@ -631,7 +861,9 @@ fn resource_lang(dir: &Path) -> HashMap<String, String> {
             for ns in rd.filter_map(Result::ok).take(256) {
                 let p = ns.path().join("lang").join(format!("{lang}.json"));
                 let Some(text) = read_text(&p) else { continue };
-                let Ok(doc) = snbt::parse(&text, Dialect::Json5) else { continue };
+                let Ok(doc) = snbt::parse(&text, Dialect::Json5) else {
+                    continue;
+                };
                 for e in doc.root.entries() {
                     if let Some(s) = e.node.as_str() {
                         out.insert(e.key.clone(), s.to_string());
@@ -657,10 +889,36 @@ fn legacy_quest(id: &str, q: &Node, x_default: f64) -> Node {
         .enumerate()
         .map(|(i, t)| {
             let ty = short_type(t.str_at("type").unwrap_or("item"));
-            let item = item_of(t.get("item")).or_else(|| t.list_at("items").first().and_then(|it| item_of(it.get("item")).or_else(|| item_of(Some(it)))));
-            let tid = t.str_at("uid").or_else(|| t.str_at("id")).and_then(norm_id).unwrap_or_else(|| format!("{id}{i:X}"));
-            obj().s("id", &tid).s("type", &ty).b("known", KNOWN_TASKS.contains(&ty.as_str())).v("item", item.unwrap_or_else(json::null)).n("count", t.i64_at("count").or_else(|| t.i64_at("value")).unwrap_or(1) as f64)
-                .s("target", ["entity", "dimension", "advancement"].iter().find_map(|k| t.str_at(k)).unwrap_or("")).s("criterion", "").b("consume", false).s("title", t.str_at("title").unwrap_or("")).done()
+            let item = item_of(t.get("item")).or_else(|| {
+                t.list_at("items")
+                    .first()
+                    .and_then(|it| item_of(it.get("item")).or_else(|| item_of(Some(it))))
+            });
+            let tid = t
+                .str_at("uid")
+                .or_else(|| t.str_at("id"))
+                .and_then(norm_id)
+                .unwrap_or_else(|| format!("{id}{i:X}"));
+            obj()
+                .s("id", &tid)
+                .s("type", &ty)
+                .b("known", KNOWN_TASKS.contains(&ty.as_str()))
+                .v("item", item.unwrap_or_else(json::null))
+                .n(
+                    "count",
+                    t.i64_at("count").or_else(|| t.i64_at("value")).unwrap_or(1) as f64,
+                )
+                .s(
+                    "target",
+                    ["entity", "dimension", "advancement"]
+                        .iter()
+                        .find_map(|k| t.str_at(k))
+                        .unwrap_or(""),
+                )
+                .s("criterion", "")
+                .b("consume", false)
+                .s("title", t.str_at("title").unwrap_or(""))
+                .done()
         })
         .collect();
     let rewards: Vec<Node> = q
@@ -669,12 +927,31 @@ fn legacy_quest(id: &str, q: &Node, x_default: f64) -> Node {
         .enumerate()
         .map(|(i, r)| {
             let ty = short_type(r.str_at("type").unwrap_or("item"));
-            let rid = r.str_at("uid").or_else(|| r.str_at("id")).and_then(norm_id).unwrap_or_else(|| format!("{id}R{i:X}"));
-            obj().s("id", &rid).s("type", &ty).b("known", KNOWN_REWARDS.contains(&ty.as_str())).v("item", item_of(r.get("item")).unwrap_or_else(json::null)).n("count", r.i64_at("count").or_else(|| r.i64_at("xp")).unwrap_or(1) as f64)
-                .s("command", r.str_at("command").unwrap_or("")).s("table", "").s("title", "").done()
+            let rid = r
+                .str_at("uid")
+                .or_else(|| r.str_at("id"))
+                .and_then(norm_id)
+                .unwrap_or_else(|| format!("{id}R{i:X}"));
+            obj()
+                .s("id", &rid)
+                .s("type", &ty)
+                .b("known", KNOWN_REWARDS.contains(&ty.as_str()))
+                .v("item", item_of(r.get("item")).unwrap_or_else(json::null))
+                .n(
+                    "count",
+                    r.i64_at("count").or_else(|| r.i64_at("xp")).unwrap_or(1) as f64,
+                )
+                .s("command", r.str_at("command").unwrap_or(""))
+                .s("table", "")
+                .s("title", "")
+                .done()
         })
         .collect();
-    let deps: Vec<String> = q.list_at("dependencies").iter().filter_map(|d| d.as_str().and_then(norm_id)).collect();
+    let deps: Vec<String> = q
+        .list_at("dependencies")
+        .iter()
+        .filter_map(|d| d.as_str().and_then(norm_id))
+        .collect();
     obj()
         .s("id", id)
         .n("x", q.f64_at("x").unwrap_or(x_default))
@@ -684,7 +961,12 @@ fn legacy_quest(id: &str, q: &Node, x_default: f64) -> Node {
         .s("title", q.str_at("title").unwrap_or(""))
         .null("shown")
         .s("subtitle", q.str_at("subtitle").unwrap_or(""))
-        .strs("description", &q.strings_at("description").or_else(|| q.strings_at("text")).unwrap_or_default())
+        .strs(
+            "description",
+            &q.strings_at("description")
+                .or_else(|| q.strings_at("text"))
+                .unwrap_or_default(),
+        )
         .strs("deps", &deps)
         .v("icon", item_of(q.get("icon")).unwrap_or_else(json::null))
         .b("optional", q.bool_at("optional").unwrap_or(false))
@@ -695,7 +977,12 @@ fn legacy_quest(id: &str, q: &Node, x_default: f64) -> Node {
         .done()
 }
 
-fn legacy_book(format: Format, chapters: Vec<Node>, problems: &[(String, String)], title: &str) -> Node {
+fn legacy_book(
+    format: Format,
+    chapters: Vec<Node>,
+    problems: &[(String, String)],
+    title: &str,
+) -> Node {
     obj()
         .s("format", format.id())
         .null("readOnly")
@@ -710,7 +997,15 @@ fn legacy_book(format: Format, chapters: Vec<Node>, problems: &[(String, String)
         .v("chapters", Node::list(chapters))
         .v("tables", Node::list(vec![]))
         .v("revs", Node::compound())
-        .v("problems", Node::list(problems.iter().map(|(f, e)| obj().s("file", f).s("error", e).done()).collect()))
+        .v(
+            "problems",
+            Node::list(
+                problems
+                    .iter()
+                    .map(|(f, e)| obj().s("file", f).s("error", e).done())
+                    .collect(),
+            ),
+        )
         .done()
 }
 
@@ -727,17 +1022,42 @@ fn parse_file(p: &Path, base_dir: &Path, problems: &mut Vec<(String, String)>) -
 
 /// 1.12: `normal/chapters/<id главы>/chapter.snbt` + `<id квеста>.snbt`.
 fn legacy_112(root: &Path, _base: &str, problems: &mut Vec<(String, String)>) -> Node {
-    let title = parse_file(&root.join("file.snbt"), root, problems).and_then(|f| f.str_at("title").map(str::to_string)).unwrap_or_default();
+    let title = parse_file(&root.join("file.snbt"), root, problems)
+        .and_then(|f| f.str_at("title").map(str::to_string))
+        .unwrap_or_default();
     let mut chapters = Vec::new();
-    let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("chapters")).map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("chapters"))
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
     dirs.sort();
     let index = parse_file(&root.join("index.snbt"), root, problems);
-    let order: Vec<String> = index.as_ref().map(|i| i.list_at("index").iter().filter_map(|x| x.as_str().and_then(norm_id)).collect()).unwrap_or_default();
+    let order: Vec<String> = index
+        .as_ref()
+        .map(|i| {
+            i.list_at("index")
+                .iter()
+                .filter_map(|x| x.as_str().and_then(norm_id))
+                .collect()
+        })
+        .unwrap_or_default();
     for d in dirs {
-        let cid_raw = d.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-        let Some(cid) = norm_id(&cid_raw) else { continue };
+        let cid_raw = d
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let Some(cid) = norm_id(&cid_raw) else {
+            continue;
+        };
         let ch = parse_file(&d.join("chapter.snbt"), root, problems).unwrap_or_else(Node::compound);
-        let mut files: Vec<PathBuf> = fs::read_dir(&d).map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).collect()).unwrap_or_default();
+        let mut files: Vec<PathBuf> = fs::read_dir(&d)
+            .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).collect())
+            .unwrap_or_default();
         files.sort();
         let mut quests = Vec::new();
         for (i, f) in files.iter().enumerate() {
@@ -750,7 +1070,10 @@ fn legacy_112(root: &Path, _base: &str, problems: &mut Vec<(String, String)>) ->
                 quests.push(legacy_quest(&qid, &q, i as f64));
             }
         }
-        let pos = order.iter().position(|o| *o == cid).unwrap_or(1000 + chapters.len());
+        let pos = order
+            .iter()
+            .position(|o| *o == cid)
+            .unwrap_or(1000 + chapters.len());
         chapters.push((
             pos,
             obj()
@@ -759,11 +1082,17 @@ fn legacy_112(root: &Path, _base: &str, problems: &mut Vec<(String, String)>) ->
                 .s("filename", &cid_raw)
                 .s("title", ch.str_at("title").unwrap_or(&cid_raw))
                 .null("shown")
-                .strs("subtitle", &ch.strings_at("description").unwrap_or_default())
+                .strs(
+                    "subtitle",
+                    &ch.strings_at("description").unwrap_or_default(),
+                )
                 .s("group", "")
                 .v("icon", item_of(ch.get("icon")).unwrap_or_else(json::null))
                 .n("order", pos as f64)
-                .s("defaultShape", ch.str_at("default_quest_shape").unwrap_or(""))
+                .s(
+                    "defaultShape",
+                    ch.str_at("default_quest_shape").unwrap_or(""),
+                )
                 .n("images", 0.0)
                 .v("links", Node::list(vec![]))
                 .v("quests", Node::list(quests))
@@ -771,30 +1100,67 @@ fn legacy_112(root: &Path, _base: &str, problems: &mut Vec<(String, String)>) ->
         ));
     }
     chapters.sort_by_key(|c| c.0);
-    legacy_book(Format::Legacy112, chapters.into_iter().map(|c| c.1).collect(), problems, &title)
+    legacy_book(
+        Format::Legacy112,
+        chapters.into_iter().map(|c| c.1).collect(),
+        problems,
+        &title,
+    )
 }
 
 /// Ранние 1.15–1.16: `quests/chapters/<имя>/chapter.snbt` + `<id квеста>.snbt` (id внутри файла).
-fn folder_116(root: &Path, _base: &str, problems: &mut Vec<(String, String)>, _res: &HashMap<String, String>) -> Node {
-    let title = parse_file(&root.join("data.snbt"), root, problems).and_then(|f| f.str_at("title").map(str::to_string)).unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("chapters")).map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+fn folder_116(
+    root: &Path,
+    _base: &str,
+    problems: &mut Vec<(String, String)>,
+    _res: &HashMap<String, String>,
+) -> Node {
+    let title = parse_file(&root.join("data.snbt"), root, problems)
+        .and_then(|f| f.str_at("title").map(str::to_string))
+        .unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("chapters"))
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
     dirs.sort();
     let mut chapters = Vec::new();
     for d in dirs {
-        let Some(ch) = parse_file(&d.join("chapter.snbt"), root, problems) else { continue };
-        let Some(cid) = ch.str_at("id").and_then(norm_id) else { continue };
-        let mut files: Vec<PathBuf> = fs::read_dir(&d).map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).collect()).unwrap_or_default();
+        let Some(ch) = parse_file(&d.join("chapter.snbt"), root, problems) else {
+            continue;
+        };
+        let Some(cid) = ch.str_at("id").and_then(norm_id) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = fs::read_dir(&d)
+            .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).collect())
+            .unwrap_or_default();
         files.sort();
         let mut quests = Vec::new();
         for f in &files {
             if f.file_name().is_some_and(|n| n == "chapter.snbt") {
                 continue;
             }
-            let Some(q) = parse_file(f, root, problems) else { continue };
-            let Some(qid) = q.str_at("id").and_then(norm_id).or_else(|| f.file_stem().and_then(|s| s.to_str()).and_then(norm_id)) else { continue };
+            let Some(q) = parse_file(f, root, problems) else {
+                continue;
+            };
+            let Some(qid) = q
+                .str_at("id")
+                .and_then(norm_id)
+                .or_else(|| f.file_stem().and_then(|s| s.to_str()).and_then(norm_id))
+            else {
+                continue;
+            };
             quests.push(legacy_quest(&qid, &q, 0.0));
         }
-        let name = d.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        let name = d
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_string();
         chapters.push(
             obj()
                 .s("id", &cid)
@@ -803,10 +1169,19 @@ fn folder_116(root: &Path, _base: &str, problems: &mut Vec<(String, String)>, _r
                 .s("title", ch.str_at("title").unwrap_or(&name))
                 .null("shown")
                 .strs("subtitle", &ch.strings_at("subtitle").unwrap_or_default())
-                .s("group", ch.str_at("group").and_then(norm_id).as_deref().unwrap_or(""))
+                .s(
+                    "group",
+                    ch.str_at("group")
+                        .and_then(norm_id)
+                        .as_deref()
+                        .unwrap_or(""),
+                )
                 .v("icon", item_of(ch.get("icon")).unwrap_or_else(json::null))
                 .n("order", ch.i64_at("order_index").unwrap_or(0) as f64)
-                .s("defaultShape", ch.str_at("default_quest_shape").unwrap_or(""))
+                .s(
+                    "defaultShape",
+                    ch.str_at("default_quest_shape").unwrap_or(""),
+                )
                 .n("images", 0.0)
                 .v("links", Node::list(vec![]))
                 .v("quests", Node::list(quests))
@@ -836,7 +1211,12 @@ pub fn new_id(taken: &mut HashSet<String>) -> String {
     for n in 0u64.. {
         let mut h = state.build_hasher();
         h.write_u64(n);
-        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        h.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+        );
         let v = h.finish() & 0x7FFF_FFFF_FFFF_FFFF; // FTB печатает id без знака, но храним положительные
         let id = format!("{v:016X}");
         if v > 1 && taken.insert(id.clone()) {
@@ -869,7 +1249,12 @@ impl Ctx<'_> {
             self.ids.insert(raw.to_string(), id.clone());
             return Ok(id);
         }
-        norm_id(raw).ok_or_else(|| format!("Неверный id «{}».", raw.chars().take(20).collect::<String>()))
+        norm_id(raw).ok_or_else(|| {
+            format!(
+                "Неверный id «{}».",
+                raw.chars().take(20).collect::<String>()
+            )
+        })
     }
 }
 
@@ -897,21 +1282,35 @@ fn s_or_none(s: &str) -> Option<Node> {
 
 /// Предмет в стиле книги. Существующая запись с тем же предметом не трогается (NBT сохраняется).
 fn put_item(n: &mut Node, key: &str, item: Option<&Node>, cx: &Ctx) -> bool {
-    let Some(item) = item.filter(|i| !json::is_null(Some(i))) else { return n.remove(key).is_some() };
-    let Some(id) = item.str_at("id").filter(|s| valid_item(s)) else { return false };
+    let Some(item) = item.filter(|i| !json::is_null(Some(i))) else {
+        return n.remove(key).is_some();
+    };
+    let Some(id) = item.str_at("id").filter(|s| valid_item(s)) else {
+        return false;
+    };
     let count = item.i64_at("count").unwrap_or(1).clamp(1, 1 << 30);
     if let Some(old) = n.get_mut(key) {
         let old_id = match &old.val {
             Val::Compound { .. } => old.str_at("id").map(str::to_string),
-            _ => old.as_str().map(|s| s.split_whitespace().next().unwrap_or("").to_string()),
+            _ => old
+                .as_str()
+                .map(|s| s.split_whitespace().next().unwrap_or("").to_string()),
         };
         if old_id.as_deref() == Some(id) {
             // тот же предмет: поменять разве что количество в самом стаке
             if old.is_compound() {
-                let k = if old.get("Count").is_some() { "Count" } else { "count" };
+                let k = if old.get("Count").is_some() {
+                    "Count"
+                } else {
+                    "count"
+                };
                 let cur = old.i64_at(k).unwrap_or(1);
                 if cur != count && !(cur == 1 && count == 1) {
-                    let v = if k == "Count" { Node::byte(count, cx.d) } else { Node::int(count) };
+                    let v = if k == "Count" {
+                        Node::byte(count, cx.d)
+                    } else {
+                        Node::int(count)
+                    };
                     return old.set(k, v);
                 }
             }
@@ -934,7 +1333,11 @@ fn put_item(n: &mut Node, key: &str, item: Option<&Node>, cx: &Ctx) -> bool {
             c
         }
         ItemStyle::Modern => {
-            let mut c = if cx.d == Dialect::Json5 { Node::compound() } else { Node::inline_compound() };
+            let mut c = if cx.d == Dialect::Json5 {
+                Node::compound()
+            } else {
+                Node::inline_compound()
+            };
             if cx.d == Dialect::Json5 {
                 c.set("id", Node::str(id));
                 c.set("count", Node::int(count));
@@ -950,8 +1353,18 @@ fn put_item(n: &mut Node, key: &str, item: Option<&Node>, cx: &Ctx) -> bool {
 
 pub fn valid_item(s: &str) -> bool {
     let s = s.strip_prefix('#').unwrap_or(s);
-    let Some((ns, path)) = s.split_once(':') else { return false };
-    !ns.is_empty() && !path.is_empty() && s.len() <= 200 && ns.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b)) && path.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b))
+    let Some((ns, path)) = s.split_once(':') else {
+        return false;
+    };
+    !ns.is_empty()
+        && !path.is_empty()
+        && s.len() <= 200
+        && ns
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b))
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b))
 }
 
 fn valid_shape(s: &str) -> bool {
@@ -959,11 +1372,20 @@ fn valid_shape(s: &str) -> bool {
 }
 
 fn clean_line(s: &str, max: usize) -> String {
-    s.chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect()
+    s.chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(max)
+        .collect()
 }
 
 /// Сложить список узлов (задачи/награды/квесты) по порядку модели: существующие — на месте, по id.
-fn sync_list<F>(list: &mut Node, model: &[&Node], cx: &mut Ctx, mut apply: F, label: &str) -> Result<(), String>
+fn sync_list<F>(
+    list: &mut Node,
+    model: &[&Node],
+    cx: &mut Ctx,
+    mut apply: F,
+    label: &str,
+) -> Result<(), String>
 where
     F: FnMut(&mut Node, &Node, &mut Ctx, bool) -> Result<(), String>,
 {
@@ -973,12 +1395,19 @@ where
         want.push(cx.id(raw)?);
     }
     let keep: HashSet<&String> = want.iter().collect();
-    let removed = list.retain(|n| n.str_at("id").and_then(norm_id).is_some_and(|id| keep.contains(&id)));
+    let removed = list.retain(|n| {
+        n.str_at("id")
+            .and_then(norm_id)
+            .is_some_and(|id| keep.contains(&id))
+    });
     if removed > 0 {
         cx.changes.push(format!("{label}: удалено {removed}"));
     }
     for (m, id) in model.iter().zip(&want) {
-        let pos = list.items().iter().position(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(id.as_str()));
+        let pos = list
+            .items()
+            .iter()
+            .position(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(id.as_str()));
         match pos {
             Some(i) => {
                 let node = &mut list.items_mut()[i];
@@ -992,13 +1421,22 @@ where
             }
         }
     }
-    let order: Vec<usize> = want.iter().filter_map(|id| list.items().iter().position(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(id.as_str()))).collect();
+    let order: Vec<usize> = want
+        .iter()
+        .filter_map(|id| {
+            list.items()
+                .iter()
+                .position(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(id.as_str()))
+        })
+        .collect();
     list.reorder(&order);
     Ok(())
 }
 
 fn ensure_list<'a>(n: &'a mut Node, key: &str) -> &'a mut Node {
-    if n.get(key).is_none_or(|v| !matches!(v.val, Val::List { .. })) {
+    if n.get(key)
+        .is_none_or(|v| !matches!(v.val, Val::List { .. }))
+    {
         n.set(key, Node::list(vec![]));
     }
     n.get_mut(key).unwrap()
@@ -1024,7 +1462,12 @@ fn apply_task(t: &mut Node, m: &Node, cx: &mut Ctx, fresh: bool) -> Result<(), S
         "item" => {
             put_item(t, "item", m.get("item"), cx);
             field(t, "count", Node::long(count, cx.d), Node::long(1, cx.d));
-            field(t, "consume_items", Node::bool(m.bool_at("consume").unwrap_or(false)), Node::bool(false));
+            field(
+                t,
+                "consume_items",
+                Node::bool(m.bool_at("consume").unwrap_or(false)),
+                Node::bool(false),
+            );
         }
         "kill" => {
             put(t, "entity", s_or_none(target));
@@ -1062,7 +1505,13 @@ fn apply_reward(r: &mut Node, m: &Node, cx: &mut Ctx, fresh: bool) -> Result<(),
     let cur = short_type(r.str_at("type").unwrap_or("item"));
     if fresh || cur != ty {
         if !fresh {
-            r.retain_keys(&["id", "title", "icon", "team_reward", "exclude_from_claim_all"]);
+            r.retain_keys(&[
+                "id",
+                "title",
+                "icon",
+                "team_reward",
+                "exclude_from_claim_all",
+            ]);
         }
         r.set("type", Node::str(ty));
     }
@@ -1096,7 +1545,12 @@ fn apply_reward(r: &mut Node, m: &Node, cx: &mut Ctx, fresh: bool) -> Result<(),
 impl Node {
     /// Оставляет в записи только эти ключи.
     pub fn retain_keys(&mut self, keep: &[&str]) {
-        let drop: Vec<String> = self.entries().iter().filter(|e| !keep.contains(&e.key.as_str())).map(|e| e.key.clone()).collect();
+        let drop: Vec<String> = self
+            .entries()
+            .iter()
+            .filter(|e| !keep.contains(&e.key.as_str()))
+            .map(|e| e.key.clone())
+            .collect();
         for k in drop {
             self.remove(&k);
         }
@@ -1124,7 +1578,11 @@ impl Book {
                 }
             }
         }
-        let lang = model.str_at("lang").filter(|l| valid_lang(l)).unwrap_or("en_us").to_string();
+        let lang = model
+            .str_at("lang")
+            .filter(|l| valid_lang(l))
+            .unwrap_or("en_us")
+            .to_string();
         let d = self.dialect();
         let style = self.item_style;
         let mut taken: HashSet<String> = HashSet::new();
@@ -1132,7 +1590,12 @@ impl Book {
             collect_ids(&f.doc.root, &mut taken);
         }
         let mut before: HashSet<String> = HashSet::new();
-        for f in self.chapters.iter().chain(self.groups.iter()).chain(self.tables.iter()) {
+        for f in self
+            .chapters
+            .iter()
+            .chain(self.groups.iter())
+            .chain(self.tables.iter())
+        {
             collect_ids(&f.doc.root, &mut before);
         }
         let mut ids = BTreeMap::new();
@@ -1144,31 +1607,51 @@ impl Book {
         let model_groups = model.list_at("groups");
         if model.get("groups").is_some() && (self.groups.is_some() || !model_groups.is_empty()) {
             if self.groups.is_none() {
-                self.groups = Some(File::create(format!("{}/chapter_groups.{}", self.base, self.ext()), d, self.crlf));
+                self.groups = Some(File::create(
+                    format!("{}/chapter_groups.{}", self.base, self.ext()),
+                    d,
+                    self.crlf,
+                ));
             }
             let gfile = self.groups.as_mut().unwrap();
             let list = ensure_list(&mut gfile.doc.root, "chapter_groups");
             let lang_mode = self.lang_mode;
-            let mut cx = Ctx { d, style, taken: &mut taken, ids: &mut ids, changes: &mut changes };
+            let mut cx = Ctx {
+                d,
+                style,
+                taken: &mut taken,
+                ids: &mut ids,
+                changes: &mut changes,
+            };
             let mut group_texts = Vec::new();
-            sync_list(list, &model_groups, &mut cx, |g, m, cx, fresh| {
-                if fresh {
-                    // группы FTB 1.20 пишутся в одну строку
-                    if let Val::Compound { style, .. } = &mut g.val {
-                        if cx.d != Dialect::Json5 {
-                            *style = snbt::Style::Inline;
+            sync_list(
+                list,
+                &model_groups,
+                &mut cx,
+                |g, m, cx, fresh| {
+                    if fresh {
+                        // группы FTB 1.20 пишутся в одну строку
+                        if let Val::Compound { style, .. } = &mut g.val {
+                            if cx.d != Dialect::Json5 {
+                                *style = snbt::Style::Inline;
+                            }
                         }
                     }
-                }
-                let title = clean_line(m.str_at("title").unwrap_or(""), 200);
-                let id = g.str_at("id").unwrap_or_default().to_string();
-                if lang_mode == LangMode::Inline {
-                    field(g, "title", Node::str(&title), Node::str(""));
-                } else {
-                    group_texts.push((format!("chapter_group.{id}.title"), s_or_none(&title), String::new()));
-                }
-                Ok(())
-            }, "Группы глав")?;
+                    let title = clean_line(m.str_at("title").unwrap_or(""), 200);
+                    let id = g.str_at("id").unwrap_or_default().to_string();
+                    if lang_mode == LangMode::Inline {
+                        field(g, "title", Node::str(&title), Node::str(""));
+                    } else {
+                        group_texts.push((
+                            format!("chapter_group.{id}.title"),
+                            s_or_none(&title),
+                            String::new(),
+                        ));
+                    }
+                    Ok(())
+                },
+                "Группы глав",
+            )?;
             texts.items.extend(group_texts);
         }
 
@@ -1186,22 +1669,41 @@ impl Book {
         let mut keep_chapters: HashSet<String> = HashSet::new();
         for (ci, mc) in model_chapters.iter().enumerate() {
             let raw = mc.str_at("id").unwrap_or_default();
-            let mut cx = Ctx { d, style, taken: &mut taken, ids: &mut ids, changes: &mut changes };
+            let mut cx = Ctx {
+                d,
+                style,
+                taken: &mut taken,
+                ids: &mut ids,
+                changes: &mut changes,
+            };
             let cid = cx.id(raw)?;
             keep_chapters.insert(cid.clone());
-            let idx = match self.chapters.iter().position(|c| c.doc.root.str_at("id").and_then(norm_id).as_deref() == Some(cid.as_str())) {
+            let idx = match self.chapters.iter().position(|c| {
+                c.doc.root.str_at("id").and_then(norm_id).as_deref() == Some(cid.as_str())
+            }) {
                 Some(i) => i,
                 None => {
                     // новая глава: свой файл с уникальным именем
-                    let wanted = slug(mc.str_at("filename").filter(|s| !s.is_empty()).or_else(|| mc.str_at("title")).unwrap_or("chapter"));
+                    let wanted = slug(
+                        mc.str_at("filename")
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| mc.str_at("title"))
+                            .unwrap_or("chapter"),
+                    );
                     let mut name = wanted.clone();
                     let mut k = 2;
-                    while self.chapters.iter().any(|c| file_stem(&c.rel) == name) || seen_files.contains(&name) {
+                    while self.chapters.iter().any(|c| file_stem(&c.rel) == name)
+                        || seen_files.contains(&name)
+                    {
                         name = format!("{wanted}_{k}");
                         k += 1;
                     }
                     seen_files.insert(name.clone());
-                    let mut f = File::create(format!("{}/chapters/{name}.{}", self.base, self.ext()), d, self.crlf);
+                    let mut f = File::create(
+                        format!("{}/chapters/{name}.{}", self.base, self.ext()),
+                        d,
+                        self.crlf,
+                    );
                     let r = &mut f.doc.root;
                     if d == Dialect::Json5 {
                         r.set("id", Node::str(&cid));
@@ -1216,12 +1718,20 @@ impl Book {
                         r.set("quest_links", Node::list(vec![]));
                         r.set("quests", Node::list(vec![]));
                     }
-                    cx.changes.push(format!("Новая глава «{}»", mc.str_at("title").unwrap_or(&name)));
+                    cx.changes.push(format!(
+                        "Новая глава «{}»",
+                        mc.str_at("title").unwrap_or(&name)
+                    ));
                     self.chapters.push(f);
                     self.chapters.len() - 1
                 }
             };
-            let filename = self.chapters[idx].doc.root.str_at("filename").map(str::to_string).unwrap_or_else(|| file_stem(&self.chapters[idx].rel));
+            let filename = self.chapters[idx]
+                .doc
+                .root
+                .str_at("filename")
+                .map(str::to_string)
+                .unwrap_or_else(|| file_stem(&self.chapters[idx].rel));
             let lang_mode = self.lang_mode;
             let root = &mut self.chapters[idx].doc.root;
             // поля главы
@@ -1229,7 +1739,11 @@ impl Book {
             if lang_mode == LangMode::Inline {
                 field(root, "title", Node::str(&title), Node::str(""));
             } else {
-                texts.items.push((format!("chapter.{cid}.title"), s_or_none(&title), String::new()));
+                texts.items.push((
+                    format!("chapter.{cid}.title"),
+                    s_or_none(&title),
+                    String::new(),
+                ));
             }
             let group = mc.str_at("group").and_then(norm_id);
             let old_group = root.str_at("group").and_then(norm_id);
@@ -1254,23 +1768,40 @@ impl Book {
             let list = ensure_list(root, "quests");
             let mut quest_texts = Vec::new();
             let pool_ref = &mut pool;
-            sync_list_with_pool(list, &model_quests, &mut cx, pool_ref, |q, m, cx, fresh| apply_quest(q, m, cx, fresh, lang_mode, &mut quest_texts, &filename))?;
+            sync_list_with_pool(list, &model_quests, &mut cx, pool_ref, |q, m, cx, fresh| {
+                apply_quest(q, m, cx, fresh, lang_mode, &mut quest_texts, &filename)
+            })?;
             texts.items.extend(quest_texts);
         }
         // удалённые главы
         let mut removed_chapters = Vec::new();
         self.chapters.retain(|c| {
-            let id = c.doc.root.str_at("id").and_then(norm_id).unwrap_or_default();
+            let id = c
+                .doc
+                .root
+                .str_at("id")
+                .and_then(norm_id)
+                .unwrap_or_default();
             let keep = keep_chapters.contains(&id) || model.get("chapters").is_none();
             if !keep {
-                removed_chapters.push((c.rel.clone(), id, c.doc.root.str_at("filename").map(str::to_string).unwrap_or_else(|| file_stem(&c.rel))));
+                removed_chapters.push((
+                    c.rel.clone(),
+                    id,
+                    c.doc
+                        .root
+                        .str_at("filename")
+                        .map(str::to_string)
+                        .unwrap_or_else(|| file_stem(&c.rel)),
+                ));
             }
             keep
         });
         for (rel, id, filename) in &removed_chapters {
             changes.push(format!("Глава удалена ({})", file_stem(rel)));
             writes.push((rel.clone(), None));
-            texts.items.push((format!("chapter.{id}.title"), None, String::new()));
+            texts
+                .items
+                .push((format!("chapter.{id}.title"), None, String::new()));
             if self.lang_mode == LangMode::Split {
                 for l in self.lang.keys() {
                     let lrel = format!("{}/lang/{l}/chapters/{filename}.{}", self.base, self.ext());
@@ -1307,7 +1838,13 @@ impl Book {
                         .filter(|e| {
                             let mut parts = e.key.split('.');
                             let kind = parts.next().unwrap_or("");
-                            matches!(kind, "quest" | "task" | "reward" | "chapter" | "chapter_group") && parts.next().and_then(norm_id).is_some_and(|id| before.contains(&id) && !alive.contains(&id))
+                            matches!(
+                                kind,
+                                "quest" | "task" | "reward" | "chapter" | "chapter_group"
+                            ) && parts
+                                .next()
+                                .and_then(norm_id)
+                                .is_some_and(|id| before.contains(&id) && !alive.contains(&id))
                         })
                         .map(|e| e.key.clone())
                         .collect();
@@ -1331,13 +1868,20 @@ impl Book {
         if writes.is_empty() {
             changes.clear();
         }
-        Ok(Plan { writes, changes, ids })
+        Ok(Plan {
+            writes,
+            changes,
+            ids,
+        })
     }
 
     fn put_texts(&mut self, lang: &str, items: &[(String, Option<Node>, String)]) {
         // только то, что отличается от показанного автору (с запасным английским): иначе сохранение без правок
         // скопировало бы все английские тексты в другой язык
-        let empty = |n: &Node| n.as_str().is_some_and(str::is_empty) || matches!(&n.val, Val::List { items, .. } if items.is_empty());
+        let empty = |n: &Node| {
+            n.as_str().is_some_and(str::is_empty)
+                || matches!(&n.val, Val::List { items, .. } if items.is_empty())
+        };
         let items: Vec<(String, Option<Node>, String)> = items
             .iter()
             .filter(|(key, value, _)| match (self.lang_get(lang, key), value) {
@@ -1371,9 +1915,13 @@ impl Book {
             let Some(v) = value else { continue };
             let rel = match mode {
                 LangMode::Single => format!("{base}/lang/{lang}.{ext}"),
-                _ if key.starts_with("chapter_group.") => format!("{base}/lang/{lang}/chapter_group.{ext}"),
+                _ if key.starts_with("chapter_group.") => {
+                    format!("{base}/lang/{lang}/chapter_group.{ext}")
+                }
                 _ if key.starts_with("chapter.") => format!("{base}/lang/{lang}/chapter.{ext}"),
-                _ if key.starts_with("reward_table.") => format!("{base}/lang/{lang}/reward_table.{ext}"),
+                _ if key.starts_with("reward_table.") => {
+                    format!("{base}/lang/{lang}/reward_table.{ext}")
+                }
                 _ => format!("{base}/lang/{lang}/chapters/{chapter}.{ext}"),
             };
             let idx = match files.iter().position(|f| f.rel == rel) {
@@ -1389,7 +1937,13 @@ impl Book {
 }
 
 /// Как `sync_list`, но квест может прийти из другой главы — тогда переносится целиком (с неизвестными полями).
-fn sync_list_with_pool<F>(list: &mut Node, model: &[&Node], cx: &mut Ctx, pool: &mut HashMap<String, Node>, mut apply: F) -> Result<(), String>
+fn sync_list_with_pool<F>(
+    list: &mut Node,
+    model: &[&Node],
+    cx: &mut Ctx,
+    pool: &mut HashMap<String, Node>,
+    mut apply: F,
+) -> Result<(), String>
 where
     F: FnMut(&mut Node, &Node, &mut Ctx, bool) -> Result<(), String>,
 {
@@ -1398,12 +1952,20 @@ where
         want.push(cx.id(m.str_at("id").unwrap_or_default())?);
     }
     let keep: HashSet<&String> = want.iter().collect();
-    let removed = list.retain(|n| n.str_at("id").and_then(norm_id).is_some_and(|id| keep.contains(&id)));
+    let removed = list.retain(|n| {
+        n.str_at("id")
+            .and_then(norm_id)
+            .is_some_and(|id| keep.contains(&id))
+    });
     if removed > 0 {
-        cx.changes.push(format!("Квестов убрано из главы: {removed}"));
+        cx.changes
+            .push(format!("Квестов убрано из главы: {removed}"));
     }
     for (m, id) in model.iter().zip(&want) {
-        let pos = list.items().iter().position(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(id.as_str()));
+        let pos = list
+            .items()
+            .iter()
+            .position(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(id.as_str()));
         match pos {
             Some(i) => apply(&mut list.items_mut()[i], m, cx, false)?,
             None => {
@@ -1412,7 +1974,10 @@ where
                     None => {
                         let mut n = Node::compound();
                         n.set("id", Node::str(id));
-                        cx.changes.push(format!("Новый квест «{}»", m.str_at("title").unwrap_or("без названия")));
+                        cx.changes.push(format!(
+                            "Новый квест «{}»",
+                            m.str_at("title").unwrap_or("без названия")
+                        ));
                         (n, true)
                     }
                 };
@@ -1421,12 +1986,27 @@ where
             }
         }
     }
-    let order: Vec<usize> = want.iter().filter_map(|id| list.items().iter().position(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(id.as_str()))).collect();
+    let order: Vec<usize> = want
+        .iter()
+        .filter_map(|id| {
+            list.items()
+                .iter()
+                .position(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(id.as_str()))
+        })
+        .collect();
     list.reorder(&order);
     Ok(())
 }
 
-fn apply_quest(q: &mut Node, m: &Node, cx: &mut Ctx, fresh: bool, mode: LangMode, texts: &mut Vec<(String, Option<Node>, String)>, chapter_file: &str) -> Result<(), String> {
+fn apply_quest(
+    q: &mut Node,
+    m: &Node,
+    cx: &mut Ctx,
+    fresh: bool,
+    mode: LangMode,
+    texts: &mut Vec<(String, Option<Node>, String)>,
+    chapter_file: &str,
+) -> Result<(), String> {
     let id = q.str_at("id").and_then(norm_id).unwrap_or_default();
     let before = if fresh { None } else { Some(q.clone()) };
     // позиция и вид
@@ -1443,8 +2023,18 @@ fn apply_quest(q: &mut Node, m: &Node, cx: &mut Ctx, fresh: bool, mode: LangMode
     if valid_shape(shape) {
         field(q, "shape", Node::str(shape), Node::str(""));
     }
-    field(q, "optional", Node::bool(m.bool_at("optional").unwrap_or(false)), Node::bool(false));
-    field(q, "hide_dependency_lines", Node::bool(m.bool_at("hideLines").unwrap_or(false)), Node::bool(false));
+    field(
+        q,
+        "optional",
+        Node::bool(m.bool_at("optional").unwrap_or(false)),
+        Node::bool(false),
+    );
+    field(
+        q,
+        "hide_dependency_lines",
+        Node::bool(m.bool_at("hideLines").unwrap_or(false)),
+        Node::bool(false),
+    );
     if m.get("icon").is_some() {
         put_item(q, "icon", m.get("icon"), cx);
     }
@@ -1458,25 +2048,57 @@ fn apply_quest(q: &mut Node, m: &Node, cx: &mut Ctx, fresh: bool, mode: LangMode
             }
         }
     }
-    let same_deps = q.list_at("dependencies").iter().filter_map(|d| d.as_str().and_then(norm_id)).collect::<Vec<_>>() == deps;
+    let same_deps = q
+        .list_at("dependencies")
+        .iter()
+        .filter_map(|d| d.as_str().and_then(norm_id))
+        .collect::<Vec<_>>()
+        == deps;
     if !same_deps {
-        put(q, "dependencies", (!deps.is_empty()).then(|| Node::list(deps.iter().map(|d| Node::str(d)).collect())));
+        put(
+            q,
+            "dependencies",
+            (!deps.is_empty()).then(|| Node::list(deps.iter().map(|d| Node::str(d)).collect())),
+        );
     }
     // тексты
     let title = clean_line(m.str_at("title").unwrap_or(""), 300);
     let subtitle = clean_line(m.str_at("subtitle").unwrap_or(""), 300);
-    let desc: Vec<String> = m.list_at("description").iter().filter_map(|l| l.as_str()).map(|l| clean_line(l, 4000)).take(200).collect();
+    let desc: Vec<String> = m
+        .list_at("description")
+        .iter()
+        .filter_map(|l| l.as_str())
+        .map(|l| clean_line(l, 4000))
+        .take(200)
+        .collect();
     if mode == LangMode::Inline {
         field(q, "title", Node::str(&title), Node::str(""));
         field(q, "subtitle", Node::str(&subtitle), Node::str(""));
         let same = q.strings_at("description").unwrap_or_default() == desc;
         if !same {
-            field(q, "description", Node::list(desc.iter().map(|l| Node::str(l)).collect()), Node::list(vec![]));
+            field(
+                q,
+                "description",
+                Node::list(desc.iter().map(|l| Node::str(l)).collect()),
+                Node::list(vec![]),
+            );
         }
     } else {
-        texts.push((format!("quest.{id}.title"), s_or_none(&title), chapter_file.to_string()));
-        texts.push((format!("quest.{id}.quest_subtitle"), s_or_none(&subtitle), chapter_file.to_string()));
-        texts.push((format!("quest.{id}.quest_desc"), (!desc.is_empty()).then(|| Node::list(desc.iter().map(|l| Node::str(l)).collect())), chapter_file.to_string()));
+        texts.push((
+            format!("quest.{id}.title"),
+            s_or_none(&title),
+            chapter_file.to_string(),
+        ));
+        texts.push((
+            format!("quest.{id}.quest_subtitle"),
+            s_or_none(&subtitle),
+            chapter_file.to_string(),
+        ));
+        texts.push((
+            format!("quest.{id}.quest_desc"),
+            (!desc.is_empty()).then(|| Node::list(desc.iter().map(|l| Node::str(l)).collect())),
+            chapter_file.to_string(),
+        ));
     }
     // задачи и награды
     let tasks = m.list_at("tasks");
@@ -1501,24 +2123,46 @@ fn apply_quest(q: &mut Node, m: &Node, cx: &mut Ctx, fresh: bool, mode: LangMode
             for t in list.iter() {
                 if let (Some(raw), Some(tt)) = (t.str_at("id"), t.str_at("title")) {
                     let tid = cx.id(raw)?;
-                    texts.push((format!("{key}.{tid}.title"), s_or_none(&clean_line(tt, 300)), chapter_file.to_string()));
+                    texts.push((
+                        format!("{key}.{tid}.title"),
+                        s_or_none(&clean_line(tt, 300)),
+                        chapter_file.to_string(),
+                    ));
                 }
             }
         }
     } else {
         for (key, list) in [("tasks", &tasks), ("rewards", &rewards)] {
             for t in list.iter() {
-                let (Some(raw), Some(tt)) = (t.str_at("id"), t.str_at("title")) else { continue };
+                let (Some(raw), Some(tt)) = (t.str_at("id"), t.str_at("title")) else {
+                    continue;
+                };
                 let tid = cx.id(raw)?;
-                if let Some(node) = q.get_mut(key).and_then(|l| l.items_mut().into_iter().find(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(tid.as_str()))) {
-                    field(node, "title", Node::str(&clean_line(tt, 300)), Node::str(""));
+                if let Some(node) = q.get_mut(key).and_then(|l| {
+                    l.items_mut()
+                        .into_iter()
+                        .find(|n| n.str_at("id").and_then(norm_id).as_deref() == Some(tid.as_str()))
+                }) {
+                    field(
+                        node,
+                        "title",
+                        Node::str(&clean_line(tt, 300)),
+                        Node::str(""),
+                    );
                 }
             }
         }
     }
     if let Some(b) = before {
         if !b.same(q) {
-            cx.changes.push(format!("Квест «{}» изменён", if title.is_empty() { id.clone() } else { title.clone() }));
+            cx.changes.push(format!(
+                "Квест «{}» изменён",
+                if title.is_empty() {
+                    id.clone()
+                } else {
+                    title.clone()
+                }
+            ));
         }
     }
     Ok(())
@@ -1584,10 +2228,35 @@ pub fn strip_format(s: &str) -> String {
 
 fn translit(c: char) -> Option<&'static str> {
     Some(match c {
-        'а' => "a", 'б' => "b", 'в' => "v", 'г' => "g", 'д' => "d", 'е' | 'ё' | 'э' => "e", 'ж' => "zh", 'з' => "z",
-        'и' | 'й' => "i", 'к' => "k", 'л' => "l", 'м' => "m", 'н' => "n", 'о' => "o", 'п' => "p", 'р' => "r",
-        'с' => "s", 'т' => "t", 'у' => "u", 'ф' => "f", 'х' => "h", 'ц' => "c", 'ч' => "ch", 'ш' => "sh",
-        'щ' => "sch", 'ы' => "y", 'ю' => "yu", 'я' => "ya", 'ь' | 'ъ' => "",
+        'а' => "a",
+        'б' => "b",
+        'в' => "v",
+        'г' => "g",
+        'д' => "d",
+        'е' | 'ё' | 'э' => "e",
+        'ж' => "zh",
+        'з' => "z",
+        'и' | 'й' => "i",
+        'к' => "k",
+        'л' => "l",
+        'м' => "m",
+        'н' => "n",
+        'о' => "o",
+        'п' => "p",
+        'р' => "r",
+        'с' => "s",
+        'т' => "t",
+        'у' => "u",
+        'ф' => "f",
+        'х' => "h",
+        'ц' => "c",
+        'ч' => "ch",
+        'ш' => "sh",
+        'щ' => "sch",
+        'ы' => "y",
+        'ю' => "yu",
+        'я' => "ya",
+        'ь' | 'ъ' => "",
         _ => return None,
     })
 }
@@ -1595,17 +2264,23 @@ fn translit(c: char) -> Option<&'static str> {
 /// Записывает план на диск: каждый файл — через временный рядом и переименование. Пути — только внутри книги.
 pub fn write_plan(dir: &Path, base: &str, plan: &Plan) -> Result<(), String> {
     for (rel, text) in &plan.writes {
-        if !rel.starts_with(base) || rel.split('/').any(|p| p == ".." || p.is_empty()) || rel.contains(':') || rel.contains('\\') {
+        if !rel.starts_with(base)
+            || rel.split('/').any(|p| p == ".." || p.is_empty())
+            || rel.contains(':')
+            || rel.contains('\\')
+        {
             return Err(format!("Недопустимый путь {rel}."));
         }
         let path = dir.join(rel);
         match text {
             Some(t) => {
                 if let Some(parent) = path.parent() {
-                    fs::create_dir_all(parent).map_err(|e| format!("Не удалось создать папку для {rel} ({e})."))?;
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Не удалось создать папку для {rel} ({e})."))?;
                 }
                 let tmp = path.with_extension("vorda-tmp");
-                fs::write(&tmp, t.as_bytes()).map_err(|e| format!("Не удалось записать {rel} ({e})."))?;
+                fs::write(&tmp, t.as_bytes())
+                    .map_err(|e| format!("Не удалось записать {rel} ({e})."))?;
                 fs::rename(&tmp, &path).map_err(|e| {
                     let _ = fs::remove_file(&tmp);
                     format!("Не удалось записать {rel} ({e}).")
@@ -1613,7 +2288,8 @@ pub fn write_plan(dir: &Path, base: &str, plan: &Plan) -> Result<(), String> {
             }
             None => {
                 if path.is_file() {
-                    fs::remove_file(&path).map_err(|e| format!("Не удалось удалить {rel} ({e})."))?;
+                    fs::remove_file(&path)
+                        .map_err(|e| format!("Не удалось удалить {rel} ({e})."))?;
                 }
             }
         }
@@ -1628,7 +2304,20 @@ pub fn plan_json(plan: &Plan) -> Node {
         ids.set(k, Node::str(v));
     }
     obj()
-        .strs("files", &plan.writes.iter().map(|(r, t)| if t.is_some() { r.clone() } else { format!("− {r}") }).collect::<Vec<_>>())
+        .strs(
+            "files",
+            &plan
+                .writes
+                .iter()
+                .map(|(r, t)| {
+                    if t.is_some() {
+                        r.clone()
+                    } else {
+                        format!("− {r}")
+                    }
+                })
+                .collect::<Vec<_>>(),
+        )
         .strs("changes", &plan.changes)
         .v("ids", ids)
         .done()

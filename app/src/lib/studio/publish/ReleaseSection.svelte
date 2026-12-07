@@ -1,6 +1,7 @@
 <script lang="ts">
   // Выпуск: заявка в каталог VORDA (модерация командой), файлы для Modrinth и CurseForge (ссылками, без чужих jar),
   // черновик страницы проекта.
+  import { untrack } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api } from './api';
@@ -14,9 +15,9 @@
   let planBusy = $state(false);
   let busy = $state<string | null>(null);
   let page = $state<PageDraft | null>(null);
-  let summary = $state(o.state.summary);
-  let description = $state(o.state.description);
-  let author = $state(o.state.author);
+  let summary = $state(untrack(() => o.state.summary));
+  let description = $state(untrack(() => o.state.description));
+  let author = $state(untrack(() => o.state.author));
 
   const groups = $derived(plan ? planGroups(plan) : []);
 

@@ -384,7 +384,7 @@ pub fn build(spec: &Spec, ctx: &Ctx) -> Result<Output, String> {
         let Some((placed, conf)) = patch_ore(ctx.pack, o, e) else { continue };
         dp.insert(dp_path("worldgen/placed_feature", &o.id), placed);
         if let (Some(c), Some((cid, _))) = (conf, &o.conf_src) {
-            dp.insert(dp_path("worldgen/configured_feature", cid), c);
+            dp.insert(dp_path(f.feature_dir, cid), c);
         }
     }
 
@@ -584,6 +584,8 @@ pub fn patch_ore(pack: &Pack, o: &Ore, e: &OreEdit) -> Option<(Value, Option<Val
             Some(inline @ Value::Object(_)) => {
                 if let Some(c) = inline.get_mut("config") {
                     c["size"] = json!(size);
+                } else if inline.get("size").is_some() {
+                    inline["size"] = json!(size); // 26.3+: без обёртки config
                 }
             }
             _ => {
@@ -591,6 +593,9 @@ pub fn patch_ore(pack: &Pack, o: &Ore, e: &OreEdit) -> Option<(Value, Option<Val
                     if let Some(mut c) = read_json_entry(pack, cs) {
                         if c.get("config").is_some() {
                             c["config"]["size"] = json!(size);
+                            conf_out = Some(c);
+                        } else if c.get("size").is_some() {
+                            c["size"] = json!(size);
                             conf_out = Some(c);
                         }
                     }
@@ -635,14 +640,31 @@ pub fn patch_spawns(mut v: Value, entity: &str, e: &SpawnEdit, loader: &str) -> 
         if let Some(w) = e.weight {
             s["weight"] = json!(w.min(10_000));
         }
-        let min = e.min.unwrap_or_else(|| int_of(s.get("minCount"), 1) as u32).clamp(1, 64);
-        let max = e.max.unwrap_or_else(|| int_of(s.get("maxCount"), 1) as u32).clamp(1, 64);
-        s["minCount"] = json!(min.min(max));
-        s["maxCount"] = json!(min.max(max));
+        let (old_min, old_max) = group_of(s);
+        let min = e.min.unwrap_or(old_min).clamp(1, 64);
+        let max = e.max.unwrap_or(old_max).clamp(1, 64);
+        let (lo, hi) = (min.min(max), min.max(max));
+        if s.get("minCount").is_none() && s.get("count").is_some() {
+            // 26.3+: count — число или uniform
+            s["count"] = if lo == hi { json!(lo) } else { json!({ "type": "minecraft:uniform", "min_inclusive": lo, "max_inclusive": hi }) };
+        } else {
+            s["minCount"] = json!(lo);
+            s["maxCount"] = json!(hi);
+        }
         true
     };
     let mut empty_modifier = false;
-    match v.get_mut("spawners") {
+    match biome_spawners_mut(&mut v) {
+        // модификатор Forge/NeoForge с одним мобом: {"type": "minecraft:zombie", ...}
+        Some(s @ Value::Object(_)) if s.get("type").is_some() => {
+            let mut one = s.clone();
+            if !fix(&mut one) {
+                empty_modifier = true;
+            } else {
+                *s = one;
+            }
+        }
+        // биом: {"monster": [...], "creature": [...]}
         Some(Value::Object(cats)) => {
             for list in cats.values_mut() {
                 if let Some(a) = list.as_array_mut() {
@@ -653,14 +675,6 @@ pub fn patch_spawns(mut v: Value, entity: &str, e: &SpawnEdit, loader: &str) -> 
         Some(Value::Array(a)) => {
             a.retain_mut(fix);
             empty_modifier = a.is_empty();
-        }
-        Some(s @ Value::Object(_)) => {
-            let mut one = s.clone();
-            if !fix(&mut one) {
-                empty_modifier = true;
-            } else {
-                *s = one;
-            }
         }
         _ => {}
     }

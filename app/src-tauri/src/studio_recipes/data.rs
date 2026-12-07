@@ -27,6 +27,9 @@ pub struct Fmt {
     pub recipe_dir: &'static str,
     pub loot_dir: &'static str,
     pub item_tags_dir: &'static str,
+    /// Папка настроенных фич (размер жилы): `worldgen/configured_feature`, с 26.3 — `worldgen/feature`
+    #[serde(skip)]
+    pub feature_dir: &'static str,
     /// Датапаки есть (1.13+)
     pub datapacks: bool,
     /// Результат `{"id": …}` вместо `{"item": …}` (1.20.5+)
@@ -51,6 +54,7 @@ impl Fmt {
             recipe_dir: if new_dirs { "recipe" } else { "recipes" },
             loot_dir: if new_dirs { "loot_table" } else { "loot_tables" },
             item_tags_dir: if new_dirs { "tags/item" } else { "tags/items" },
+            feature_dir: if v >= (26, 3, 0) { "worldgen/feature" } else { "worldgen/configured_feature" },
             datapacks: v >= (1, 13, 0),
             result_id: v >= (1, 20, 5),
             plain_ingredients: v >= (1, 21, 2),
@@ -538,6 +542,35 @@ pub fn int_of(v: Option<&Value>, or: i64) -> i64 {
 }
 pub fn bool_of(o: &Value, k: &str) -> bool {
     o.get(k).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Мобы биома: до 26.3 — `spawners`, с 26.3 — атрибут `minecraft:gameplay/natural_mob_spawns` (значение или {argument}).
+pub fn biome_spawners(o: &Value) -> Option<&Value> {
+    if let Some(s) = o.get("spawners") {
+        return Some(s);
+    }
+    let a = o.get("attributes")?.get(NATURAL_SPAWNS)?;
+    a.get("argument").unwrap_or(a).get("spawns_by_category")
+}
+pub fn biome_spawners_mut(o: &mut Value) -> Option<&mut Value> {
+    if o.get("spawners").is_some() {
+        return o.get_mut("spawners");
+    }
+    let a = o.get_mut("attributes")?.get_mut(NATURAL_SPAWNS)?;
+    let a = if a.get("argument").is_some() { a.get_mut("argument")? } else { a };
+    a.get_mut("spawns_by_category")
+}
+pub const NATURAL_SPAWNS: &str = "minecraft:gameplay/natural_mob_spawns";
+
+/// Размер стаи: `minCount`/`maxCount` до 26.3, `count` (число или провайдер) с 26.3.
+pub fn group_of(s: &Value) -> (u32, u32) {
+    if s.get("minCount").is_none() && s.get("maxCount").is_none() {
+        if let Some(c) = s.get("count") {
+            let r = range(Some(c));
+            return (r[0].max(0.0).round() as u32, r[1].max(0.0).round() as u32);
+        }
+    }
+    (int_of(s.get("minCount"), 1).max(0) as u32, int_of(s.get("maxCount"), 1).max(0) as u32)
 }
 
 /// Числовой провайдер (лут, генерация): число, {min,max}, uniform, binomial {n,p}, constant {value} → [min, max].

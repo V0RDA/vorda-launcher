@@ -115,6 +115,7 @@ impl Reader {
                 "tags/worldgen/biome/",
                 "worldgen/placed_feature/",
                 "worldgen/configured_feature/",
+                "worldgen/feature/",
                 "worldgen/biome/",
                 "dimension/",
                 "dimension_type/",
@@ -173,6 +174,9 @@ impl Reader {
             self.placed.insert(id_of(ns, rest, "worldgen/placed_feature/"), (o, src));
         } else if rest.starts_with("worldgen/configured_feature/") {
             self.configured.insert(id_of(ns, rest, "worldgen/configured_feature/"), (o, src));
+        } else if rest.starts_with("worldgen/feature/") {
+            // 26.3+: configured_feature переименована в feature
+            self.configured.insert(id_of(ns, rest, "worldgen/feature/"), (o, src));
         } else if rest.starts_with("worldgen/biome/") {
             self.biome(id_of(ns, rest, "worldgen/biome/"), &o, src);
         } else if rest.starts_with("dimension/") {
@@ -367,7 +371,7 @@ impl Reader {
             }
         }
         let mut rules = Vec::new();
-        if let Some(Value::Object(sp)) = o.get("spawners") {
+        if let Some(Value::Object(sp)) = biome_spawners(o) {
             for (cat, list) in sp {
                 for s in list.as_array().into_iter().flatten() {
                     if let Some(t) = str_of(s, "type") {
@@ -693,8 +697,8 @@ fn spawn_rule(file_kind: &str, file: &str, cat: &str, s: &Value, src: &Src) -> S
         file: file.into(),
         category: cat.into(),
         weight: int_of(s.get("weight"), 1).max(0) as u32,
-        min: int_of(s.get("minCount"), 1).max(0) as u32,
-        max: int_of(s.get("maxCount"), 1).max(0) as u32,
+        min: group_of(s).0,
+        max: group_of(s).1,
         src: Some(src.clone()),
     }
 }
@@ -789,6 +793,11 @@ fn states(e: &Value, out: &mut BTreeSet<String>, depth: u32) {
                 if k == "Name" {
                     if let Some(s) = v.as_str() {
                         out.insert(full(s));
+                    }
+                } else if k == "state" && v.is_string() {
+                    // 26.3+: состояние блока строкой "minecraft:diamond_ore"
+                    if let Some(s) = v.as_str() {
+                        out.insert(full(s.split('[').next().unwrap_or(s)));
                     }
                 } else {
                     states(v, out, depth + 1);

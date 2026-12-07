@@ -1,0 +1,770 @@
+<!-- Студия → «Квесты и достижения» (docs/handoff/studio-quests.md, концепт docs/concepts-07-12/studio-quests.html, вариант 1A).
+     Книга FTB Quests сборки: главы и группы слева, холст главы, свойства квеста справа. Проверка книги — живая,
+     сохранение — только изменённые файлы, перед первой записью — снимок «Машины времени», откат одним кликом.
+     Вкладка «Достижения» — свои advancements датапаком vorda_studio. -->
+<script lang="ts">
+  import Icon from '$lib/icons/Icon.svelte';
+  import { toasts } from '$lib/state/toasts.svelte';
+  import { onMount, tick } from 'svelte';
+  import type { StudioPanelProps } from '../modules';
+  import Advancements from './Advancements.svelte';
+  import { api } from './api';
+  import Canvas from './Canvas.svelte';
+  import DraftDialog from './DraftDialog.svelte';
+  import Inspector from './Inspector.svelte';
+  import ItemIcon from './ItemIcon.svelte';
+  import ItemPicker from './ItemPicker.svelte';
+  import {
+    autoLayout,
+    breakCycle,
+    canLink,
+    changeCount,
+    chapterName,
+    checkBook,
+    cloneQuest,
+    count,
+    dropMissingDeps,
+    giveXp,
+    newChapter,
+    newQuest,
+    questMarks,
+    removeQuest,
+    type Issue,
+  } from './logic';
+  import { SHAPE_NAMES, SHAPES, type AdvState, type Book, type Chapter, type LoadResult } from './types';
+
+  let { slug, pack }: StudioPanelProps = $props();
+
+  let res = $state<LoadResult | null>(null);
+  let book = $state<Book | null>(null);
+  let adv = $state<AdvState | null>(null);
+  let base = $state<Book | null>(null);
+  let chId = $state('');
+  let selected = $state<string | null>(null);
+  let tab = $state<'quests' | 'adv'>('quests');
+  let busy = $state<'' | 'load' | 'save' | 'undo' | 'create'>('load');
+  let error = $state('');
+  let checksOpen = $state(false);
+  let draftOpen = $state(false);
+  let confirmUndo = $state(false);
+  let iconPick = $state(false);
+  let names = $state<Record<string, string>>({});
+  let canvas = $state<{ fit: () => void; focus: (id: string) => void }>();
+
+  const namespaces = $derived(res ? new Set(res.namespaces) : null);
+  const ro = $derived(!!book?.readOnly);
+  const chapters = $derived(book ? [...book.chapters].sort((a, b) => a.order - b.order) : []);
+  const chIndex = $derived(book ? book.chapters.findIndex((c) => c.id === chId) : -1);
+  const chapter = $derived<Chapter | null>(book && chIndex >= 0 ? book.chapters[chIndex] : null);
+  const qIndex = $derived(chapter && selected ? chapter.quests.findIndex((q) => q.id === selected) : -1);
+  const issues = $derived<Issue[]>(book ? checkBook(book, res?.namespaces ?? null, names) : []);
+  const marks = $derived(questMarks(issues));
+  const errors = $derived(issues.filter((i) => i.level === 'error').length);
+  const edits = $derived(book && base ? changeCount(base, book) : 0);
+  const groups = $derived.by(() => {
+    if (!book) return [];
+    const out: { id: string; title: string; chapters: Chapter[] }[] = book.groups.map((g) => ({ id: g.id, title: g.shown ?? g.title, chapters: [] as Chapter[] }));
+    const none = { id: '', title: book.groups.length ? 'Без группы' : '', chapters: [] as Chapter[] };
+    for (const c of chapters) (out.find((g) => g.id === c.group) ?? none).chapters.push(c);
+    return none.chapters.length ? [none, ...out] : out;
+  });
+  const chapterMark = (c: Chapter) => {
+    let m: 'error' | 'warn' | null = null;
+    for (const q of c.quests) {
+      const k = marks.get(q.id);
+      if (k === 'error') return 'error';
+      if (k === 'warn') m = 'warn';
+    }
+    return m;
+  };
+  const formatText = $derived.by(() => {
+    if (!book) return '';
+    const f = book.format === 'json5' ? 'JSON5 (26.x)' : book.format === 'snbt' ? 'SNBT' : book.format === 'legacy_112' ? '1.12' : 'старый формат';
+    const l = book.langMode === 'inline' ? 'тексты в главах' : `тексты в lang/${book.lang}`;
+    return `FTB Quests · ${f} · ${l}`;
+  });
+
+  const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+
+  async function load(lang: string | null = book?.lang ?? null) {
+    busy = 'load';
+    error = '';
+    try {
+      const r = await api.load(slug, lang);
+      res = r;
+      book = r.book ? clone(r.book) : null;
+      base = r.book ? clone(r.book) : null;
+      adv = clone(r.adv);
+      if (book && !book.chapters.some((c) => c.id === chId)) chId = [...book.chapters].sort((a, b) => a.order - b.order)[0]?.id ?? '';
+      if (selected && !book?.chapters.some((c) => c.quests.some((q) => q.id === selected))) selected = null;
+      void loadNames();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function loadNames() {
+    if (!book) return;
+    const ids = new Set<string>();
+    for (const c of book.chapters) for (const q of c.quests) for (const t of q.tasks) if (t.item && !names[t.item.id]) ids.add(t.item.id);
+    if (!ids.size) return;
+    try {
+      const got = await api.names(slug, [...ids].slice(0, 400));
+      names = { ...names, ...got };
+    } catch {
+      /* названия — по id */
+    }
+  }
+
+  async function save() {
+    if (!book || ro || !edits) return;
+    busy = 'save';
+    error = '';
+    try {
+      const r = await api.save(slug, $state.snapshot(book) as Book);
+      if (selected && r.ids[selected]) selected = r.ids[selected];
+      if (r.ids[chId]) chId = r.ids[chId];
+      await load();
+      if (r.files.length)
+        toasts.ok('Книга сохранена', `${count(r.files.length, 'файл', 'файла', 'файлов')}${r.snapshotId ? ' · перед записью — снимок «Машины времени»' : ''}`, { label: 'Откатить', run: () => (confirmUndo = true) });
+      else toasts.ok('Нечего сохранять', 'Книга на диске уже такая.');
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function undo() {
+    confirmUndo = false;
+    busy = 'undo';
+    try {
+      const files = await api.undo(slug);
+      await load();
+      toasts.ok('Откатили', `${count(files.length, 'файл вернулся', 'файла вернулись', 'файлов вернулись')} к виду до правок Студии.`);
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = '';
+    }
+  }
+
+  async function createBook() {
+    busy = 'create';
+    try {
+      await api.create(slug);
+      await load();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = '';
+    }
+  }
+
+  // ---------- правка ----------
+  function addQuest(x: number, y: number) {
+    if (!chapter || ro) return;
+    const q = newQuest(x, y);
+    chapter.quests.push(q);
+    selected = q.id;
+  }
+
+  function link(from: string, to: string) {
+    if (!book || !chapter) return;
+    const q = chapter.quests.find((x) => x.id === to);
+    if (!q) return;
+    if (q.deps.includes(from)) {
+      q.deps = q.deps.filter((d) => d !== from);
+      return;
+    }
+    if (!canLink(book, from, to)) {
+      toasts.error('Такая связь замкнёт круг', 'Квесты стали бы ждать друг друга — в игре их не открыть.');
+      return;
+    }
+    q.deps = [...q.deps, from];
+  }
+
+  function move(id: string, x: number, y: number) {
+    const q = chapter?.quests.find((v) => v.id === id);
+    if (q) {
+      q.x = x;
+      q.y = y;
+    }
+  }
+
+  function layout() {
+    if (!chapter) return;
+    const pos = autoLayout(chapter);
+    for (const q of chapter.quests) {
+      const p = pos.get(q.id);
+      if (p) {
+        q.x = p.x;
+        q.y = p.y;
+      }
+    }
+    void tick().then(() => canvas?.fit());
+  }
+
+  function removeSelected() {
+    if (!book || !selected || ro) return;
+    removeQuest(book, selected);
+    selected = null;
+  }
+
+  function cloneSelected() {
+    if (!chapter || qIndex < 0) return;
+    const c = cloneQuest(chapter.quests[qIndex]);
+    chapter.quests.push(c);
+    selected = c.id;
+  }
+
+  function addChapter() {
+    if (!book || ro) return;
+    const c = newChapter('Новая глава', Math.max(0, ...book.chapters.map((x) => x.order)) + 1);
+    c.group = chapter?.group ?? '';
+    book.chapters.push(c);
+    chId = c.id;
+    selected = null;
+  }
+
+  function removeChapter() {
+    if (!book || !chapter) return;
+    if (chapter.quests.length && !confirm(`Удалить главу «${chapterName(chapter)}» и ${count(chapter.quests.length, 'квест', 'квеста', 'квестов')} в ней? До сохранения можно передумать — просто не сохраняй.`)) return;
+    const gone = new Set(chapter.quests.map((q) => q.id));
+    book.chapters = book.chapters.filter((c) => c.id !== chapter!.id);
+    for (const c of book.chapters) for (const q of c.quests) q.deps = q.deps.filter((d) => !gone.has(d));
+    chId = book.chapters[0]?.id ?? '';
+    selected = null;
+  }
+
+  function acceptDraft(c: Chapter) {
+    if (!book) return;
+    draftOpen = false;
+    const ch = clone(c);
+    ch.order = Math.max(0, ...book.chapters.map((x) => x.order)) + 1;
+    book.chapters.push(ch);
+    chId = ch.id;
+    selected = null;
+    toasts.ok('Черновик в книге', `${count(ch.quests.length, 'квест', 'квеста', 'квестов')}. Поправь тексты и нажми «Сохранить».`);
+  }
+
+  function show(i: Issue) {
+    if (!book || !i.quests.length) return;
+    const id = i.quests[0];
+    const c = book.chapters.find((x) => x.quests.some((q) => q.id === id));
+    if (!c) return;
+    checksOpen = false;
+    chId = c.id;
+    selected = id;
+    void tick().then(() => canvas?.focus(id));
+  }
+
+  function fix(i: Issue) {
+    if (!book) return;
+    if (i.kind === 'cycle') {
+      const r = breakCycle(book, i.quests);
+      if (r) toasts.ok('Связь убрана', 'Круг разорван — проверь, что порядок квестов тот, что нужен.');
+    } else if (i.kind === 'missing-dep') dropMissingDeps(book);
+    else if (i.kind === 'no-rewards') giveXp(book, i.quests, 100);
+  }
+
+  function key(e: KeyboardEvent) {
+    const t = e.target as HTMLElement;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && tab === 'quests') {
+      e.preventDefault();
+      void save();
+    } else if (!typing && (e.key === 'Delete' || e.key === 'Backspace') && selected && tab === 'quests') {
+      e.preventDefault();
+      removeSelected();
+    } else if (!typing && e.key === 'Escape') selected = null;
+  }
+
+  onMount(() => void load(null));
+</script>
+
+<svelte:window onkeydown={key} />
+
+<div class="qs panel">
+  <div class="head">
+    <h3 class="disp">Квесты и достижения</h3>
+    <div class="seg">
+      <button class:on={tab === 'quests'} onclick={() => (tab = 'quests')}>Квесты FTB</button>
+      <button class:on={tab === 'adv'} onclick={() => (tab = 'adv')}>Достижения</button>
+    </div>
+    {#if tab === 'quests' && book}
+      <span class="tag">{formatText}</span>
+      {#if book.langMode !== 'inline'}
+        <select class="input sm lang" value={book.lang} disabled={edits > 0} title={edits ? 'Сначала сохрани правки' : 'Язык текстов'} onchange={(e) => load(e.currentTarget.value)}>
+          {#each [...new Set([...book.languages, 'ru_ru', 'en_us'])] as l (l)}<option value={l}>{l === 'ru_ru' ? 'русский' : l === 'en_us' ? 'английский' : l}</option>{/each}
+        </select>
+      {/if}
+    {/if}
+    <span class="grow"></span>
+    {#if tab === 'quests' && book}
+      <button class="tag fx chk" class:bad={errors > 0} class:warn={!errors && issues.length > 0} class:ok={!issues.length} onclick={() => (checksOpen = true)}>
+        {issues.length ? `Проверка: ${issues.length}` : 'Проверка: всё хорошо'}
+      </button>
+    {/if}
+    {#if res?.canUndo}
+      <button class="btn sm ghost fx" disabled={busy !== ''} onclick={() => (confirmUndo = true)} title="Вернуть все файлы, которые Студия поменяла в квестах и достижениях"><Icon name="undo" size={14} />Машина времени</button>
+    {/if}
+    {#if tab === 'quests' && book && !ro}
+      <button class="btn primary sm fx" disabled={busy !== '' || !edits} onclick={save}>{busy === 'save' ? 'Сохраняю…' : edits ? `Сохранить · ${count(edits, 'правка', 'правки', 'правок')}` : 'Сохранено'}</button>
+    {/if}
+  </div>
+
+  {#if error}
+    <div class="note err"><Icon name="alert" size={16} /><span>{error}</span><button class="btn sm ghost fx" onclick={() => load()}>Обновить книгу</button></div>
+  {/if}
+
+  {#if busy === 'load' && !res}
+    <div class="center"><span class="spin"></span>Читаю книгу квестов…</div>
+  {:else if tab === 'adv'}
+    {#if adv}
+      <Advancements {slug} bind:adv mods={res?.mods ?? []} {names} {namespaces} onsaved={() => res && (res.canUndo = true)} />
+    {/if}
+  {:else if !book}
+    <div class="center">
+      {#if res?.bookError}
+        <b>Книга квестов не читается</b><span class="muted">{res.bookError}</span>
+      {:else if res?.ftbInstalled}
+        <b>В сборке есть FTB Quests, но книги ещё нет</b>
+        <span class="muted">Создай пустую книгу — главы и квесты добавишь здесь. Формат — под Minecraft {res.minecraft || pack.minecraft}.</span>
+        <button class="btn primary fx" disabled={busy !== ''} onclick={createBook}>{busy === 'create' ? 'Создаю…' : 'Создать книгу'}</button>
+      {:else}
+        <b>В сборке нет FTB Quests</b>
+        <span class="muted">Поставь мод FTB Quests во вкладке «Моды» — или делай свои достижения во вкладке «Достижения» (работают без модов).</span>
+        <button class="btn fx" onclick={() => (tab = 'adv')}>К достижениям</button>
+      {/if}
+    </div>
+  {:else}
+    {#if ro}<div class="note warn"><Icon name="lock" size={16} /><span>{book.readOnly}</span></div>{/if}
+    {#if book.problems.length}<div class="note warn"><Icon name="alert" size={16} /><span>Не прочитались файлы: {book.problems.map((p) => p.file.split('/').pop()).join(', ')} — их Студия не трогает.</span></div>{/if}
+    <div class="cols" class:wide={!!chapter && qIndex >= 0}>
+      <aside class="chap scroll">
+        {#each groups as g (g.id)}
+          {#if g.title}<div class="lbl grp">{g.title}</div>{/if}
+          {#each g.chapters as c (c.id)}
+            {@const m = chapterMark(c)}
+            <button class="ch fx" class:on={c.id === chId} onclick={() => ((chId = c.id), (selected = null))}>
+              <span class="ico"><ItemIcon {slug} id={c.icon?.id ?? c.quests[0]?.tasks.find((t) => t.item)?.item?.id} size={20} /></span>
+              <span class="nm">{chapterName(c)}</span>
+              <em>{c.quests.length}</em>
+              {#if m}<i class="dot {m === 'error' ? 'bad' : 'warn'}"></i>{/if}
+            </button>
+          {/each}
+        {/each}
+        {#if !ro}
+          <div class="acts">
+            <button class="btn sm ghost fx" onclick={addChapter}><Icon name="plus" size={14} />Глава</button>
+            <button class="btn sm fx gold" onclick={() => (draftOpen = true)}><Icon name="wand" size={14} />Черновик главы по моду</button>
+          </div>
+        {/if}
+      </aside>
+
+      {#if chapter}
+        <Canvas
+          bind:this={canvas}
+          {slug}
+          {chapter}
+          {selected}
+          {marks}
+          {names}
+          {namespaces}
+          defaultShape={book.defaultShape}
+          readOnly={ro}
+          onselect={(id) => (selected = id)}
+          onlink={link}
+          onadd={addQuest}
+          onlayout={layout}
+          onmove={move}
+          onmoved={() => {}}
+        />
+      {:else}
+        <div class="center">Глав пока нет. Добавь главу или собери черновик по моду.</div>
+      {/if}
+
+      <aside class="side">
+        {#if chapter && qIndex >= 0}
+          <Inspector
+            {slug}
+            bind:quest={book.chapters[chIndex].quests[qIndex]}
+            {book}
+            chapterTitle={chapterName(chapter)}
+            {names}
+            mods={res?.mods ?? []}
+            {namespaces}
+            readOnly={ro}
+            onfocus={(id) => {
+              const c = book?.chapters.find((x) => x.quests.some((q) => q.id === id));
+              if (c) {
+                chId = c.id;
+                selected = id;
+                void tick().then(() => canvas?.focus(id));
+              }
+            }}
+            onclone={cloneSelected}
+            onremove={removeSelected}
+          />
+        {:else if chapter}
+          <div class="chform">
+            <div class="hd">
+              <button class="big fx" disabled={ro} onclick={() => (iconPick = true)} title="Иконка главы"><ItemIcon {slug} id={chapter.icon?.id} size={30} /></button>
+              <div><span class="lbl">Глава</span><div class="sub mono">{chapter.filename || 'новая'}{chapter.images ? ` · картинок: ${chapter.images}` : ''}</div></div>
+            </div>
+            <section>
+              <span class="lbl">Название</span>
+              <input class="input" disabled={ro} bind:value={book.chapters[chIndex].title} />
+              <input class="input" disabled={ro} value={chapter.subtitle.join(' ')} oninput={(e) => (book!.chapters[chIndex].subtitle = e.currentTarget.value ? [e.currentTarget.value] : [])} placeholder="Подзаголовок" />
+            </section>
+            <section>
+              <span class="lbl">Группа</span>
+              <select class="input" disabled={ro} bind:value={book.chapters[chIndex].group}>
+                <option value="">без группы</option>
+                {#each book.groups as g (g.id)}<option value={g.id}>{g.shown ?? g.title}</option>{/each}
+              </select>
+              <span class="lbl">Форма квестов по умолчанию</span>
+              <select class="input" disabled={ro} bind:value={book.chapters[chIndex].defaultShape}>
+                <option value="">как в книге ({SHAPE_NAMES[book.defaultShape] ?? book.defaultShape})</option>
+                {#each SHAPES as s (s)}<option value={s}>{SHAPE_NAMES[s]}</option>{/each}
+              </select>
+            </section>
+            <section class="stat">
+              <span>Квестов <b class="mono">{chapter.quests.length}</b></span>
+              <span>Связей <b class="mono">{chapter.quests.reduce((a, q) => a + q.deps.length, 0)}</b></span>
+              <span>Наград <b class="mono">{chapter.quests.reduce((a, q) => a + q.rewards.length, 0)}</b></span>
+            </section>
+            <p class="small muted pad">Выбери квест на холсте, чтобы править задачи и награды. Двойной щелчок по пустому месту — новый квест.</p>
+            {#if !ro}<div class="pad"><button class="btn sm danger fx" onclick={removeChapter}><Icon name="trash" size={14} />Удалить главу</button></div>{/if}
+          </div>
+        {/if}
+      </aside>
+    </div>
+  {/if}
+</div>
+
+{#if checksOpen}
+  <div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && (checksOpen = false)} role="presentation">
+    <div class="dlg panel" role="dialog" aria-modal="true" aria-labelledby="ck-h">
+      <header>
+        <h3 id="ck-h" class="disp">Проверка книги</h3>
+        <span class="tag">{count(book?.chapters.length ?? 0, 'глава', 'главы', 'глав')} · {count(book?.chapters.reduce((a, c) => a + c.quests.length, 0) ?? 0, 'квест', 'квеста', 'квестов')}</span>
+        <span class="grow"></span>
+        {#if errors}<span class="tag bad">{count(errors, 'ошибка', 'ошибки', 'ошибок')}</span>{/if}
+        {#if issues.length - errors}<span class="tag warn">{count(issues.length - errors, 'замечание', 'замечания', 'замечаний')}</span>{/if}
+        <button class="btn sm ghost fx" onclick={() => (checksOpen = false)}>Esc</button>
+      </header>
+      <div class="list scroll">
+        {#each issues as i, n (n)}
+          <div class="iss {i.level}">
+            <span class="mk"><Icon name={i.level === 'error' ? 'alert' : 'info'} size={15} /></span>
+            <div class="txt">{i.text}</div>
+            <div class="btns">
+              {#if i.quests.length}<button class="btn sm ghost fx" onclick={() => show(i)}>Показать</button>{/if}
+              {#if !ro && i.kind === 'cycle'}<button class="btn sm primary fx" onclick={() => fix(i)}>Убрать связь</button>{/if}
+              {#if !ro && i.kind === 'missing-dep'}<button class="btn sm fx" onclick={() => fix(i)}>Убрать связи</button>{/if}
+              {#if !ro && i.kind === 'no-rewards'}<button class="btn sm fx" onclick={() => fix(i)}>+100 опыта всем</button>{/if}
+            </div>
+          </div>
+        {:else}
+          <p class="muted">Всё хорошо: циклов нет, все предметы из модов сборки, у квестов есть награды.</p>
+        {/each}
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if confirmUndo}
+  <div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && (confirmUndo = false)} role="presentation">
+    <div class="dlg small panel" role="alertdialog" aria-modal="true" aria-labelledby="un-h">
+      <h3 id="un-h" class="disp">Вернуть как было?</h3>
+      <p class="muted">Все файлы книги и достижений, которые Студия поменяла{res?.undoAt ? ` с ${new Date(res.undoAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : ''}, вернутся к прежнему виду. Несохранённые правки пропадут. Полный снимок сборки остаётся в «Машине времени».</p>
+      <div class="row2"><span class="grow"></span><button class="btn ghost fx" onclick={() => (confirmUndo = false)}>Отмена</button><button class="btn primary fx" onclick={undo}>Откатить</button></div>
+    </div>
+  </div>
+{/if}
+
+{#if draftOpen && res}
+  <DraftDialog {slug} mods={res.mods} lang={book?.lang ?? 'ru_ru'} onclose={() => (draftOpen = false)} onaccept={acceptDraft} />
+{/if}
+
+{#if iconPick && chapter && book}
+  <ItemPicker {slug} mods={res?.mods ?? []} title="Иконка главы" withCount={false} initial={chapter.icon} onclose={() => (iconPick = false)} onpick={(it) => ((iconPick = false), (book!.chapters[chIndex].icon = { id: it.id, count: 1 }))} />
+{/if}
+
+<style>
+  .qs {
+    display: grid;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    height: max(520px, calc(100vh - 300px));
+    padding: 0;
+    overflow: hidden;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  h3 {
+    margin: 0;
+    font-size: 15px;
+  }
+  .grow {
+    flex: 1;
+  }
+  .seg {
+    display: flex;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 11px;
+    background: var(--fill-2);
+  }
+  .seg button {
+    height: 28px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--ink-3);
+    font-weight: 650;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .seg button.on {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--ink);
+  }
+  .lang {
+    width: auto;
+    height: 28px;
+    font-size: 12px;
+  }
+  .chk {
+    border: 0;
+    cursor: pointer;
+  }
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    font-size: 13px;
+    border-bottom: 1px solid var(--line);
+  }
+  .note.err {
+    color: #ff9b9b;
+    background: rgba(52, 14, 14, 0.5);
+  }
+  .note.warn {
+    color: var(--warn);
+    background: rgba(48, 38, 8, 0.4);
+  }
+  .center {
+    grid-row: 2 / -1;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 10px;
+    text-align: center;
+    padding: 40px;
+    max-width: 560px;
+    margin: auto;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr) 300px;
+    min-height: 0;
+    grid-row: 4;
+  }
+  .cols.wide {
+    grid-template-columns: 232px minmax(0, 1fr) 340px;
+  }
+  .chap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 10px 12px;
+    border-right: 1px solid var(--line);
+    overflow: auto;
+  }
+  .grp {
+    margin: 10px 8px 4px;
+  }
+  .ch {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--ink-2);
+    font-weight: 650;
+    font-size: 13px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .ch:hover {
+    background: var(--fill-2);
+  }
+  .ch.on {
+    background: rgba(255, 196, 77, 0.12);
+    color: var(--ink);
+  }
+  .ch .nm {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ch em {
+    font-style: normal;
+    font-size: 11.5px;
+    color: var(--ink-4);
+  }
+  .ico {
+    width: 22px;
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .acts {
+    margin-top: auto;
+    padding-top: 12px;
+    display: grid;
+    gap: 6px;
+  }
+  .gold {
+    background: rgba(255, 196, 77, 0.14);
+    color: #ffc44d;
+  }
+  .side {
+    border-left: 1px solid var(--line);
+    min-height: 0;
+    display: grid;
+    overflow: hidden;
+  }
+  .chform {
+    overflow: auto;
+  }
+  .chform .hd {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .big {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+    border: 0;
+    background: #1a1c24;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .sub {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  section {
+    display: grid;
+    gap: 6px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .stat {
+    display: flex;
+    gap: 14px;
+    font-size: 12.5px;
+    color: var(--ink-3);
+  }
+  .stat b {
+    color: var(--ink);
+  }
+  .pad {
+    padding: 12px 16px;
+  }
+  .input.sm {
+    height: 28px;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(3, 4, 6, 0.72);
+    backdrop-filter: blur(6px);
+    display: grid;
+    place-items: center;
+  }
+  .dlg {
+    width: min(900px, calc(100vw - 48px));
+    max-height: calc(100vh - 100px);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 14px;
+    padding: 18px 20px;
+  }
+  .dlg.small {
+    width: min(480px, calc(100vw - 48px));
+    grid-template-rows: auto;
+    gap: 10px;
+  }
+  .dlg header,
+  .row2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dlg h3 {
+    font-size: 18px;
+  }
+  .list {
+    display: grid;
+    gap: 8px;
+    overflow: auto;
+    align-content: start;
+  }
+  .iss {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: var(--fill-2);
+  }
+  .mk {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    flex: none;
+  }
+  .iss.error .mk {
+    background: rgba(255, 107, 107, 0.16);
+    color: #ff9b9b;
+  }
+  .iss.warn .mk {
+    background: rgba(255, 196, 77, 0.14);
+    color: var(--warn);
+  }
+  .txt {
+    flex: 1;
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .btns {
+    display: flex;
+    gap: 6px;
+    flex: none;
+  }
+</style>

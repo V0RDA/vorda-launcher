@@ -5,7 +5,9 @@ use super::snbt::{self, Dialect, Node, Val};
 use std::fmt::Write as _;
 
 pub fn parse(text: &str) -> Result<Node, String> {
-    snbt::parse(text, Dialect::Json5).map(|d| d.root).map_err(|e| format!("Неверные данные от интерфейса ({e})."))
+    snbt::parse(text, Dialect::Json5)
+        .map(|d| d.root)
+        .map_err(|e| format!("Неверные данные от интерфейса ({e})."))
 }
 
 pub fn write(n: &Node) -> String {
@@ -108,7 +110,8 @@ impl Obj {
         self
     }
     pub fn strs(mut self, k: &str, v: &[String]) -> Obj {
-        self.0.set(k, Node::list(v.iter().map(|s| Node::str(s)).collect()));
+        self.0
+            .set(k, Node::list(v.iter().map(|s| Node::str(s)).collect()));
         self
     }
     pub fn done(self) -> Node {
@@ -117,7 +120,11 @@ impl Obj {
 }
 
 pub fn num(v: f64) -> Node {
-    Node::new(Val::Num(if v.fract() == 0.0 && v.abs() < 9.0e15 { format!("{}", v as i64) } else { format!("{v}") }))
+    Node::new(Val::Num(if v.fract() == 0.0 && v.abs() < 9.0e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }))
 }
 
 pub fn null() -> Node {
@@ -138,8 +145,16 @@ mod tests {
     #[test]
     fn round_trip() {
         let n = parse(r#"{"a":"x\"\n","b":[1,2.5,true,null],"c":{"d":-3}}"#).unwrap();
-        assert_eq!(write(&n), r#"{"a":"x\"\n","b":[1,2.5,true,null],"c":{"d":-3}}"#);
-        let o = obj().s("t", "Привет").n("x", 1.5).b("ok", false).null("z").done();
+        assert_eq!(
+            write(&n),
+            r#"{"a":"x\"\n","b":[1,2.5,true,null],"c":{"d":-3}}"#
+        );
+        let o = obj()
+            .s("t", "Привет")
+            .n("x", 1.5)
+            .b("ok", false)
+            .null("z")
+            .done();
         assert_eq!(write(&o), r#"{"ok":false,"t":"Привет","x":1.5,"z":null}"#);
     }
 }

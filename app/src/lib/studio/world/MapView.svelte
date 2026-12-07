@@ -79,7 +79,8 @@
 
   // Первое наведение: всё видно — постройка или карта целиком и спавн
   $effect(() => {
-    if (view.ready || size.w <= 200) return;
+    // ждём карту мира (она приходит позже), иначе вид встанет по одному спавну
+    if (view.ready || size.w <= 200 || (!foot && !map)) return;
     const xs = [spawn.x], zs = [spawn.z];
     if (foot) xs.push(foot.x, foot.x + foot.w), zs.push(foot.z, foot.z + foot.l);
     else if (map) xs.push(map.x0, map.x0 + map.w), zs.push(map.z0, map.z0 + map.h);
@@ -174,7 +175,7 @@
     g.textAlign = 'left';
   });
 
-  let drag: { kind: 'spawn' | 'yaw' | 'place' | 'pan'; ox: number; oz: number; x: number; y: number } | null = null;
+  let drag = $state<{ kind: 'spawn' | 'yaw' | 'place' | 'pan'; ox: number; oz: number; x: number; y: number } | null>(null);
 
   function hit(px: number, py: number): 'spawn' | 'yaw' | 'place' | null {
     const [sxp, szp] = [sx(spawn.x + 0.5), sz(spawn.z + 0.5)];

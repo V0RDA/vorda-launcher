@@ -72,8 +72,8 @@ const OSMIUM: &[(&str, &str)] = &[
     ("data/mekanism/loot_tables/blocks/osmium_ore.json", r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[{"type":"minecraft:alternatives","children":[{"type":"minecraft:item","name":"mekanism:osmium_ore","conditions":[{"condition":"minecraft:match_tool"}]},{"type":"minecraft:item","name":"mekanism:raw_osmium"}]}]}]}"#),
     ("data/mekanism/worldgen/configured_feature/ore_osmium.json", r#"{"type":"minecraft:ore","config":{"size":9,"targets":[{"state":{"Name":"mekanism:osmium_ore"},"target":{"predicate_type":"minecraft:tag_match","tag":"minecraft:stone_ore_replaceables"}}]}}"#),
     ("data/mekanism/worldgen/placed_feature/ore_osmium.json", r#"{"feature":"mekanism:ore_osmium","placement":[{"type":"minecraft:count","count":{"type":"minecraft:uniform","value":{"min_inclusive":10,"max_inclusive":14}}},{"type":"minecraft:height_range","height":{"type":"minecraft:uniform","min_inclusive":{"absolute":-32},"max_inclusive":{"absolute":64}}}]}"#),
-    ("data/mekanism/forge/biome_modifier/osmium.json", r#"{"type":"forge:add_features","biomes":"#minecraft:is_overworld","features":"mekanism:ore_osmium","step":"underground_ores"}"#),
-    ("data/mekanism/forge/biome_modifier/spawn_robit.json", r#"{"type":"forge:add_spawns","biomes":"#minecraft:is_overworld","spawners":{"type":"minecraft:zombie","weight":40,"minCount":1,"maxCount":3}}"#),
+    ("data/mekanism/forge/biome_modifier/osmium.json", r##"{"type":"forge:add_features","biomes":"#minecraft:is_overworld","features":"mekanism:ore_osmium","step":"underground_ores"}"##),
+    ("data/mekanism/forge/biome_modifier/spawn_robit.json", r##"{"type":"forge:add_spawns","biomes":"#minecraft:is_overworld","spawners":{"type":"minecraft:zombie","weight":40,"minCount":1,"maxCount":3}}"##),
     ("data/minecraft/tags/worldgen/biome/is_overworld.json", r#"{"values":["minecraft:plains","minecraft:forest"]}"#),
     ("data/minecraft/worldgen/biome/plains.json", r#"{"features":[[],["minecraft:ore_iron"]],"spawners":{"monster":[{"type":"minecraft:zombie","weight":95,"minCount":4,"maxCount":4},{"type":"minecraft:skeleton","weight":100,"minCount":4,"maxCount":4}],"creature":[]}}"#),
     ("data/minecraft/loot_tables/chests/simple_dungeon.json", r#"{"type":"minecraft:chest","pools":[{"rolls":{"min":1,"max":3},"entries":[{"type":"minecraft:item","name":"mekanism:raw_osmium","weight":1,"functions":[{"function":"minecraft:set_count","count":{"min":2,"max":5}}]},{"type":"minecraft:empty","weight":3}]}]}"#),
@@ -267,6 +267,32 @@ fn loot_edit_changes_chances() {
     assert!(v.drops.iter().any(|d| d.item == "minecraft:diamond"));
     let removed = patch_loot(&raw, &LootEdit { entries: vec![LootEntryEdit { pool: 0, entry: 0, remove: true, ..Default::default() }], ..Default::default() }).unwrap();
     assert!(super::read::loot_view(&removed, &p).drops.is_empty());
+}
+
+#[test]
+fn spawn_edits_in_biomes_and_modifiers() {
+    let biome = json!({"spawners": {"monster": [{"type": "minecraft:zombie", "weight": 95, "minCount": 4, "maxCount": 4}, {"type": "minecraft:skeleton", "weight": 100, "minCount": 4, "maxCount": 4}]}});
+    let e = SpawnEdit { entity: "minecraft:zombie".into(), weight: Some(10), min: Some(1), max: Some(2), off: false };
+    let v = patch_spawns(biome.clone(), "minecraft:zombie", &e, "forge");
+    assert_eq!(v["spawners"]["monster"][0]["weight"], 10);
+    assert_eq!(v["spawners"]["monster"][0]["maxCount"], 2);
+    assert_eq!(v["spawners"]["monster"][1]["weight"], 100, "другие мобы не тронуты");
+    let off = SpawnEdit { off: true, ..e.clone() };
+    assert_eq!(patch_spawns(biome, "minecraft:zombie", &off, "forge")["spawners"]["monster"].as_array().unwrap().len(), 1);
+    // модификатор Forge с одним мобом — объект, а не список по группам
+    let one = json!({"type": "forge:add_spawns", "biomes": "#minecraft:is_overworld", "spawners": {"type": "minecraft:zombie", "weight": 40, "minCount": 1, "maxCount": 3}});
+    assert_eq!(patch_spawns(one.clone(), "minecraft:zombie", &e, "forge")["spawners"]["weight"], 10);
+    assert_eq!(patch_spawns(one.clone(), "minecraft:zombie", &off, "forge"), json!({"type": "forge:none"}));
+    assert_eq!(patch_spawns(one, "minecraft:zombie", &off, "neoforge"), json!({"type": "neoforge:none"}));
+    // 26.3: мобы — атрибут биома, размер стаи — count (число или uniform)
+    let new_biome = json!({"attributes": {"minecraft:gameplay/natural_mob_spawns": {"argument": {"spawn_costs": {}, "spawns_by_category": {"monster": [{"type": "minecraft:zombie", "count": 4, "weight": 95}]}}}}});
+    let v = patch_spawns(new_biome, "minecraft:zombie", &e, "fabric");
+    let z = &v["attributes"]["minecraft:gameplay/natural_mob_spawns"]["argument"]["spawns_by_category"]["monster"][0];
+    assert_eq!(z["weight"], 10);
+    assert_eq!(z["count"], json!({"type": "minecraft:uniform", "min_inclusive": 1, "max_inclusive": 2}));
+    assert!(z.get("minCount").is_none(), "старых ключей в новом формате нет");
+    assert_eq!(group_of(&json!({"count": {"type": "minecraft:uniform", "min_inclusive": 2, "max_inclusive": 6}})), (2, 6));
+    assert_eq!(group_of(&json!({"minCount": 1, "maxCount": 3})), (1, 3));
 }
 
 #[test]

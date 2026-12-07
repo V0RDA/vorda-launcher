@@ -1,0 +1,63 @@
+/* Студия: recipes — общие стили вкладок (подключаются в Panel.svelte, всё внутри .rcp) */
+.rcp .card {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  min-width: 0;
+}
+.rcp .hd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 14px 16px 10px;
+}
+.rcp .hd h3,
+.rcp .hd h4 {
+  font-size: 15px;
+  font-weight: 700;
+}
+.rcp .hd h3 + code,
+.rcp .hd h3 + .muted {
+  font-size: 12px;
+}
+.rcp .grow {
+  flex: 1;
+}
+.rcp .lbl {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.rcp .muted {
+  color: var(--ink-3);
+}
+.rcp .small {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.rcp .line {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 16px;
+  border-top: 1px solid var(--line);
+}
+.rcp .line b {
+  font-size: 13.5px;
+  display: block;
+}
+.rcp .line small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.rcp .chip {
+  font-size: 12.5px;
+}
+.rcp input[type='number'].input {
+  font-variant-numeric: tabular-nums;
+}

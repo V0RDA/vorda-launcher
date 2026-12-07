@@ -1,5 +1,6 @@
 <script lang="ts">
   // Версия и изменения: что поменялось с прошлой версии (по описи модов и конфигов), номер, список изменений, откат.
+  import { untrack } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api } from './api';
@@ -9,8 +10,8 @@
   let { slug, o, onchange }: { slug: string; o: Overview; onchange: () => void } = $props();
 
   const h = $derived(o.hint);
-  let version = $state(o.state.versionDraft || (o.hint.suggest === 'patch' ? o.hint.patch : o.hint.suggest === 'minor' ? o.hint.minor : o.hint.major));
-  let changelog = $state(o.state.changelogDraft || o.changelogSuggestion);
+  let version = $state(untrack(() => o.state.versionDraft || (o.hint.suggest === 'patch' ? o.hint.patch : o.hint.suggest === 'minor' ? o.hint.minor : o.hint.major)));
+  let changelog = $state(untrack(() => o.state.changelogDraft || o.changelogSuggestion));
   let busy = $state(false);
   let confirm = $state<string | null>(null);
   const ch = $derived(o.changes);

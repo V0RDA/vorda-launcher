@@ -199,7 +199,7 @@ fn model_texture(pack: &Pack, model: &str) -> Option<String> {
             return Some(t);
         }
     }
-    textures.into_iter().find_map(|(_, v)| resolve(v))
+    textures.iter().find_map(|(_, v)| resolve(v.clone()))
 }
 
 fn texture(pack: &Pack, tex: &str) -> Option<Vec<u8>> {

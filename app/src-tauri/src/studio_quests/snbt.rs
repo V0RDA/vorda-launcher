@@ -35,11 +35,23 @@ pub enum Style {
 
 #[derive(Clone, Debug)]
 pub enum Val {
-    Compound { entries: Vec<Entry>, tail: Vec<String>, style: Style },
+    Compound {
+        entries: Vec<Entry>,
+        tail: Vec<String>,
+        style: Style,
+    },
     /// `prefix` — `I;`/`L;`/`B;` у типизированных массивов.
-    List { prefix: Option<char>, items: Vec<Item>, tail: Vec<String>, style: Style },
+    List {
+        prefix: Option<char>,
+        items: Vec<Item>,
+        tail: Vec<String>,
+        style: Style,
+    },
     /// `raw` — как строка была записана (с кавычками); `None` — новая, пишется в кавычках по правилам FTB.
-    Str { value: String, raw: Option<String> },
+    Str {
+        value: String,
+        raw: Option<String>,
+    },
     /// Число как записано: `16L`, `0.5d`, `1b`, `300`.
     Num(String),
     Bool(bool),
@@ -106,7 +118,12 @@ impl<'a> P<'a> {
     fn err(&self, what: &'static str) -> ParseError {
         let upto = &self.t[..self.i.min(self.t.len())];
         let line = upto.matches('\n').count() + 1;
-        let col = upto.rsplit('\n').next().map(|l| l.chars().count()).unwrap_or(0) + 1;
+        let col = upto
+            .rsplit('\n')
+            .next()
+            .map(|l| l.chars().count())
+            .unwrap_or(0)
+            + 1;
         ParseError { line, col, what }
     }
     fn peek(&self) -> Option<u8> {
@@ -127,7 +144,9 @@ impl<'a> P<'a> {
                 }
                 Some(b'/') if self.s.get(self.i + 1) == Some(&b'*') => {
                     let start = self.i;
-                    let end = self.t[self.i + 2..].find("*/").ok_or_else(|| self.err("незакрытый комментарий"))?;
+                    let end = self.t[self.i + 2..]
+                        .find("*/")
+                        .ok_or_else(|| self.err("незакрытый комментарий"))?;
                     self.i += 2 + end + 2;
                     out.push(self.t[start..self.i].to_string());
                 }
@@ -146,7 +165,10 @@ impl<'a> P<'a> {
             Some(b'[') => self.list(depth)?,
             Some(b'"' | b'\'') => {
                 let value = self.quoted()?;
-                Val::Str { value, raw: Some(self.t[start..self.i].to_string()) }
+                Val::Str {
+                    value,
+                    raw: Some(self.t[start..self.i].to_string()),
+                }
             }
             Some(_) => {
                 let w = self.bare(false);
@@ -169,11 +191,28 @@ impl<'a> P<'a> {
         let span = &self.t[start..self.i];
         let st = style_of(&val, span);
         let val = match val {
-            Val::Compound { entries, tail, .. } => Val::Compound { entries, tail, style: st },
-            Val::List { prefix, items, tail, .. } => Val::List { prefix, items, tail, style: st },
+            Val::Compound { entries, tail, .. } => Val::Compound {
+                entries,
+                tail,
+                style: st,
+            },
+            Val::List {
+                prefix,
+                items,
+                tail,
+                ..
+            } => Val::List {
+                prefix,
+                items,
+                tail,
+                style: st,
+            },
             v => v,
         };
-        Ok(Node { val, src: Some((start, self.i)) })
+        Ok(Node {
+            val,
+            src: Some((start, self.i)),
+        })
     }
     fn compound(&mut self, depth: usize) -> Result<Val, ParseError> {
         self.i += 1;
@@ -185,7 +224,11 @@ impl<'a> P<'a> {
                 None => return Err(self.err("не закрыта фигурная скобка")),
                 Some(b'}') => {
                     self.i += 1;
-                    return Ok(Val::Compound { entries, tail: comments, style: Style::Auto });
+                    return Ok(Val::Compound {
+                        entries,
+                        tail: comments,
+                        style: Style::Auto,
+                    });
                 }
                 _ => {}
             }
@@ -208,7 +251,12 @@ impl<'a> P<'a> {
             self.i += 1;
             self.trivia_no_comma(&mut skip)?;
             let node = self.value(depth + 1)?;
-            entries.push(Entry { key, key_raw: Some(key_raw), comments, node });
+            entries.push(Entry {
+                key,
+                key_raw: Some(key_raw),
+                comments,
+                node,
+            });
             if entries.len() > 1 << 20 {
                 return Err(self.err("слишком много ключей"));
             }
@@ -240,7 +288,12 @@ impl<'a> P<'a> {
                 None => return Err(self.err("не закрыта квадратная скобка")),
                 Some(b']') => {
                     self.i += 1;
-                    return Ok(Val::List { prefix, items, tail: comments, style: Style::Auto });
+                    return Ok(Val::List {
+                        prefix,
+                        items,
+                        tail: comments,
+                        style: Style::Auto,
+                    });
                 }
                 _ => {}
             }
@@ -268,7 +321,9 @@ impl<'a> P<'a> {
             }
             // обратная косая
             self.i += 1;
-            let Some(c) = self.t[self.i..].chars().next() else { return Err(self.err("не закрыты кавычки")) };
+            let Some(c) = self.t[self.i..].chars().next() else {
+                return Err(self.err("не закрыты кавычки"));
+            };
             self.i += c.len_utf8();
             match c {
                 'n' => out.push('\n'),
@@ -278,8 +333,14 @@ impl<'a> P<'a> {
                 'f' => out.push('\u{c}'),
                 '0' => out.push('\0'),
                 'u' => {
-                    let hex = self.t.get(self.i..self.i + 4).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
-                    match hex.and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) {
+                    let hex = self
+                        .t
+                        .get(self.i..self.i + 4)
+                        .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
+                    match hex
+                        .and_then(|h| u32::from_str_radix(h, 16).ok())
+                        .and_then(char::from_u32)
+                    {
                         Some(ch) => {
                             out.push(ch);
                             self.i += 4;
@@ -296,7 +357,10 @@ impl<'a> P<'a> {
     fn bare(&mut self, key: bool) -> &'a str {
         let start = self.i;
         while let Some(c) = self.peek() {
-            let stop = matches!(c, b',' | b'}' | b']' | b'{' | b'[' | b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\'') || (key && (c == b':' || c == b'='));
+            let stop = matches!(
+                c,
+                b',' | b'}' | b']' | b'{' | b'[' | b'\n' | b'\r' | b' ' | b'\t' | b'"' | b'\''
+            ) || (key && (c == b':' || c == b'='));
             if stop {
                 break;
             }
@@ -321,25 +385,47 @@ fn scalar(w: &str) -> Val {
 
 /// Число из записи SNBT/JSON5 (без суффикса типа).
 pub fn number_value(raw: &str) -> Option<f64> {
-    let t = raw.strip_suffix(|c: char| "bBsSlLfFdD".contains(c)).filter(|t| !t.is_empty() && !t.ends_with(['e', 'E'])).unwrap_or(raw);
+    let t = raw
+        .strip_suffix(|c: char| "bBsSlLfFdD".contains(c))
+        .filter(|t| !t.is_empty() && !t.ends_with(['e', 'E']))
+        .unwrap_or(raw);
     let body = t.strip_prefix(['-', '+']).unwrap_or(t);
-    if body.is_empty() || !body.as_bytes()[0].is_ascii_digit() && !(body.starts_with('.') && body.len() > 1) {
+    if body.is_empty()
+        || !body.as_bytes()[0].is_ascii_digit() && !(body.starts_with('.') && body.len() > 1)
+    {
         if body == "Infinity" || body == "NaN" {
             return t.parse::<f64>().ok().or(Some(f64::NAN));
         }
         return None;
     }
     if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
-        return i64::from_str_radix(hex, 16).ok().map(|v| if t.starts_with('-') { -(v as f64) } else { v as f64 });
+        return i64::from_str_radix(hex, 16).ok().map(|v| {
+            if t.starts_with('-') {
+                -(v as f64)
+            } else {
+                v as f64
+            }
+        });
     }
-    t.parse::<f64>().ok().filter(|_| body.bytes().all(|b| b.is_ascii_digit() || b"._eE+-".contains(&b)))
+    t.parse::<f64>().ok().filter(|_| {
+        body.bytes()
+            .all(|b| b.is_ascii_digit() || b"._eE+-".contains(&b))
+    })
 }
 
 pub fn parse(text: &str, dialect: Dialect) -> Result<Doc, ParseError> {
     if text.len() > MAX_TEXT {
-        return Err(ParseError { line: 1, col: 1, what: "файл слишком большой" });
+        return Err(ParseError {
+            line: 1,
+            col: 1,
+            what: "файл слишком большой",
+        });
     }
-    let mut p = P { s: text.as_bytes(), t: text, i: 0 };
+    let mut p = P {
+        s: text.as_bytes(),
+        t: text,
+        i: 0,
+    };
     let mut lead = Vec::new();
     p.trivia(&mut lead)?;
     let lead_text = text[..p.i].to_string();
@@ -351,7 +437,14 @@ pub fn parse(text: &str, dialect: Dialect) -> Result<Doc, ParseError> {
         return Err(p.err("лишний текст после конца"));
     }
     let crlf = text.contains("\r\n");
-    Ok(Doc { text: text.to_string(), root, dialect, lead: lead_text, trail: text[rest_start..].to_string(), crlf })
+    Ok(Doc {
+        text: text.to_string(),
+        root,
+        dialect,
+        lead: lead_text,
+        trail: text[rest_start..].to_string(),
+        crlf,
+    })
 }
 
 /// Диалект по расширению файла и самому тексту (запятые в конце строк — FTB 1.12).
@@ -359,7 +452,11 @@ pub fn guess_dialect(path: &str, text: &str) -> Dialect {
     if path.ends_with(".json5") || path.ends_with(".json") {
         return Dialect::Json5;
     }
-    let lines = text.lines().take(40).filter(|l| l.trim_end().ends_with(',')).count();
+    let lines = text
+        .lines()
+        .take(40)
+        .filter(|l| l.trim_end().ends_with(','))
+        .count();
     if lines >= 2 {
         Dialect::Snbt112
     } else {
@@ -376,17 +473,39 @@ impl Node {
         Node { val, src: None }
     }
     pub fn compound() -> Node {
-        Node::new(Val::Compound { entries: Vec::new(), tail: Vec::new(), style: Style::Auto })
+        Node::new(Val::Compound {
+            entries: Vec::new(),
+            tail: Vec::new(),
+            style: Style::Auto,
+        })
     }
     /// Короткая запись в одну строку (как FTB пишет предметы).
     pub fn inline_compound() -> Node {
-        Node::new(Val::Compound { entries: Vec::new(), tail: Vec::new(), style: Style::Inline })
+        Node::new(Val::Compound {
+            entries: Vec::new(),
+            tail: Vec::new(),
+            style: Style::Inline,
+        })
     }
     pub fn list(items: Vec<Node>) -> Node {
-        Node::new(Val::List { prefix: None, items: items.into_iter().map(|node| Item { comments: Vec::new(), node }).collect(), tail: Vec::new(), style: Style::Auto })
+        Node::new(Val::List {
+            prefix: None,
+            items: items
+                .into_iter()
+                .map(|node| Item {
+                    comments: Vec::new(),
+                    node,
+                })
+                .collect(),
+            tail: Vec::new(),
+            style: Style::Auto,
+        })
     }
     pub fn str(s: &str) -> Node {
-        Node::new(Val::Str { value: s.to_string(), raw: None })
+        Node::new(Val::Str {
+            value: s.to_string(),
+            raw: None,
+        })
     }
     pub fn bool(b: bool) -> Node {
         Node::new(Val::Bool(b))
@@ -396,14 +515,26 @@ impl Node {
         Node::new(Val::Num(v.to_string()))
     }
     pub fn long(v: i64, d: Dialect) -> Node {
-        Node::new(Val::Num(if d == Dialect::Json5 { v.to_string() } else { format!("{v}L") }))
+        Node::new(Val::Num(if d == Dialect::Json5 {
+            v.to_string()
+        } else {
+            format!("{v}L")
+        }))
     }
     pub fn byte(v: i64, d: Dialect) -> Node {
-        Node::new(Val::Num(if d == Dialect::Json5 { v.to_string() } else { format!("{v}b") }))
+        Node::new(Val::Num(if d == Dialect::Json5 {
+            v.to_string()
+        } else {
+            format!("{v}b")
+        }))
     }
     pub fn double(v: f64, d: Dialect) -> Node {
         let s = java_double(v);
-        Node::new(Val::Num(if d == Dialect::Json5 { s } else { format!("{s}d") }))
+        Node::new(Val::Num(if d == Dialect::Json5 {
+            s
+        } else {
+            format!("{s}d")
+        }))
     }
 
     pub fn get(&self, key: &str) -> Option<&Node> {
@@ -414,7 +545,10 @@ impl Node {
     }
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Node> {
         match &mut self.val {
-            Val::Compound { entries, .. } => entries.iter_mut().find(|e| e.key == key).map(|e| &mut e.node),
+            Val::Compound { entries, .. } => entries
+                .iter_mut()
+                .find(|e| e.key == key)
+                .map(|e| &mut e.node),
             _ => None,
         }
     }
@@ -457,7 +591,10 @@ impl Node {
         match &self.val {
             Val::Num(raw) => {
                 let t = raw.trim_end_matches(|c: char| "bBsSlL".contains(c));
-                t.parse::<i64>().ok().or_else(|| t.parse::<u64>().ok().map(|u| u as i64)).or_else(|| number_value(raw).map(|f| f as i64))
+                t.parse::<i64>()
+                    .ok()
+                    .or_else(|| t.parse::<u64>().ok().map(|u| u as i64))
+                    .or_else(|| number_value(raw).map(|f| f as i64))
             }
             Val::Bool(b) => Some(*b as i64),
             _ => None,
@@ -489,7 +626,12 @@ impl Node {
     pub fn strings_at(&self, key: &str) -> Option<Vec<String>> {
         let n = self.get(key)?;
         match &n.val {
-            Val::List { .. } => Some(n.items().iter().filter_map(|i| i.as_str().map(str::to_string)).collect()),
+            Val::List { .. } => Some(
+                n.items()
+                    .iter()
+                    .filter_map(|i| i.as_str().map(str::to_string))
+                    .collect(),
+            ),
             _ => n.as_str().map(|s| vec![s.to_string()]),
         }
     }
@@ -498,15 +640,32 @@ impl Node {
     pub fn same(&self, other: &Node) -> bool {
         match (&self.val, &other.val) {
             (Val::Compound { entries: a, .. }, Val::Compound { entries: b, .. }) => {
-                a.len() == b.len() && a.iter().all(|e| other.get(&e.key).is_some_and(|o| e.node.same(o)))
+                a.len() == b.len()
+                    && a.iter()
+                        .all(|e| other.get(&e.key).is_some_and(|o| e.node.same(o)))
             }
-            (Val::List { prefix: pa, items: a, .. }, Val::List { prefix: pb, items: b, .. }) => pa == pb && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.node.same(&y.node)),
+            (
+                Val::List {
+                    prefix: pa,
+                    items: a,
+                    ..
+                },
+                Val::List {
+                    prefix: pb,
+                    items: b,
+                    ..
+                },
+            ) => {
+                pa == pb && a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.node.same(&y.node))
+            }
             (Val::Num(_), Val::Num(_)) => match (self.as_f64(), other.as_f64()) {
                 (Some(x), Some(y)) => x == y || (x.is_nan() && y.is_nan()),
                 _ => false,
             },
             (Val::Bool(a), Val::Bool(b)) => a == b,
-            (Val::Bool(_), Val::Num(_)) | (Val::Num(_), Val::Bool(_)) => self.as_i64() == other.as_i64(),
+            (Val::Bool(_), Val::Num(_)) | (Val::Num(_), Val::Bool(_)) => {
+                self.as_i64() == other.as_i64()
+            }
             _ => match (self.as_str(), other.as_str()) {
                 (Some(a), Some(b)) => a == b,
                 _ => matches!((&self.val, &other.val), (Val::Bare(a), Val::Bare(b)) if a == b),
@@ -520,7 +679,9 @@ impl Node {
     /// Новый ключ встаёт по алфавиту, если ключи и так шли по алфавиту (так пишет FTB 1.20+), иначе в конец.
     /// Возвращает true, если что-то поменялось.
     pub fn set(&mut self, key: &str, node: Node) -> bool {
-        let Val::Compound { entries, .. } = &mut self.val else { return false };
+        let Val::Compound { entries, .. } = &mut self.val else {
+            return false;
+        };
         if let Some(e) = entries.iter_mut().find(|e| e.key == key) {
             if e.node.same(&node) {
                 return false;
@@ -529,8 +690,23 @@ impl Node {
             return true;
         }
         let sorted = entries.len() >= 2 && entries.windows(2).all(|w| w[0].key <= w[1].key);
-        let at = if sorted { entries.iter().position(|e| e.key.as_str() > key).unwrap_or(entries.len()) } else { entries.len() };
-        entries.insert(at, Entry { key: key.to_string(), key_raw: None, comments: Vec::new(), node });
+        let at = if sorted {
+            entries
+                .iter()
+                .position(|e| e.key.as_str() > key)
+                .unwrap_or(entries.len())
+        } else {
+            entries.len()
+        };
+        entries.insert(
+            at,
+            Entry {
+                key: key.to_string(),
+                key_raw: None,
+                comments: Vec::new(),
+                node,
+            },
+        );
         self.src = None;
         true
     }
@@ -542,20 +718,27 @@ impl Node {
         self.set(key, node)
     }
     pub fn remove(&mut self, key: &str) -> Option<Node> {
-        let Val::Compound { entries, .. } = &mut self.val else { return None };
+        let Val::Compound { entries, .. } = &mut self.val else {
+            return None;
+        };
         let at = entries.iter().position(|e| e.key == key)?;
         self.src = None;
         Some(entries.remove(at).node)
     }
     pub fn push(&mut self, node: Node) {
         if let Val::List { items, .. } = &mut self.val {
-            items.push(Item { comments: Vec::new(), node });
+            items.push(Item {
+                comments: Vec::new(),
+                node,
+            });
             self.src = None;
         }
     }
     /// Оставляет в списке только подходящие элементы.
     pub fn retain(&mut self, mut keep: impl FnMut(&Node) -> bool) -> usize {
-        let Val::List { items, .. } = &mut self.val else { return 0 };
+        let Val::List { items, .. } = &mut self.val else {
+            return 0;
+        };
         let before = items.len();
         items.retain(|i| keep(&i.node));
         let removed = before - items.len();
@@ -566,7 +749,9 @@ impl Node {
     }
     /// Перестраивает список: элементы по порядку `order` (индексы старого списка) — для сортировки по id.
     pub fn reorder(&mut self, order: &[usize]) {
-        let Val::List { items, .. } = &mut self.val else { return };
+        let Val::List { items, .. } = &mut self.val else {
+            return;
+        };
         if order.iter().enumerate().all(|(i, &o)| i == o) && order.len() == items.len() {
             return;
         }
@@ -610,7 +795,9 @@ impl Node {
     fn clean(&self) -> bool {
         self.src.is_some()
             && match &self.val {
-                Val::Compound { entries, .. } => entries.iter().all(|e| e.key_raw.is_some() && e.node.clean()),
+                Val::Compound { entries, .. } => entries
+                    .iter()
+                    .all(|e| e.key_raw.is_some() && e.node.clean()),
                 Val::List { items, .. } => items.iter().all(|i| i.node.clean()),
                 _ => true,
             }
@@ -620,14 +807,24 @@ impl Node {
 /// Число с плавающей точкой, как его печатает Java (`Double.toString`) для обычных величин: `2.0`, `0.5`, `-3.25`.
 pub fn java_double(v: f64) -> String {
     if !v.is_finite() {
-        return if v.is_nan() { "NaN".into() } else if v > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+        return if v.is_nan() {
+            "NaN".into()
+        } else if v > 0.0 {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
     }
     let a = v.abs();
     if a != 0.0 && !(1e-3..1e7).contains(&a) {
         // Java: 1.0E7, 1.0E-4
         let s = format!("{v:e}");
         let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
-        let m = if m.contains('.') { m.to_string() } else { format!("{m}.0") };
+        let m = if m.contains('.') {
+            m.to_string()
+        } else {
+            format!("{m}.0")
+        };
         return format!("{m}E{e}");
     }
     let s = format!("{v}");
@@ -645,9 +842,19 @@ pub fn java_double(v: f64) -> String {
 /// Ключ без кавычек: в SNBT FTB — буквы, цифры, `._+-`; в JSON5 — только имя-идентификатор.
 fn simple_key(k: &str, d: Dialect) -> bool {
     if d == Dialect::Json5 {
-        return k.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'$') && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$');
+        return k
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'$')
+            && k.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$');
     }
-    !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b)) && number_value(k).is_none() && k != "true" && k != "false"
+    !k.is_empty()
+        && k.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+        && number_value(k).is_none()
+        && k != "true"
+        && k != "false"
 }
 
 /// Строка в кавычках, как пишет FTB: `"` и `\` экранируются, переводы строк — `\n`.
@@ -699,8 +906,17 @@ impl W<'_> {
             return;
         }
         match &n.val {
-            Val::Compound { entries, tail, style } => self.compound(entries, tail, *style, depth),
-            Val::List { prefix, items, tail, style } => self.list(*prefix, items, tail, *style, depth),
+            Val::Compound {
+                entries,
+                tail,
+                style,
+            } => self.compound(entries, tail, *style, depth),
+            Val::List {
+                prefix,
+                items,
+                tail,
+                style,
+            } => self.list(*prefix, items, tail, *style, depth),
             Val::Str { value, raw } => {
                 let s = raw.clone().unwrap_or_else(|| quote(value));
                 self.out.push_str(&s)
@@ -740,7 +956,9 @@ impl W<'_> {
             self.empty('{', '}', depth);
             return;
         }
-        let inline = style == Style::Inline && tail.is_empty() && entries.iter().all(|e| e.comments.is_empty());
+        let inline = style == Style::Inline
+            && tail.is_empty()
+            && entries.iter().all(|e| e.comments.is_empty());
         if inline {
             self.out.push_str("{ ");
             for (i, e) in entries.iter().enumerate() {
@@ -772,7 +990,14 @@ impl W<'_> {
         self.indent(depth);
         self.out.push('}');
     }
-    fn list(&mut self, prefix: Option<char>, items: &[Item], tail: &[String], style: Style, depth: usize) {
+    fn list(
+        &mut self,
+        prefix: Option<char>,
+        items: &[Item],
+        tail: &[String],
+        style: Style,
+        depth: usize,
+    ) {
         if let Some(p) = prefix {
             // FTB пишет массивы построчно (`[I;` и по числу на строке), внутри предметов 1.21 — как ванилла: `[L;1L,2L]`
             let _ = write!(self.out, "[{p};");
@@ -800,7 +1025,9 @@ impl W<'_> {
             return;
         }
         let no_comments = tail.is_empty() && items.iter().all(|i| i.comments.is_empty());
-        let simple = items.iter().all(|i| !matches!(i.node.val, Val::Compound { .. } | Val::List { .. }) || i.node.is_inline());
+        let simple = items.iter().all(|i| {
+            !matches!(i.node.val, Val::Compound { .. } | Val::List { .. }) || i.node.is_inline()
+        });
         if style == Style::Inline && no_comments && simple {
             self.out.push('[');
             for (i, it) in items.iter().enumerate() {
@@ -842,7 +1069,12 @@ impl Node {
     fn is_inline(&self) -> bool {
         match &self.val {
             Val::Compound { style, entries, .. } => *style == Style::Inline || entries.is_empty(),
-            Val::List { style, items, prefix, .. } => *style == Style::Inline || items.is_empty() || prefix.is_some(),
+            Val::List {
+                style,
+                items,
+                prefix,
+                ..
+            } => *style == Style::Inline || items.is_empty() || prefix.is_some(),
             _ => true,
         }
     }
@@ -851,7 +1083,12 @@ impl Node {
 impl Doc {
     /// Текст файла: нетронутое — как было, изменённое — как пишет FTB Quests.
     pub fn write(&self) -> String {
-        let mut w = W { text: &self.text, d: self.dialect, nl: if self.crlf { "\r\n" } else { "\n" }, out: String::with_capacity(self.text.len() + 256) };
+        let mut w = W {
+            text: &self.text,
+            d: self.dialect,
+            nl: if self.crlf { "\r\n" } else { "\n" },
+            out: String::with_capacity(self.text.len() + 256),
+        };
         w.out.push_str(&self.lead);
         w.node(&self.root, 0);
         if self.text.is_empty() && self.trail.is_empty() {
@@ -863,7 +1100,14 @@ impl Doc {
     }
     /// Новый пустой файл в диалекте.
     pub fn new(dialect: Dialect, crlf: bool) -> Doc {
-        Doc { text: String::new(), root: Node::compound(), dialect, lead: String::new(), trail: String::new(), crlf }
+        Doc {
+            text: String::new(),
+            root: Node::compound(),
+            dialect,
+            lead: String::new(),
+            trail: String::new(),
+            crlf,
+        }
     }
     pub fn changed(&self) -> bool {
         !self.root.clean()
@@ -894,7 +1138,10 @@ mod tests {
         assert_eq!(r.str_at("name"), Some("single"));
         assert_eq!(r.get("item").unwrap().i64_at("Count"), Some(1));
         assert_eq!(r.str_at("bare"), Some("minecraft:stone"));
-        assert!(parse(&"[".repeat(500), Dialect::Snbt).is_err(), "глубина ограничена");
+        assert!(
+            parse(&"[".repeat(500), Dialect::Snbt).is_err(),
+            "глубина ограничена"
+        );
         assert!(parse("{a: ", Dialect::Snbt).is_err());
         assert!(parse("{ a: ) ] } ::: ", Dialect::Snbt).is_err());
         let e = parse("{\n\ta: 1\n\tb: \"x\n", Dialect::Snbt).unwrap_err();
@@ -914,7 +1161,10 @@ mod tests {
         assert!(q1.set("x", Node::double(1.5, Dialect::Snbt)));
         let out = doc.write();
         // ключи изменённого квеста пишутся заново («weird: »), значения — как были («1.50d»)
-        assert!(out.contains("\t\t\tx: 1.5d\n\t\t\t// заметка\n\t\t\tweird: 1.50d"), "{out}");
+        assert!(
+            out.contains("\t\t\tx: 1.5d\n\t\t\t// заметка\n\t\t\tweird: 1.50d"),
+            "{out}"
+        );
         assert!(out.contains("x:   3.0d"));
         let again = parse(&out, Dialect::Snbt).unwrap();
         assert_eq!(again.root.list_at("quests")[0].f64_at("x"), Some(1.5));
@@ -943,7 +1193,10 @@ mod tests {
         j.root.set("deps", Node::list(vec![Node::str("B")]));
         j.root.set("x", Node::double(0.5, Dialect::Json5));
         j.root.set("links", Node::list(vec![]));
-        assert_eq!(j.write(), "{\n  id: \"A\",\n  deps: [\n    \"B\",\n  ],\n  x: 0.5,\n  links: [\n  ],\n}\n");
+        assert_eq!(
+            j.write(),
+            "{\n  id: \"A\",\n  deps: [\n    \"B\",\n  ],\n  x: 0.5,\n  links: [\n  ],\n}\n"
+        );
     }
 
     #[test]
@@ -962,13 +1215,20 @@ mod tests {
         assert_eq!(java_double(-0.5999999999999996), "-0.5999999999999996");
         assert_eq!(java_double(26.666666666666668), "26.666666666666668");
         assert_eq!(java_double(1e7), "1.0E7");
-        assert_eq!(number_value("5196609362437981520L"), Some(5196609362437981520.0));
+        assert_eq!(
+            number_value("5196609362437981520L"),
+            Some(5196609362437981520.0)
+        );
         assert_eq!(number_value("1b"), Some(1.0));
         assert_eq!(number_value("-3.5d"), Some(-3.5));
         assert_eq!(number_value("1e5"), Some(1e5));
         assert_eq!(number_value("minecraft:stone"), None);
         assert_eq!(number_value("0d"), Some(0.0));
-        let d = parse("{ t: 5196609362437981520L, u: 18446744073709551615L }", Dialect::Snbt).unwrap();
+        let d = parse(
+            "{ t: 5196609362437981520L, u: 18446744073709551615L }",
+            Dialect::Snbt,
+        )
+        .unwrap();
         assert_eq!(d.root.i64_at("t"), Some(5196609362437981520));
         assert_eq!(d.root.i64_at("u"), Some(-1));
     }

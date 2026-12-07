@@ -206,7 +206,7 @@ mod tests {
         let t = tokens("§6Mana§r: %s / %1$d %.2f%% {0} {1,number} \\n\n<b>x</b> $(item)y$() {@pagebreak} &a", Kind::Lang);
         assert_eq!(t, vec!["§6", "§r", "%s", "%1$d", "%.2f", "%%", "{0}", "{1,number}", "\\n", "\n", "<b>", "</b>", "$(item)", "$()", "{@pagebreak}"]);
         assert_eq!(tokens("Use &aGreen", Kind::Quest), vec!["&a"], "& — код только в квестах");
-        assert!(tokens("R&D for {player}", Kind::Lang).is_empty(), "R&D вне квестов и {player} — не коды");
+        assert!(tokens("R&D for {player}", Kind::Lang).is_empty(), "R&D вне квестов и {{player}} — не коды");
         // «100% sure» — это «% s» (флаг пробел), как и в регулярке сайта: обе стороны считают одинаково
         assert_eq!(tokens("100% sure", Kind::Lang), vec!["% s"]);
     }

@@ -72,6 +72,8 @@ pub mod studio_world;
 pub mod studio_translate;
 // Студия: recipes — «Рецепты и баланс» (studio_recipes.rs, docs/handoff/studio-recipes.md)
 pub mod studio_recipes;
+// Студия: quests — «Квесты и достижения» (studio_quests.rs, docs/handoff/studio-quests.md)
+pub mod studio_quests;
 
 use crate::account::Accounts;
 use crate::catalog::Catalog;
@@ -3660,6 +3662,8 @@ pub fn run() {
             studio_translate::commands::studio_translate_scan, studio_translate::commands::studio_translate_summary, studio_translate::commands::studio_translate_rows, studio_translate::commands::studio_translate_edit, studio_translate::commands::studio_translate_run, studio_translate::commands::studio_translate_status, studio_translate::commands::studio_translate_cancel, studio_translate::commands::studio_translate_apply, studio_translate::commands::studio_translate_undo,
             // Студия: recipes
             studio_recipes::studio_recipes_overview, studio_recipes::studio_recipes_query, studio_recipes::studio_recipes_icons, studio_recipes::studio_recipes_draft, studio_recipes::studio_recipes_apply, studio_recipes::studio_recipes_undo,
+            // Студия: quests
+            studio_quests::studio_quests_load, studio_quests::studio_quests_save, studio_quests::studio_quests_create, studio_quests::studio_quests_undo, studio_quests::studio_quests_items, studio_quests::studio_quests_icons, studio_quests::studio_quests_names, studio_quests::studio_quests_draft, studio_quests::studio_quests_adv_save,
         ])
         .build(tauri::generate_context!())
         .expect("Не удалось запустить VORDA Launcher")

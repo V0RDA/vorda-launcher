@@ -507,7 +507,7 @@ pub fn preview(dir: &Path, kind: &str, world: Option<&str>, rotation: u16) -> Re
         return Ok(Preview { vmuw: library::base64(&bytes), origin, size: [ax as usize, ay as usize, az as usize] });
     }
     let staged = dir.join(STAGED);
-    let st = read_structure(if staged.is_file() { &staged } else { &root(dir).join(SOURCE) })?;
+    let st = read_structure(&if staged.is_file() { staged } else { root(dir).join(SOURCE) })?;
     let st = formats::rotated(&st, ((rotation / 90) % 4) as u8);
     let bytes = formats::preview(&st, &mc)?;
     Ok(Preview { vmuw: library::base64(&bytes), origin: [0; 3], size: [st.sx, st.sy, st.sz] })
@@ -1017,5 +1017,64 @@ mod tests {
         assert!(!nw.join("playerdata").exists(), "инвентарь автора не едет к игроку");
         assert_eq!(level_name(&nw).unwrap(), "Остров VORDA");
         assert!(nw.join("datapacks/vorda_studio_world/data/vorda_studio/functions/join.mcfunction").is_file());
+    }
+
+    /// Мир для проверки в настоящей игре (docs/handoff/studio-world.md, «В игре»): не входит в обычный прогон.
+    /// VORDA_STUDIO_DEMO_NBT — постройка (.nbt/.schem/.litematic/.zip), VORDA_STUDIO_DEMO_MC — версия,
+    /// VORDA_STUDIO_DEMO_OUT — папка saves тестовой сборки, куда положить готовый мир.
+    #[test]
+    #[ignore]
+    fn demo_world_for_game() {
+        let (Ok(src), Ok(out)) = (std::env::var("VORDA_STUDIO_DEMO_NBT"), std::env::var("VORDA_STUDIO_DEMO_OUT")) else { return };
+        let mc = std::env::var("VORDA_STUDIO_DEMO_MC").unwrap_or_else(|_| "1.21.1".into());
+        let t = pack_dir(&mc);
+        let dir = t.path();
+        let name = Path::new(&src).file_name().unwrap().to_string_lossy().to_string();
+        let st = formats::parse_file(&name, &fs::read(&src).unwrap()).unwrap();
+        let place = [-(st.sx as i32) / 2, 64, -(st.sz as i32) / 2];
+        let spawn = suggest(&st, place);
+        let size = [st.sx, st.sy, st.sz];
+        let blocks = st.solid();
+        fs::create_dir_all(dir.join(".vorda")).unwrap();
+        util::atomic_write(&dir.join(STAGED), &formats::store(&st)).unwrap();
+        // VORDA_STUDIO_DEMO_VIEW="x,y,z,yaw,pitch,режим" — свой спавн (например, обзор сверху наблюдателем)
+        let view: Vec<String> = std::env::var("VORDA_STUDIO_DEMO_VIEW").unwrap_or_default().split(',').map(|v| v.trim().to_string()).collect();
+        let (spawn, yaw, pitch, gamemode) = if view.len() == 6 {
+            ([view[0].parse().unwrap(), view[1].parse().unwrap(), view[2].parse().unwrap()], view[3].parse().unwrap(), view[4].parse().unwrap(), view[5].clone())
+        } else {
+            (spawn, 180.0, 0.0, "creative".to_string())
+        };
+        let cfg = WorldConfig {
+            name: std::env::var("VORDA_STUDIO_DEMO_NAME").unwrap_or_else(|_| "Студия: проверка".into()),
+            source: SourceInfo { kind: "ai".into(), reference: name.clone(), title: name, size, blocks },
+            place,
+            spawn,
+            yaw,
+            pitch,
+            gamemode,
+            day_time: 6000,
+            kit: vec![KitItem { id: "minecraft:lantern".into(), count: 1 }, KitItem { id: "minecraft:bread".into(), count: 8 }],
+            book: Some(Book { title: "Проверка".into(), author: "VORDA".into(), pages: vec!["Книга из Студии.".into()] }),
+            ..Default::default()
+        };
+        let r = save(dir, cfg).unwrap();
+        let p = prepare(dir, None).unwrap();
+        let to = Path::new(&out).join(&p.world);
+        assert!(!to.exists(), "мир уже есть: {}", to.display());
+        copy_tree(&dir.join("saves").join(&p.world), &to);
+        println!("WORLD {} parts={} spawn={:?} place={:?} warnings={:?}", p.world, r.parts, r.config.spawn, r.config.place, r.warnings);
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let t = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_tree(&e.path(), &t);
+            } else {
+                fs::copy(e.path(), &t).unwrap();
+            }
+        }
     }
 }

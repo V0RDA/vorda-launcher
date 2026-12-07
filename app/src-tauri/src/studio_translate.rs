@@ -799,10 +799,8 @@ async fn run_inner(layout: &Layout, slug: &str, dir: &Path, accounts: &Accounts,
     let stop: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     let todo = Arc::new(todo);
     let minecraft = scan.minecraft.clone();
-    let mods: Vec<Value> = scan.sources.iter().filter(|s| s.id.starts_with("mod:")).take(400).map(|s| json!({"id": s.mod_id, "version": s.version})).collect();
-    let mods = Arc::new(mods);
     let worker = |_: usize| {
-        let (queue, stop, todo, minecraft, mods) = (queue.clone(), stop.clone(), todo.clone(), minecraft.clone(), mods.clone());
+        let (queue, stop, todo, minecraft) = (queue.clone(), stop.clone(), todo.clone(), minecraft.clone());
         let (dir, slug, accounts, cancel) = (dir.to_path_buf(), slug.to_string(), accounts.clone(), cancel.clone());
         let fresh = opts.fresh;
         async move {
@@ -813,7 +811,7 @@ async fn run_inner(layout: &Layout, slug: &str, dir: &Path, accounts: &Accounts,
                 let Some((batch, tries)) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { return };
                 let kind = todo[batch[0]].1;
                 let lines: Vec<Value> = batch.iter().map(|&i| json!({ "en": todo[i].0 })).collect();
-                let body = json!({ "kind": kind.id(), "minecraft": minecraft, "lines": lines, "fresh": fresh, "mods": mods.as_slice() });
+                let body = json!({ "kind": kind.id(), "minecraft": minecraft, "lines": lines, "fresh": fresh });
                 let reply = match accounts.api("POST", "studio/translate", Some(body)).await {
                     Ok(r) => r,
                     Err(e) => {

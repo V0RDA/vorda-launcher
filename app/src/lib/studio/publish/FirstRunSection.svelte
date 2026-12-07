@@ -1,6 +1,7 @@
 <script lang="ts">
   // «Первое впечатление»: настройки и клавиши для новичка, меню, серверы, стартовая книга. Всё уходит только в выпуск —
   // игра автора не меняется.
+  import { untrack } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api, fileBase64 } from './api';
@@ -10,8 +11,9 @@
   let { slug, o, onchange }: { slug: string; o: Overview; onchange: () => void } = $props();
 
   const clone = (x: FirstRun): FirstRun => JSON.parse(JSON.stringify(x));
-  let fr = $state<FirstRun>(clone(o.state.firstRun));
-  let bookText = $state(pagesToText(o.state.firstRun.book?.pages ?? []));
+  // Поля формы — снимок на момент открытия раздела
+  let fr = $state<FirstRun>(untrack(() => clone(o.state.firstRun)));
+  let bookText = $state(untrack(() => pagesToText(o.state.firstRun.book?.pages ?? [])));
   let saving = $state(false);
   let err = $state('');
 
