@@ -359,6 +359,8 @@ pub struct Spec {
     pub ores: Vec<OreEdit>,
     pub spawns: Vec<SpawnEdit>,
     pub trades: Vec<TradeEdit>,
+    /// Almost Unified: новый порядок модов (`modPriorities`); пусто — не менять
+    pub au_priorities: Vec<String>,
 }
 
 impl Spec {
@@ -370,6 +372,7 @@ impl Spec {
             && self.ores.is_empty()
             && self.spawns.is_empty()
             && self.trades.is_empty()
+            && self.au_priorities.is_empty()
     }
 }
 

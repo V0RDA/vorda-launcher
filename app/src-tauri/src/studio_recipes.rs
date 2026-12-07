@@ -1,0 +1,916 @@
+//! Студия сборки, модуль «Рецепты и баланс» (docs/handoff/studio-recipes.md).
+//! Читает данные сборки (ваниль, JAR модов, глобальные датапаки, `kubejs/data`) — рецепты, теги, добычу, руды, спавн,
+//! торговлю; ищет конфликты рецептов и одинаковые материалы; правки автора («черновик») пишет датапаком `vorda_studio`
+//! в мирах или глобально, либо скриптом KubeJS. Перед записью — снимок «Машины времени» и точная копия всего, что
+//! перезаписываем, — откат в один клик. Пишем только внутри папки сборки и только свои файлы (+ настройки Almost Unified).
+mod analyze;
+mod data;
+mod read;
+mod scan;
+#[cfg(test)]
+mod tests;
+mod write;
+
+use crate::runtime::Layout;
+use crate::util::{self, Cancel, Res};
+use crate::{content, library, packtools, Core};
+use analyze::{Conflict, Material};
+use data::*;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
+use tauri::State;
+use write::{Ctx, Mode};
+
+type CoreState<'a> = State<'a, Arc<Core>>;
+
+/// Состояние модуля в сборке: применённые правки и файлы, которые написала Студия (видно в экспорте и снимках).
+const LEDGER: &str = "config/vorda_studio_recipes.json";
+const DRAFT: &str = ".vorda/studio-recipes-draft.json";
+const UNDO_DIR: &str = ".vorda/studio-recipes-undo";
+const SCRIPT: &str = "kubejs/server_scripts/vorda_studio_recipes.js";
+const PACK_DIR: &str = "vorda_studio";
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Ledger {
+    schema: u32,
+    spec: Spec,
+    /// worlds | global | kubejs
+    target: String,
+    /// Пути от папки сборки
+    files: Vec<String>,
+    at: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Окружение сборки: версия, загрузчик, куда можно писать
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalLoader {
+    pub name: String,
+    /// Папка от корня сборки, куда кладётся датапак
+    pub folder: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuInfo {
+    pub file: String,
+    pub mod_priorities: Vec<String>,
+    pub priority_overrides: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Targets {
+    pub worlds: Vec<String>,
+    pub global: Option<GlobalLoader>,
+    pub kubejs: Option<String>,
+    /// Что выберет «авто»
+    pub recommended: String,
+}
+
+#[derive(Clone)]
+struct Env {
+    minecraft: String,
+    loader: String,
+    mods: Vec<(String, String, PathBuf)>, // id, название, jar
+    targets: Targets,
+    au: Option<AuInfo>,
+    create: bool,
+    client_jar: Option<PathBuf>,
+}
+
+fn env(layout: &Layout, dir: &Path) -> Res<Env> {
+    let manifest = library::read_manifest(dir)?;
+    let minecraft = manifest.get("minecraft").and_then(Value::as_str).ok_or("В сборке не указана версия Minecraft.")?.to_string();
+    let loader = crate::runtime::parse_loader_spec(manifest.get("loader").and_then(Value::as_str))?.map(|(k, _)| k.id().to_string()).unwrap_or_default();
+    let mut mods = Vec::new();
+    for m in content::mods_index(dir).unwrap_or_default().into_iter().filter(|m| m.enabled) {
+        let jar = dir.join("mods").join(&m.file);
+        if util::real_file(&jar) {
+            mods.push((m.mod_id.clone().unwrap_or_default(), m.name.clone(), jar));
+        }
+    }
+    let has = |id: &str| mods.iter().any(|m| m.0 == id);
+    let mut worlds: Vec<String> = fs::read_dir(dir.join("saves"))
+        .map(|rd| rd.flatten().filter(|e| e.path().join("level.dat").is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| util::valid_file_name(n)).collect())
+        .unwrap_or_default();
+    worlds.sort();
+    let kubejs = mods.iter().find(|m| m.0 == "kubejs").map(|m| m.1.clone());
+    let targets = Targets {
+        recommended: if kubejs.is_some() {
+            "kubejs".into()
+        } else if global_loader(dir, &has).is_some() {
+            "global".into()
+        } else {
+            "worlds".into()
+        },
+        global: global_loader(dir, &has),
+        kubejs,
+        worlds,
+    };
+    let client = layout.minecraft.join("versions").join(&minecraft).join(format!("{minecraft}.jar"));
+    Ok(Env {
+        au: if has("almostunified") { au_info(dir) } else { None },
+        create: has("create"),
+        client_jar: util::real_file(&client).then_some(client),
+        minecraft,
+        loader,
+        mods,
+        targets,
+    })
+}
+
+/// Загрузчик глобальных датапаков и его папка (по настройкам мода, иначе по умолчанию).
+fn global_loader(dir: &Path, has: &dyn Fn(&str) -> bool) -> Option<GlobalLoader> {
+    let toml = dir.join("config/global_data_and_resourcepacks.toml");
+    if toml.is_file() {
+        let text = fs::read_to_string(&toml).unwrap_or_default();
+        // [datapacks] required = [ "global_packs/required_data/" ]
+        let section = text.split("[datapacks]").nth(1).unwrap_or("");
+        let folder = section
+            .split("required")
+            .nth(1)
+            .and_then(|s| s.split(']').next())
+            .into_iter()
+            .flat_map(|s| s.lines())
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .filter_map(|l| l.split('"').nth(1))
+            .find(|f| f.ends_with('/') && *f != "resourcepacks/" && util::safe_relative(f.trim_end_matches('/')).is_some())
+            .unwrap_or("global_packs/required_data/");
+        return Some(GlobalLoader { name: "Global Data & Resourcepacks".into(), folder: folder.trim_end_matches('/').into() });
+    }
+    if has("paxi") {
+        return Some(GlobalLoader { name: "Paxi".into(), folder: "config/paxi/datapacks".into() });
+    }
+    if has("openloader") {
+        let folder = ["config/openloader/data", "config/openloader/packs", "openloader/data"].into_iter().find(|f| dir.join(f).is_dir()).unwrap_or("config/openloader/data");
+        return Some(GlobalLoader { name: "Open Loader".into(), folder: folder.into() });
+    }
+    None
+}
+
+fn au_file(dir: &Path) -> Option<PathBuf> {
+    let base = dir.join("config/almostunified");
+    let mut stack = vec![(base, 0)];
+    while let Some((d, depth)) = stack.pop() {
+        for e in fs::read_dir(&d).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() && depth < 3 {
+                stack.push((p, depth + 1));
+            } else if p.extension().is_some_and(|x| x == "json") && fs::read_to_string(&p).is_ok_and(|t| t.contains("\"modPriorities\"")) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn au_info(dir: &Path) -> Option<AuInfo> {
+    let p = au_file(dir)?;
+    let v = parse_json(&fs::read_to_string(&p).ok()?)?;
+    Some(AuInfo {
+        file: p.strip_prefix(dir).ok()?.to_string_lossy().replace('\\', "/"),
+        mod_priorities: strings(v.get("modPriorities").unwrap_or(&Value::Null)),
+        priority_overrides: v.get("priorityOverrides").and_then(Value::as_object).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default(),
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Чтение сборки с кэшем (пока не поменялись моды и датапаки)
+// ---------------------------------------------------------------------------------------------
+
+struct Loaded {
+    key: String,
+    pack: Arc<Pack>,
+    ms: u64,
+}
+
+fn cache() -> &'static Mutex<HashMap<PathBuf, Loaded>> {
+    static C: OnceLock<Mutex<HashMap<PathBuf, Loaded>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn ledger(dir: &Path) -> Ledger {
+    util::read_json::<Ledger>(&dir.join(LEDGER), 4 << 20).ok().flatten().unwrap_or_default()
+}
+
+/// Ключ кэша: файлы модов, глобальные датапаки, kubejs/data и записанное Студией.
+fn fingerprint(dir: &Path, e: &Env) -> String {
+    let mut parts: Vec<String> = e.mods.iter().map(|m| format!("{}:{}", m.2.display(), fs::metadata(&m.2).map(|x| x.len()).unwrap_or(0))).collect();
+    for extra in [e.targets.global.as_ref().map(|g| g.folder.clone()), Some("kubejs/data".into()), Some(LEDGER.into())].into_iter().flatten() {
+        let p = dir.join(&extra);
+        let stamp = fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+        parts.push(format!("{extra}:{stamp}"));
+    }
+    parts.push(e.minecraft.clone());
+    parts.join("|")
+}
+
+fn load(dir: &Path, e: &Env) -> Res<(Arc<Pack>, u64)> {
+    let key = fingerprint(dir, e);
+    if let Some(l) = cache().lock().ok().and_then(|c| c.get(dir).filter(|l| l.key == key).map(|l| (l.pack.clone(), l.ms))) {
+        return Ok(l);
+    }
+    let started = Instant::now();
+    let ids: HashSet<String> = e.mods.iter().map(|m| m.0.clone()).chain(["minecraft".to_string(), "forge".into(), "neoforge".into(), "fabric".into(), "c".into()]).collect();
+    let mut r = read::Reader::new(&e.minecraft, Some(ids));
+    let written: HashSet<String> = ledger(dir).files.into_iter().collect();
+    if let Some(jar) = &e.client_jar {
+        let root = r.add_root("Minecraft", "vanilla", jar.clone(), true);
+        let _ = scan::read_root(&mut r, root, jar, true, &|_| false);
+    }
+    let mut jars = e.mods.clone();
+    jars.sort_by(|a, b| a.2.cmp(&b.2));
+    for (id, name, jar) in &jars {
+        let label = if name.is_empty() { id.clone() } else { name.clone() };
+        let root = r.add_root(&label, "mod", jar.clone(), true);
+        if scan::read_root(&mut r, root, jar, true, &|_| false).is_err() {
+            r.pack.skipped += 1;
+        }
+    }
+    // глобальные датапаки (кроме своего)
+    if let Some(g) = &e.targets.global {
+        if let Ok(rd) = fs::read_dir(dir.join(&g.folder)) {
+            let mut list: Vec<PathBuf> = rd.flatten().map(|x| x.path()).filter(|p| p.file_name().is_some_and(|n| n != PACK_DIR)).collect();
+            list.sort();
+            for p in list {
+                let jar = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip"));
+                if !jar && !p.join("data").is_dir() {
+                    continue;
+                }
+                let label = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let root = r.add_root(&label, "datapack", p.clone(), jar);
+                let _ = scan::read_root(&mut r, root, &p, jar, &|_| false);
+            }
+        }
+    }
+    let kj = dir.join("kubejs");
+    if kj.join("data").is_dir() {
+        let root = r.add_root("KubeJS", "kubejs", kj.clone(), false);
+        let _ = scan::read_root(&mut r, root, &kj, false, &|p| written.contains(&format!("kubejs/{p}")));
+    }
+    let pack = Arc::new(r.finish());
+    let ms = started.elapsed().as_millis() as u64;
+    if let Ok(mut c) = cache().lock() {
+        c.retain(|k, _| k == dir); // одна сборка в памяти
+        c.insert(dir.to_path_buf(), Loaded { key, pack: pack.clone(), ms });
+    }
+    Ok((pack, ms))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Обзор и запросы
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    pub minecraft: String,
+    pub loader: String,
+    pub fmt: Fmt,
+    pub counts: BTreeMap<String, usize>,
+    pub read_ms: u64,
+    pub skipped: usize,
+    pub targets: Targets,
+    pub au: Option<AuInfo>,
+    pub create: bool,
+    pub conflicts: Vec<Conflict>,
+    pub materials: Vec<Material>,
+    pub names: BTreeMap<String, String>,
+    pub mods: Vec<(String, String)>,
+    pub applied: Spec,
+    pub applied_target: String,
+    pub applied_at: String,
+    pub draft: Spec,
+    pub changes: Vec<write::Change>,
+    pub can_undo: bool,
+}
+
+fn draft(dir: &Path) -> Spec {
+    util::read_json::<Spec>(&dir.join(DRAFT), 4 << 20).ok().flatten().unwrap_or_else(|| ledger(dir).spec)
+}
+
+fn priority(e: &Env) -> Vec<String> {
+    e.au.as_ref().map(|a| a.mod_priorities.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| analyze::DEFAULT_PRIORITY.iter().map(|s| s.to_string()).collect())
+}
+
+pub fn overview(layout: &Layout, slug: &str) -> Res<Overview> {
+    let dir = library::instance_dir(layout, slug)?;
+    let e = env(layout, &dir)?;
+    let (pack, ms) = load(&dir, &e)?;
+    let spec = draft(&dir);
+    let extra: Vec<Recipe> = spec.recipes.iter().map(analyze::spec_recipe).collect();
+    let removed: BTreeSet<String> = spec.removed.iter().cloned().chain(spec.recipes.iter().filter_map(|r| r.replaces.clone())).collect();
+    let conflicts = analyze::conflicts(&pack, &extra, &removed);
+    let materials = analyze::materials(&pack, &priority(&e));
+    let mut names = BTreeMap::new();
+    for id in conflicts.iter().flat_map(|c| &c.outputs).chain(materials.iter().flat_map(|m| m.forms.iter().flat_map(|f| &f.items))) {
+        names.insert(id.clone(), pack.name(id));
+    }
+    let led = ledger(&dir);
+    let counts = BTreeMap::from([
+        ("recipes".to_string(), pack.recipes.len()),
+        ("loot".into(), pack.loot.len()),
+        ("tags".into(), pack.tags.len()),
+        ("ores".into(), pack.ores.len()),
+        ("spawns".into(), pack.spawns.len()),
+        ("trades".into(), pack.trades.len()),
+        ("items".into(), pack.items.len()),
+        ("mods".into(), e.mods.len()),
+    ]);
+    Ok(Overview {
+        fmt: pack.fmt.clone().unwrap_or_else(|| Fmt::of(&e.minecraft)),
+        minecraft: e.minecraft.clone(),
+        loader: e.loader.clone(),
+        counts,
+        read_ms: ms,
+        skipped: pack.skipped,
+        targets: e.targets.clone(),
+        au: e.au.clone(),
+        create: e.create,
+        changes: write::preview(&pack, &spec),
+        conflicts,
+        materials,
+        names,
+        mods: e.mods.iter().map(|m| (m.0.clone(), m.1.clone())).collect(),
+        applied: led.spec,
+        applied_target: led.target,
+        applied_at: led.at,
+        draft: spec,
+        can_undo: dir.join(UNDO_DIR).join("undo.json").is_file(),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Query {
+    /// recipes | loot | ores | spawns | trades | items
+    pub what: String,
+    #[serde(default)]
+    pub text: String,
+    /// Мод (namespace) или группа рецептов / вид таблицы
+    #[serde(default)]
+    pub filter: String,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default)]
+    pub limit: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page {
+    pub total: usize,
+    pub rows: Vec<Value>,
+    pub names: BTreeMap<String, String>,
+}
+
+fn matches(text: &str, id: &str, name: &str) -> bool {
+    text.is_empty() || id.contains(text) || name.to_lowercase().contains(text)
+}
+
+pub fn query(layout: &Layout, slug: &str, q: &Query) -> Res<Page> {
+    let dir = library::instance_dir(layout, slug)?;
+    let e = env(layout, &dir)?;
+    let (pack, _) = load(&dir, &e)?;
+    let text = q.text.trim().to_lowercase();
+    let limit = if q.limit == 0 { 60 } else { q.limit.min(300) };
+    let mut ids: BTreeSet<String> = BTreeSet::new();
+    let (total, rows): (usize, Vec<Value>) = match q.what.as_str() {
+        "recipes" => {
+            let hits: Vec<&Recipe> = pack
+                .recipes
+                .iter()
+                .filter(|r| q.filter.is_empty() || namespace(&r.id) == q.filter || r.group == q.filter)
+                .filter(|r| text.is_empty() || r.id.contains(&text) || r.outputs.iter().any(|o| matches(&text, &o.item, &pack.name(&o.item))))
+                .collect();
+            for r in hits.iter().skip(q.offset).take(limit) {
+                ids.extend(r.outputs.iter().map(|o| o.item.clone()));
+                ids.extend(r.inputs.iter().flat_map(|i| i.options.iter().take(4).cloned()));
+                if let Some(s) = &r.station {
+                    ids.insert(s.clone());
+                }
+            }
+            (hits.len(), hits.iter().skip(q.offset).take(limit).map(|r| serde_json::to_value(r).unwrap_or_default()).collect())
+        }
+        "loot" => {
+            let hits: Vec<&Loot> = pack.loot.iter().filter(|l| q.filter.is_empty() || l.kind == q.filter).filter(|l| text.is_empty() || l.id.contains(&text) || l.drops.iter().any(|d| matches(&text, &d.item, &pack.name(&d.item)))).collect();
+            for l in hits.iter().skip(q.offset).take(limit) {
+                ids.extend(l.drops.iter().map(|d| d.item.clone()));
+                ids.extend(l.entries.iter().filter(|x| x.kind == "item").map(|x| x.name.clone()));
+            }
+            (hits.len(), hits.iter().skip(q.offset).take(limit).map(|l| serde_json::to_value(l).unwrap_or_default()).collect())
+        }
+        "ores" => {
+            let hits: Vec<&Ore> = pack.ores.iter().filter(|o| q.filter.is_empty() || o.dimension == q.filter).filter(|o| text.is_empty() || o.id.contains(&text) || o.blocks.iter().any(|b| matches(&text, b, &pack.name(b)))).collect();
+            for o in hits.iter().skip(q.offset).take(limit) {
+                ids.extend(o.blocks.iter().cloned());
+            }
+            (hits.len(), hits.iter().skip(q.offset).take(limit).map(|o| serde_json::to_value(o).unwrap_or_default()).collect())
+        }
+        "spawns" => {
+            let hits: Vec<&Spawn> = pack.spawns.iter().filter(|s| q.filter.is_empty() || s.category == q.filter).filter(|s| matches(&text, &s.entity, &pack.name(&s.entity))).collect();
+            for s in hits.iter().skip(q.offset).take(limit) {
+                ids.insert(format!("{}_spawn_egg", s.entity));
+                ids.insert(s.entity.clone());
+            }
+            (hits.len(), hits.iter().skip(q.offset).take(limit).map(|s| serde_json::to_value(s).unwrap_or_default()).collect())
+        }
+        "trades" => {
+            let hits: Vec<&Trade> = pack.trades.iter().filter(|t| q.filter.is_empty() || t.profession == q.filter).filter(|t| text.is_empty() || t.id.contains(&text) || matches(&text, &t.gives.0, &pack.name(&t.gives.0))).collect();
+            for t in hits.iter().skip(q.offset).take(limit) {
+                ids.insert(t.gives.0.clone());
+                ids.extend(t.wants.iter().map(|w| w.0.clone()));
+            }
+            (hits.len(), hits.iter().skip(q.offset).take(limit).map(|t| serde_json::to_value(t).unwrap_or_default()).collect())
+        }
+        "items" => {
+            // предметы и теги для выбора в конструкторе: сначала точные совпадения названия
+            let mut hits: Vec<(u8, String)> = Vec::new();
+            for id in &pack.items {
+                let name = pack.name(id);
+                if q.filter.is_empty() || namespace(id) == q.filter {
+                    if matches(&text, id, &name) {
+                        let rank = if name.to_lowercase().starts_with(&text) { 0 } else { 1 };
+                        hits.push((rank, id.clone()));
+                    }
+                }
+            }
+            if text.len() >= 2 || text.starts_with('#') {
+                let t = text.trim_start_matches('#');
+                for tag in pack.tags.keys().filter(|k| k.contains(t)) {
+                    hits.push((2, format!("#{tag}")));
+                }
+            }
+            hits.sort();
+            ids.extend(hits.iter().skip(q.offset).take(limit).map(|h| h.1.clone()));
+            (hits.len(), hits.into_iter().skip(q.offset).take(limit).map(|h| {
+                let size = if h.1.starts_with('#') { pack.tag(&h.1).len() } else { 0 };
+                json!({ "id": h.1, "tagSize": size, "items": if h.1.starts_with('#') { pack.tag(&h.1).into_iter().take(6).collect::<Vec<_>>() } else { Vec::new() } })
+            }).collect())
+        }
+        _ => return Err("Неизвестный раздел.".into()),
+    };
+    let names = ids.into_iter().filter(|i| !i.starts_with('#')).map(|i| (pack.name(&i), i)).map(|(n, i)| (i, n)).collect();
+    Ok(Page { total, rows, names })
+}
+
+/// Иконки предметов `data:image/png;base64,…` (нет иконки — нет ключа). Не больше 120 за раз.
+pub fn icons(layout: &Layout, slug: &str, ids: &[String]) -> Res<BTreeMap<String, String>> {
+    let dir = library::instance_dir(layout, slug)?;
+    let e = env(layout, &dir)?;
+    let (pack, _) = load(&dir, &e)?;
+    let mut out = BTreeMap::new();
+    for id in ids.iter().take(120) {
+        let id = id.trim_start_matches('#');
+        if !valid_id(id) {
+            continue;
+        }
+        if let Some(png) = scan::icon(&pack, id) {
+            out.insert(id.to_string(), format!("data:image/png;base64,{}", crate::museum::base64(&png)));
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Черновик, план записи, применение и откат
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftReport {
+    pub changes: Vec<write::Change>,
+    pub conflicts: Vec<Conflict>,
+    pub warnings: Vec<String>,
+    /// Ошибка, из-за которой применить нельзя (понятным текстом)
+    pub error: Option<String>,
+    pub target: String,
+    pub files: Vec<PlannedFile>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedFile {
+    pub path: String,
+    /// new | changed | removed
+    pub status: String,
+    pub bytes: usize,
+    /// Начало текста — для предпросмотра
+    pub preview: String,
+}
+
+struct Plan {
+    target: String,
+    files: BTreeMap<String, Vec<u8>>,
+    remove: Vec<String>,
+    warnings: Vec<String>,
+}
+
+fn resolve_target(spec: &Spec, e: &Env) -> Res<String> {
+    let t = if spec.target.is_empty() || spec.target == "auto" { e.targets.recommended.clone() } else { spec.target.clone() };
+    match t.as_str() {
+        "kubejs" if e.targets.kubejs.is_none() => Err("KubeJS в сборке нет — выбери датапак.".into()),
+        "global" if e.targets.global.is_none() => Err("Загрузчика глобальных датапаков в сборке нет — выбери «в мирах» или поставь Global Packs / Paxi / Open Loader.".into()),
+        "worlds" | "global" | "kubejs" => Ok(t),
+        _ => Err("Непонятно, куда записать.".into()),
+    }
+}
+
+fn plan(dir: &Path, e: &Env, pack: &Pack, spec: &Spec) -> Res<Plan> {
+    let target = resolve_target(spec, e)?;
+    let fmt = pack.fmt.clone().unwrap_or_else(|| Fmt::of(&e.minecraft));
+    let ctx = Ctx {
+        pack,
+        fmt: &fmt,
+        loader: &e.loader,
+        mode: if target == "kubejs" { Mode::Kubejs } else { Mode::Datapack },
+        data_format: e.client_jar.as_deref().and_then(scan::client_data_format),
+        kubejs_legacy: data::parse_ver(&e.minecraft) < (1, 19, 2),
+        almost_unified: e.au.is_some(),
+        has_create: e.create,
+    };
+    let out = write::build(spec, &ctx)?;
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut put_pack = |base: &str, files: &mut BTreeMap<String, Vec<u8>>| {
+        for (p, b) in &out.datapack {
+            files.insert(format!("{base}/{p}"), b.clone());
+        }
+    };
+    match target.as_str() {
+        "worlds" => {
+            if e.targets.worlds.is_empty() && !spec.is_empty() {
+                return Err("В сборке ещё нет миров. Создай мир (или выбери KubeJS / глобальный датапак) — датапак кладётся в папку мира.".into());
+            }
+            for w in &e.targets.worlds {
+                put_pack(&format!("saves/{w}/datapacks/{PACK_DIR}"), &mut files);
+            }
+        }
+        "global" => put_pack(&format!("{}/{PACK_DIR}", e.targets.global.as_ref().map(|g| g.folder.clone()).unwrap_or_default()), &mut files),
+        _ => {
+            for (p, b) in &out.datapack {
+                if let Some(rest) = p.strip_prefix("data/") {
+                    files.insert(format!("kubejs/data/{rest}"), b.clone());
+                }
+            }
+            if let Some(s) = &out.script {
+                files.insert(SCRIPT.into(), s.clone().into_bytes());
+            }
+        }
+    }
+    // Almost Unified: приоритеты модов и главные предметы
+    if let (Some(au), true) = (&e.au, !out.au_overrides.is_empty() || !spec.au_priorities.is_empty()) {
+        let path = dir.join(&au.file);
+        let mut text = fs::read_to_string(&path).map_err(|e| format!("Не удалось прочитать настройки Almost Unified ({e})."))?;
+        if !out.au_overrides.is_empty() {
+            let mut merged: BTreeMap<String, String> = au.priority_overrides.clone();
+            merged.extend(out.au_overrides.clone());
+            text = write::set_top_key(&text, "priorityOverrides", &json!(merged)).ok_or("Настройки Almost Unified не читаются — правь их вручную.")?;
+        }
+        if !spec.au_priorities.is_empty() {
+            if spec.au_priorities.iter().any(|m| !m.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')) {
+                return Err("Непонятный id мода в порядке Almost Unified.".into());
+            }
+            text = write::set_top_key(&text, "modPriorities", &json!(spec.au_priorities)).ok_or("Настройки Almost Unified не читаются — правь их вручную.")?;
+        }
+        files.insert(au.file.clone(), text.into_bytes());
+    }
+    let old = ledger(dir);
+    let remove: Vec<String> = old.files.iter().filter(|f| !files.contains_key(*f) && Some(f.as_str()) != e.au.as_ref().map(|a| a.file.as_str())).cloned().collect();
+    Ok(Plan { target, files, remove, warnings: out.warnings })
+}
+
+fn file_status(dir: &Path, p: &str, bytes: &[u8]) -> &'static str {
+    match fs::read(dir.join(p)) {
+        Ok(old) if old == bytes => "same",
+        Ok(_) => "changed",
+        Err(_) => "new",
+    }
+}
+
+/// Сохранить черновик и посчитать «было → стало», конфликты с ним и что запишется. На диск сборки не пишет (кроме черновика в .vorda).
+pub fn save_draft(layout: &Layout, slug: &str, spec: Spec) -> Res<DraftReport> {
+    let dir = library::instance_dir(layout, slug)?;
+    let e = env(layout, &dir)?;
+    let (pack, _) = load(&dir, &e)?;
+    util::write_json(&dir.join(DRAFT), &spec)?;
+    let extra: Vec<Recipe> = spec.recipes.iter().map(analyze::spec_recipe).collect();
+    let removed: BTreeSet<String> = spec.removed.iter().cloned().chain(spec.recipes.iter().filter_map(|r| r.replaces.clone())).collect();
+    let conflicts = analyze::conflicts(&pack, &extra, &removed).into_iter().filter(|c| c.recipes.iter().any(|r| r.starts_with("vorda_studio:"))).collect();
+    let changes = write::preview(&pack, &spec);
+    let (error, warnings, files, target) = match plan(&dir, &e, &pack, &spec) {
+        Ok(p) => {
+            let mut files: Vec<PlannedFile> = p
+                .files
+                .iter()
+                .map(|(path, b)| PlannedFile { path: path.clone(), status: file_status(&dir, path, b).into(), bytes: b.len(), preview: String::from_utf8_lossy(&b[..b.len().min(1200)]).into_owned() })
+                .filter(|f| f.status != "same")
+                .collect();
+            files.extend(p.remove.iter().map(|path| PlannedFile { path: path.clone(), status: "removed".into(), bytes: 0, preview: String::new() }));
+            (None, p.warnings, files, p.target)
+        }
+        Err(err) => (Some(err), Vec::new(), Vec::new(), resolve_target(&spec, &e).unwrap_or_default()),
+    };
+    Ok(DraftReport { changes, conflicts, warnings, error, target, files })
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct UndoEntry {
+    path: String,
+    existed: bool,
+    /// Файл копии в папке отката
+    copy: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct UndoState {
+    at: String,
+    snapshot_id: String,
+    entries: Vec<UndoEntry>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyReport {
+    pub target: String,
+    pub written: Vec<String>,
+    pub removed: Vec<String>,
+    pub snapshot_id: String,
+    pub warnings: Vec<String>,
+}
+
+fn safe_path(dir: &Path, rel: &str) -> Res<PathBuf> {
+    let r = util::safe_relative(rel).ok_or_else(|| format!("Недопустимый путь: {rel}"))?;
+    let p = dir.join(r);
+    // ни одного звена-ссылки по дороге: пишем только внутри папки сборки
+    let mut cur = dir.to_path_buf();
+    for part in Path::new(rel).components() {
+        cur.push(part);
+        if let Ok(m) = fs::symlink_metadata(&cur) {
+            if util::is_link(&m) {
+                return Err(format!("{rel}: путь ведёт по ссылке — не трогаю."));
+            }
+        }
+    }
+    Ok(p)
+}
+
+/// Применить: снимок «Машины времени», копии перезаписываемого, запись файлов, журнал Студии.
+pub fn apply(layout: &Layout, slug: &str, spec: Spec, cancel: &Cancel) -> Res<ApplyReport> {
+    let dir = library::instance_dir(layout, slug)?;
+    let e = env(layout, &dir)?;
+    let (pack, _) = load(&dir, &e)?;
+    let p = plan(&dir, &e, &pack, &spec)?;
+    let snapshot_id = packtools::begin(&dir, "studio-recipes", "Студия: рецепты и баланс — до изменений", cancel)?;
+    // точная копия всего, что тронем (миры в снимок сборки не входят — их датапак сохраняем здесь)
+    let undo_dir = dir.join(UNDO_DIR);
+    let _ = util::remove_dir_all_retry(&undo_dir);
+    fs::create_dir_all(undo_dir.join("files")).map_err(|e| format!("Не удалось подготовить откат ({e})."))?;
+    let mut touched: Vec<String> = p.files.keys().cloned().chain(p.remove.iter().cloned()).collect();
+    touched.push(LEDGER.into());
+    touched.sort();
+    touched.dedup();
+    let mut state = UndoState { at: util::iso_now(), snapshot_id: snapshot_id.clone(), entries: Vec::new() };
+    for (i, rel) in touched.iter().enumerate() {
+        let path = safe_path(&dir, rel)?;
+        let existed = util::real_file(&path);
+        let copy = format!("{i}.bin");
+        if existed {
+            fs::copy(&path, undo_dir.join("files").join(&copy)).map_err(|e| format!("Не удалось сохранить копию {rel} ({e})."))?;
+        }
+        state.entries.push(UndoEntry { path: rel.clone(), existed, copy });
+    }
+    util::write_json(&undo_dir.join("undo.json"), &state)?;
+    let mut written = Vec::new();
+    for (rel, bytes) in &p.files {
+        cancel.check()?;
+        let path = safe_path(&dir, rel)?;
+        if fs::read(&path).is_ok_and(|old| &old == bytes) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Не удалось создать папку для {rel} ({e})."))?;
+        }
+        util::atomic_write(&path, bytes)?;
+        written.push(rel.clone());
+    }
+    for rel in &p.remove {
+        let path = safe_path(&dir, rel)?;
+        if util::real_file(&path) {
+            fs::remove_file(&path).map_err(|e| format!("Не удалось убрать {rel} ({e}). Закрой игру."))?;
+        }
+        prune_empty(&dir, &path);
+    }
+    let new_ledger = Ledger {
+        schema: 1,
+        spec: spec.clone(),
+        target: p.target.clone(),
+        files: p.files.keys().filter(|f| Some(f.as_str()) != e.au.as_ref().map(|a| a.file.as_str())).cloned().collect(),
+        at: util::iso_now(),
+    };
+    util::write_json(&dir.join(LEDGER), &new_ledger)?;
+    let _ = fs::remove_file(dir.join(DRAFT));
+    packtools::finish(&dir, "studio-recipes");
+    Ok(ApplyReport { target: p.target, written, removed: p.remove, snapshot_id, warnings: p.warnings })
+}
+
+/// Пустые папки своего датапака после удаления файлов — убрать (до папки сборки).
+fn prune_empty(dir: &Path, file: &Path) {
+    let mut cur = file.parent().map(Path::to_path_buf);
+    while let Some(d) = cur {
+        if d == dir || !d.starts_with(dir) || fs::remove_dir(&d).is_err() {
+            break;
+        }
+        cur = d.parent().map(Path::to_path_buf);
+    }
+}
+
+/// Откат последнего применения: каждый файл — как был (или удалить, если его не было).
+pub fn undo(layout: &Layout, slug: &str) -> Res<Vec<String>> {
+    let dir = library::instance_dir(layout, slug)?;
+    let undo_dir = dir.join(UNDO_DIR);
+    let state: UndoState = util::read_json(&undo_dir.join("undo.json"), 4 << 20)?.ok_or("Откатывать нечего: Студия ещё ничего не меняла.")?;
+    let mut restored = Vec::new();
+    for en in &state.entries {
+        let path = safe_path(&dir, &en.path)?;
+        if en.existed {
+            let copy = undo_dir.join("files").join(&en.copy);
+            let bytes = fs::read(&copy).map_err(|e| format!("Копия {} потерялась ({e}). Восстанови снимок «Машины времени».", en.path))?;
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            util::atomic_write(&path, &bytes)?;
+        } else if util::real_file(&path) {
+            fs::remove_file(&path).map_err(|e| format!("Не удалось убрать {} ({e}). Закрой игру.", en.path))?;
+            prune_empty(&dir, &path);
+        }
+        restored.push(en.path.clone());
+    }
+    let _ = util::remove_dir_all_retry(&undo_dir);
+    let _ = fs::remove_file(dir.join(DRAFT));
+    Ok(restored)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Команды
+// ---------------------------------------------------------------------------------------------
+
+fn not_running(core: &Core, slug: &str) -> Res<()> {
+    if core.game.running_slug().as_deref() == Some(slug) {
+        return Err("Сначала закрой игру с этой сборкой.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn studio_recipes_overview(core: CoreState<'_>, slug: String) -> Res<Overview> {
+    let core = core.inner().clone();
+    crate::blocking(move || overview(&core.layout()?, &slug)).await
+}
+
+#[tauri::command]
+pub async fn studio_recipes_query(core: CoreState<'_>, slug: String, query: Query) -> Res<Page> {
+    let core = core.inner().clone();
+    crate::blocking(move || self::query(&core.layout()?, &slug, &query)).await
+}
+
+#[tauri::command]
+pub async fn studio_recipes_icons(core: CoreState<'_>, slug: String, ids: Vec<String>) -> Res<BTreeMap<String, String>> {
+    let core = core.inner().clone();
+    crate::blocking(move || icons(&core.layout()?, &slug, &ids)).await
+}
+
+#[tauri::command]
+pub async fn studio_recipes_draft(core: CoreState<'_>, slug: String, spec: Spec) -> Res<DraftReport> {
+    let core = core.inner().clone();
+    crate::blocking(move || save_draft(&core.layout()?, &slug, spec)).await
+}
+
+#[tauri::command]
+pub async fn studio_recipes_apply(core: CoreState<'_>, slug: String, spec: Spec) -> Res<ApplyReport> {
+    let core = core.inner().clone();
+    not_running(&core, &slug)?;
+    crate::blocking(move || apply(&core.layout()?, &slug, spec, &Cancel::new())).await
+}
+
+#[tauri::command]
+pub async fn studio_recipes_undo(core: CoreState<'_>, slug: String) -> Res<Vec<String>> {
+    let core = core.inner().clone();
+    not_running(&core, &slug)?;
+    crate::blocking(move || undo(&core.layout()?, &slug)).await
+}
+
+#[cfg(test)]
+mod integration {
+    //! Запись в настоящую папку сборки: план, применение, откат, пути только внутри сборки.
+    use super::*;
+
+    fn fake_pack(dir: &Path, with_kubejs: bool) -> Env {
+        fs::create_dir_all(dir.join("saves/Мир 1")).unwrap();
+        fs::write(dir.join("saves/Мир 1/level.dat"), b"x").unwrap();
+        fs::create_dir_all(dir.join("config/almostunified")).unwrap();
+        fs::write(dir.join("config/almostunified/unify.json"), "{\n  \"modPriorities\": [\"minecraft\", \"thermal\"],\n  \"priorityOverrides\": {}\n}\n").unwrap();
+        Env {
+            minecraft: "1.20.1".into(),
+            loader: "forge".into(),
+            mods: Vec::new(),
+            targets: Targets {
+                worlds: vec!["Мир 1".into()],
+                global: None,
+                kubejs: with_kubejs.then(|| "KubeJS".into()),
+                recommended: if with_kubejs { "kubejs".into() } else { "worlds".into() },
+            },
+            au: None,
+            create: false,
+            client_jar: None,
+        }
+    }
+
+    fn spec() -> Spec {
+        Spec {
+            recipes: vec![NewRecipe {
+                name: "flesh".into(),
+                kind: "smelting".into(),
+                ingredients: vec!["minecraft:rotten_flesh".into()],
+                result: "minecraft:leather".into(),
+                count: 1,
+                ..NewRecipe::default()
+            }],
+            removed: vec!["thermal:tools/copper_pickaxe".into()],
+            ..Spec::default()
+        }
+    }
+
+    #[test]
+    fn plan_places_files_by_target() {
+        let t = tempfile::tempdir().unwrap();
+        let e = fake_pack(t.path(), false);
+        let pack = Pack::default();
+        let p = plan(t.path(), &e, &pack, &spec()).unwrap();
+        assert_eq!(p.target, "worlds");
+        assert!(p.files.contains_key("saves/Мир 1/datapacks/vorda_studio/data/vorda_studio/recipes/flesh.json"));
+        assert!(p.files.contains_key("saves/Мир 1/datapacks/vorda_studio/pack.mcmeta"));
+        let e2 = fake_pack(t.path(), true);
+        let p2 = plan(t.path(), &e2, &pack, &spec()).unwrap();
+        assert_eq!(p2.target, "kubejs");
+        assert!(p2.files.contains_key(SCRIPT));
+        assert!(p2.files.keys().all(|k| !k.starts_with("saves/")));
+        // глобально без загрузчика — понятная ошибка
+        assert!(plan(t.path(), &e, &pack, &Spec { target: "global".into(), ..spec() }).is_err());
+        // Almost Unified: порядок модов меняется в его файле, остальное как было
+        let mut e3 = fake_pack(t.path(), false);
+        e3.au = au_info(t.path());
+        assert_eq!(e3.au.as_ref().unwrap().file, "config/almostunified/unify.json");
+        let p3 = plan(t.path(), &e3, &pack, &Spec { au_priorities: vec!["thermal".into(), "minecraft".into()], ..spec() }).unwrap();
+        let au: Value = serde_json::from_slice(&p3.files["config/almostunified/unify.json"]).unwrap();
+        assert_eq!(au["modPriorities"], json!(["thermal", "minecraft"]));
+    }
+
+    #[test]
+    fn apply_then_undo_restores_every_file() {
+        let t = tempfile::tempdir().unwrap();
+        let layout = Layout::new(t.path());
+        let dir = layout.instances().join("test-pack");
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        fs::write(dir.join(library::MANIFEST), r#"{"name":"Тест","minecraft":"1.20.1","loader":"forge-47.3.0"}"#).unwrap();
+        fake_pack(&dir, false);
+        let report = apply(&layout, "test-pack", spec(), &Cancel::new()).unwrap();
+        assert_eq!(report.target, "worlds");
+        let recipe = dir.join("saves/Мир 1/datapacks/vorda_studio/data/vorda_studio/recipes/flesh.json");
+        assert!(recipe.is_file());
+        assert!(dir.join("saves/Мир 1/datapacks/vorda_studio/data/thermal/recipes/tools/copper_pickaxe.json").is_file());
+        assert!(!report.snapshot_id.is_empty(), "снимок «Машины времени»");
+        assert_eq!(ledger(&dir).files.len(), 3);
+        // второе применение без удаления — файл удаления уходит
+        let mut s2 = spec();
+        s2.removed.clear();
+        let r2 = apply(&layout, "test-pack", s2, &Cancel::new()).unwrap();
+        assert_eq!(r2.removed, vec!["saves/Мир 1/datapacks/vorda_studio/data/thermal/recipes/tools/copper_pickaxe.json".to_string()]);
+        assert!(!dir.join("saves/Мир 1/datapacks/vorda_studio/data/thermal").exists(), "пустые папки убраны");
+        // откат последнего — файл удаления вернулся
+        undo(&layout, "test-pack").unwrap();
+        assert!(dir.join("saves/Мир 1/datapacks/vorda_studio/data/thermal/recipes/tools/copper_pickaxe.json").is_file());
+        assert_eq!(ledger(&dir).spec.removed.len(), 1);
+        assert!(undo(&layout, "test-pack").is_err(), "второй откат — нечего");
+    }
+
+    #[test]
+    fn safe_paths_only_inside_the_pack() {
+        let t = tempfile::tempdir().unwrap();
+        assert!(safe_path(t.path(), "../x").is_err());
+        assert!(safe_path(t.path(), "a/../../x").is_err());
+        assert!(safe_path(t.path(), "C:/Windows/x").is_err());
+        assert!(safe_path(t.path(), "saves/Мир 1/datapacks/vorda_studio/pack.mcmeta").is_ok());
+    }
+}

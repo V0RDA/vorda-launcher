@@ -1,0 +1,199 @@
+// Студия: world — мок для браузерного превью (скриншоты владельцу). Сборка «Мельница в тумане», Fabric 1.21.1.
+// Рельеф и мельница — процедурные (без картинок): тот же VMUW-вид, что даёт ядро, только собранный здесь.
+import type { WorldPreview, WorldTile } from '$lib/museum/world';
+import type { MuseumItem, Picked, PlayPrep, SaveReport, SaveInfo, WorldConfig, WorldState } from './types';
+import { DEFAULT_CONFIG } from './types';
+import { footprint } from './map';
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function rng(seed: number) {
+  let s = seed | 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function noise(seed: number) {
+  const r = rng(seed);
+  const g = new Float32Array(257 * 257).map(() => r());
+  const vn = (x: number, y: number) => {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const at = (a: number, b: number) => g[((yi + b) & 255) * 257 + ((xi + a) & 255)];
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    return (at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v;
+  };
+  return (x: number, y: number) => {
+    let s = 0, a = 0.5, f = 1;
+    for (let o = 0; o < 4; o++) {
+      s += a * vn(x * f, y * f);
+      a *= 0.5;
+      f *= 2;
+    }
+    return s;
+  };
+}
+
+/** Воксели (палитра + индексы) → WorldPreview плитками 64. */
+function toPreview(sx: number, sy: number, sz: number, palette: string[], at: (x: number, y: number, z: number) => number, mc = '1.21.1'): WorldPreview {
+  const tiles: WorldTile[] = [];
+  for (let oz = 0; oz < sz; oz += 64)
+    for (let ox = 0; ox < sx; ox += 64) {
+      const [tx, tz] = [Math.min(64, sx - ox), Math.min(64, sz - oz)];
+      const ty = Math.min(64, sy);
+      const indices = new Uint16Array(tx * ty * tz);
+      let blocks = 0;
+      for (let y = 0; y < ty; y++)
+        for (let z = 0; z < tz; z++)
+          for (let x = 0; x < tx; x++) {
+            const v = at(ox + x, y, oz + z);
+            if (v) blocks++;
+            indices[(y * tz + z) * tx + x] = v;
+          }
+      if (blocks) tiles.push({ ox, oy: 0, oz, lod: 1, build: { sx: tx, sy: ty, sz: tz, title: '', mc, palette, indices, blocks } });
+    }
+  return { ax: sx, ay: sy, az: sz, spawn: [sx >> 1, sy - 1, sz >> 1], tiles };
+}
+
+const PAL = ['minecraft:air', 'minecraft:grass_block', 'minecraft:dirt', 'minecraft:stone', 'minecraft:wheat[age=7]', 'minecraft:dirt_path', 'minecraft:spruce_log[axis=y]', 'minecraft:spruce_leaves', 'minecraft:water', 'minecraft:stone_bricks', 'minecraft:dark_oak_planks', 'minecraft:white_wool', 'minecraft:farmland', 'minecraft:cobblestone'];
+const I = Object.fromEntries(PAL.map((p, i) => [p.replace(/\[.*$/, '').replace('minecraft:', ''), i])) as Record<string, number>;
+
+/** «Мельница в тумане»: 96×40×96 — поле, тропа, ели, мельница в центре (как сцена ИИ-строителя). */
+function millScene(): WorldPreview {
+  const S = 96, H = 40, n = noise(7);
+  const hm = (x: number, z: number) => {
+    const d = Math.hypot(x - S / 2, z - S / 2);
+    return Math.round(10 + n(x / 30, z / 30) * 8 + Math.max(0, 5 - d / 6));
+  };
+  const tree = new Set<number>();
+  const r = rng(3);
+  for (let i = 0; i < 40; i++) {
+    const x = Math.floor(r() * S), z = Math.floor(r() * S);
+    if (Math.hypot(x - S / 2, z - S / 2) > 36) tree.add(z * S + x);
+  }
+  return toPreview(S, H, S, PAL, (x, y, z) => {
+    const h = hm(x, z);
+    const d = Math.hypot(x - S / 2, z - S / 2);
+    const [mx, mz] = [x - S / 2, z - S / 2];
+    // мельница: башня 9×9, кровля, крылья на южной стене
+    if (Math.abs(mx) <= 4 && Math.abs(mz) <= 4 && y > h && y <= h + 14 && (Math.abs(mx) === 4 || Math.abs(mz) === 4)) return y % 5 === 0 ? I.dark_oak_planks : I.stone_bricks;
+    if (y > h + 14 && y <= h + 18) {
+      const k = y - h - 14;
+      if (Math.abs(mx) <= 4 - k && Math.abs(mz) <= 4 - k) return I.dark_oak_planks;
+    }
+    if (mz === 5 && y > h + 3 && y < h + 22 && (mx === 0 || y === h + 12) && Math.abs(mx) < 10) return I.white_wool;
+    if (y < h - 3) return I.stone;
+    if (y < h) return I.dirt;
+    const path = Math.abs(z - 70 + Math.sin(x / 9) * 4) < 1.6 && x < 60;
+    if (y === h) return h < 9 ? I.water : path ? I.dirt_path : d > 10 && d < 34 && Math.abs(mx) < 34 ? I.farmland : I.grass_block;
+    if (y === h + 1 && d > 10 && d < 34 && Math.abs(mx) < 34 && !path && h >= 9) return I.wheat;
+    if (tree.has(z * S + x) && y > h && y < h + 5) return I.spruce_log;
+    for (const t of tree) {
+      const tx = t % S, tz = Math.floor(t / S);
+      if (Math.abs(tx - x) + Math.abs(tz - z) <= 2 - (y - hm(tx, tz) - 4) / 2 && y >= hm(tx, tz) + 4 && y < hm(tx, tz) + 8) return I.spruce_leaves;
+    }
+    return 0;
+  });
+}
+
+/** «Остров» — свой мир автора: песок, вода и холм. */
+function islandWorld(): WorldPreview {
+  const S = 128, H = 48, n = noise(11);
+  const P = ['minecraft:air', 'minecraft:grass_block', 'minecraft:sand', 'minecraft:water', 'minecraft:stone', 'minecraft:oak_log[axis=y]', 'minecraft:oak_leaves'];
+  return toPreview(S, H, S, P, (x, z0, z) => {
+    const y = z0;
+    const d = Math.hypot(x - S / 2, z - S / 2) / (S / 2);
+    const h = Math.round(14 + (1 - d) * 18 + n(x / 20, z / 20) * 6 - 6);
+    if (y <= 14 && y > h) return 3;
+    if (y < h - 2) return 4;
+    if (y <= h) return h <= 16 ? 2 : 1;
+    if ((x * 7 + z * 13) % 97 === 0 && h > 18 && y < h + 5) return 5;
+    return 0;
+  });
+}
+
+export function createMock() {
+  const worlds: SaveInfo[] = [
+    { folder: 'Остров', name: 'Остров', bytes: 84e6, studio: false },
+    { folder: 'redstone-test', name: 'Тест редстоуна', bytes: 12e6, studio: false },
+  ];
+  const museum: MuseumItem[] = [
+    { id: 'mill-pack/chapel', title: 'Часовня', size: [31, 40, 22], blocks: 9120 },
+    { id: 'mill-pack/lighthouse', title: 'Маяк на скале', size: [18, 52, 18], blocks: 6100 },
+  ];
+  let config: WorldConfig | null = {
+    ...DEFAULT_CONFIG,
+    version: 3,
+    name: 'Мельница в тумане',
+    source: { kind: 'ai', reference: 'mill.zip', title: 'Мельница в тумане', size: [96, 40, 96], blocks: 112_400 },
+    place: [-48, 52, -48],
+    spawn: [4, 63, 22],
+    yaw: 180,
+    seed: '-4172144997902289642',
+    dayTime: 13000,
+    rules: { doDaylightCycle: false, doWeatherCycle: false, keepInventory: true },
+    kit: [
+      { id: 'minecraft:lantern', count: 1 },
+      { id: 'minecraft:bread', count: 8 },
+      { id: 'minecraft:compass', count: 1 },
+    ],
+    book: { title: 'Дневник мельника', author: 'Автор', pages: ['Мельник не выходил из башни третью ночь.', 'Если слышишь скрип крыльев — не оборачивайся.'] },
+  };
+  let played = { folder: 'melnitsa-v-tumane', version: 2, exists: true };
+  let cache: { mill?: WorldPreview; island?: WorldPreview } = {};
+  return {
+    async get(): Promise<WorldState> {
+      await wait(120);
+      return { config, mc: '1.21.1', loader: 'fabric', supportsStructure: true, supportsSurface: true, supportsRules: true, worlds, museum, templateBytes: config ? 1_420_000 : null, played, canUndo: true };
+    },
+    async pick(_slug: string, kind: string, reference: string, name: string): Promise<Picked> {
+      await wait(400);
+      if (kind === 'world') return { source: { kind: 'world', reference, title: worlds.find((w) => w.folder === reference)?.name ?? reference, size: [0, 0, 0], blocks: 0 }, mode: 'template', place: [0, 64, 0], spawn: [2, 33, -6], yaw: 180, parts: 0, warnings: [] };
+      const m = museum.find((b) => b.id === reference);
+      const size: [number, number, number] = m?.size ?? [96, 40, 96];
+      const title = m?.title ?? (name.replace(/\.[^.]+$/, '') || 'Постройка');
+      return { source: { kind: kind as Picked['source']['kind'], reference: reference || name, title, size, blocks: m?.blocks ?? 112_400 }, mode: 'structure', place: [-(size[0] >> 1), 64, -(size[2] >> 1)], spawn: [0, 64, (size[2] >> 1) + 3], yaw: 180, parts: Math.ceil(size[0] / 48) * Math.ceil(size[1] / 48) * Math.ceil(size[2] / 48), warnings: [] };
+    },
+    async preview(_slug: string, kind: string, _world: string | null, rotation: number) {
+      await wait(200);
+      if (kind === 'world') {
+        const world = (cache.island ??= islandWorld());
+        return { world, origin: [-64, 0, -64] as [number, number, number], size: [world.ax, world.ay, world.az] as [number, number, number] };
+      }
+      const world = (cache.mill ??= millScene());
+      const [w, l] = footprint([world.ax, world.ay, world.az], rotation);
+      return { world, origin: [0, 0, 0] as [number, number, number], size: [w, world.ay, l] as [number, number, number] };
+    },
+    async save(_slug: string, cfg: WorldConfig): Promise<SaveReport> {
+      await wait(700);
+      config = { ...cfg, version: (config?.version ?? 0) + 1, seed: cfg.seed || '-4172144997902289642' };
+      return {
+        config,
+        templateBytes: cfg.mode === 'template' ? 61_300_000 : 1_420_000,
+        parts: cfg.mode === 'template' ? 0 : 8,
+        warnings: [],
+        snapshotId: 'pack-1765100000000',
+        changed: [`vorda-studio/world/config.json — настройки мира, версия карты ${config.version}`, `vorda-studio/world/template.zip — стартовый мир`],
+      };
+    },
+    async play(_slug: string, choice: 'keep' | 'new' | null): Promise<PlayPrep> {
+      await wait(300);
+      const v = config?.version ?? 1;
+      if (played.version < v && !choice) return { status: 'update', world: played.folder, name: config?.name ?? '', created: false, haveVersion: played.version, newVersion: v };
+      if (choice === 'new') played = { folder: `${played.folder}-2`, version: v, exists: true };
+      else played = { ...played, version: v };
+      return { status: 'ready', world: played.folder, name: config?.name ?? '', created: choice === 'new', haveVersion: played.version, newVersion: v };
+    },
+    async undo() {
+      await wait(400);
+      return 'pack-1765100000000';
+    },
+    async remove() {
+      await wait(300);
+      config = null;
+      return 'pack-1765100000000';
+    },
+  };
+}

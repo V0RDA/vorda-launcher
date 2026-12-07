@@ -1,0 +1,227 @@
+/* Студия: publish — общие стили разделов (подключаются в Panel.svelte как :global внутри .pub) */
+.pub {
+  --gold: #ffc44d;
+  --gold-soft: rgba(255, 196, 77, 0.1);
+  --gold-line: rgba(255, 196, 77, 0.32);
+  --sky: #7cc4ff;
+  --sky-soft: rgba(124, 196, 255, 0.14);
+}
+.pub .card {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  min-width: 0;
+}
+.pub .hd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 8px;
+}
+.pub .hd h3,
+.pub .hd h4 {
+  font-size: 15px;
+  font-weight: 700;
+}
+.pub .grow {
+  flex: 1;
+}
+.pub .lbl {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.pub .muted {
+  color: var(--ink-3);
+}
+.pub .small {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.pub .line {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+}
+.pub .line b {
+  font-size: 13.5px;
+  display: block;
+}
+.pub .line small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pub .ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 800;
+  background: var(--fill);
+  color: var(--ink-3);
+}
+.pub .ico.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.pub .ico.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.pub .ico.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.pub .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--fill);
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.pub .tag.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.pub .tag.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.pub .tag.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.pub .tag.gold {
+  background: var(--gold-soft);
+  color: var(--gold);
+}
+.pub .tag.sky {
+  background: var(--sky-soft);
+  color: var(--sky);
+}
+.pub .seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  background: var(--fill);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 2px;
+}
+.pub .seg button {
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-3);
+}
+.pub .seg button[aria-pressed='true'] {
+  background: var(--fill-3);
+  color: var(--ink);
+}
+.pub .kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  font-size: 13px;
+}
+.pub .kv dt {
+  color: var(--ink-3);
+}
+.pub .kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pub .pad {
+  padding: 4px 16px 14px;
+}
+.pub .stack {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.pub .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pub textarea.input {
+  height: auto;
+  min-height: 110px;
+  padding: 10px 12px;
+  resize: vertical;
+  line-height: 1.5;
+  font: inherit;
+  font-size: 13px;
+}
+.pub .diff {
+  font-family: var(--f-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+.pub .add {
+  color: var(--ok);
+}
+.pub .del {
+  color: var(--bad);
+}
+.pub .upd {
+  color: var(--sky);
+}
+.pub .err {
+  color: var(--bad);
+  font-size: 12.5px;
+}
+.pub .key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--fill-2);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.4);
+  font-size: 11px;
+  font-weight: 800;
+}
+.pub table.t {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.pub table.t th {
+  text-align: left;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-4);
+  padding: 6px 10px;
+  font-weight: 800;
+}
+.pub table.t td {
+  padding: 7px 10px;
+  border-top: 1px solid var(--line);
+  vertical-align: middle;
+}
+.pub .big-n {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}

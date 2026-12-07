@@ -1,0 +1,122 @@
+<script lang="ts">
+  // Версия и изменения: что поменялось с прошлой версии (по описи модов и конфигов), номер, список изменений, откат.
+  import Icon from '$lib/icons/Icon.svelte';
+  import { toasts } from '$lib/state/toasts.svelte';
+  import { api } from './api';
+  import type { Overview } from './types';
+  import { dateRu, validVersion } from './logic';
+
+  let { slug, o, onchange }: { slug: string; o: Overview; onchange: () => void } = $props();
+
+  const h = $derived(o.hint);
+  let version = $state(o.state.versionDraft || (o.hint.suggest === 'patch' ? o.hint.patch : o.hint.suggest === 'minor' ? o.hint.minor : o.hint.major));
+  let changelog = $state(o.state.changelogDraft || o.changelogSuggestion);
+  let busy = $state(false);
+  let confirm = $state<string | null>(null);
+  const ch = $derived(o.changes);
+  const files = $derived([...ch.filesAdded.map((p) => `+ ${p}`), ...ch.filesChanged.map((p) => `~ ${p}`), ...ch.filesRemoved.map((p) => `− ${p}`)]);
+  const unchanged = $derived(!!o.lastRelease && o.lastRelease.fingerprint === o.fingerprint);
+
+  async function draft() {
+    try {
+      await api.save(slug, { versionDraft: version.trim(), changelogDraft: changelog });
+    } catch (e) {
+      toasts.error('Не сохранилось', (e as Error).message);
+    }
+  }
+
+  async function release() {
+    if (!validVersion(version)) {
+      toasts.error('Номер версии', 'Цифры через точку, например 1.3.0');
+      return;
+    }
+    busy = true;
+    try {
+      const r = await api.release(slug, version.trim(), changelog);
+      toasts.ok(`Версия ${r.version} зафиксирована`, r.snapshotId ? 'Снимок в Машине времени — к ней можно откатиться' : 'Снимок не сделан: откатиться к ней будет нельзя');
+      onchange();
+    } catch (e) {
+      toasts.error('Версия не зафиксирована', (e as Error).message);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function rollback(v: string) {
+    if (confirm !== v) {
+      confirm = v;
+      return;
+    }
+    confirm = null;
+    busy = true;
+    try {
+      await api.rollback(slug, v);
+      toasts.ok(`Сборка возвращена к ${v}`, 'То, что было до отката, — в Машине времени («Перед восстановлением»)');
+      onchange();
+    } catch (e) {
+      toasts.error('Откат не удался', (e as Error).message);
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="stack">
+  {#if unchanged}
+    <p class="small muted">С версии {o.lastRelease?.version} ничего не менялось — новая версия не нужна.</p>
+  {:else}
+    <section class="card">
+      <div class="hd"><h4>{o.lastRelease ? `${o.lastRelease.version} → черновик` : 'Первая версия'}</h4><span class="grow"></span><span class="tag">собрано само по модам и конфигам</span></div>
+      {#if o.lastRelease}
+        <div class="pad diff">
+          {#each ch.added as m (m.name)}<div class="add">+ {m.name}{m.to ? ` ${m.to}` : ''}</div>{/each}
+          {#each ch.removed as m (m.name)}<div class="del">− {m.name}{m.from ? ` ${m.from}` : ''}</div>{/each}
+          {#each ch.updated as m (m.name)}<div class="upd">↑ {m.name} {m.from ?? ''} → {m.to ?? ''}</div>{/each}
+          {#each files.slice(0, 8) as f (f)}<div class="muted">{f}</div>{/each}
+          {#if files.length > 8}<div class="muted">и ещё {files.length - 8} файлов</div>{/if}
+          {#if ch.base}<div class="del">! {ch.base}</div>{/if}
+        </div>
+      {/if}
+      <div class="pad stack">
+        <div class="row">
+          <span class="small muted">Номер:</span>
+          <div class="seg" role="group" aria-label="Номер версии">
+            <button aria-pressed={version === h.patch} onclick={() => (version = h.patch)}>{h.patch} исправление</button>
+            <button aria-pressed={version === h.minor} onclick={() => (version = h.minor)}>{h.minor} новое</button>
+            <button aria-pressed={version === h.major} onclick={() => (version = h.major)}>{h.major} миры могут сломаться</button>
+          </div>
+          <input class="input ver" class:bad={!validVersion(version)} bind:value={version} onchange={draft} maxlength="24" aria-label="Свой номер" />
+        </div>
+        <p class="small muted"><Icon name="info" size={13} /> {h.why}</p>
+        <textarea class="input" bind:value={changelog} onchange={draft} aria-label="Список изменений"></textarea>
+        <div class="row">
+          <button class="btn primary" disabled={busy} onclick={release}><Icon name="flag" size={15} />Зафиксировать версию</button>
+          <button class="btn sm ghost" onclick={() => (changelog = o.changelogSuggestion)}>Собрать заново</button>
+          <span class="small muted">Сделает снимок сборки в Машине времени — к версии можно будет откатиться.</span>
+        </div>
+      </div>
+    </section>
+  {/if}
+
+  {#if o.state.releases.length}
+    <section class="card">
+      <div class="hd"><h4>Версии</h4></div>
+      {#each [...o.state.releases].reverse() as r (r.version)}
+        <div class="line">
+          <span class="ico ok"><Icon name="check" size={13} /></span>
+          <div><b>{r.version}</b><small>{dateRu(r.at)} · {r.mods} модов{r.fingerprint === o.fingerprint ? ' · это текущая сборка' : ''}</small></div>
+          {#if r.fingerprint !== o.fingerprint && r.snapshotId}
+            <button class="btn sm {confirm === r.version ? 'danger' : 'ghost'}" disabled={busy} onclick={() => rollback(r.version)}><Icon name="undo" size={14} />{confirm === r.version ? 'Точно откатить?' : 'Откатить'}</button>
+          {:else}<span></span>{/if}
+        </div>
+      {/each}
+      <p class="pad small muted">Откат — через Машину времени: перед ним сохраняется снимок «как сейчас», так что откат тоже отменяется. Снимок весит как сборка без миров.</p>
+    </section>
+  {/if}
+</div>
+
+<style>
+  .ver {
+    width: 120px;
+  }
+</style>

@@ -239,6 +239,9 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         ["voice", "state"] => crate::voice::ENABLED && read,
         ["voice", "rooms"] | ["voice", "rooms", "lobby"] => crate::voice::ENABLED && method == "POST",
         ["voice", "rooms", id, "answer" | "invite" | "poll" | "signal" | "leave"] => crate::voice::ENABLED && method == "POST" && seg_ok(id, 60),
+        // Студия: translate (site/lib/studio-translate.mjs): готовое из общего кэша по хешам, пачка для VORDA AI, лимит дня
+        ["studio", "translate"] | ["studio", "translate", "lookup"] => method == "POST",
+        ["studio", "translate", "quota"] => read,
         _ => false,
     }
 }
@@ -316,6 +319,8 @@ fn body_limit(route: &str) -> usize {
         // рецепт своей сборки — до 400 модов (путь, SHA-1, проект, отпечаток) + шейдеры и ресурспаки: до ~90 КБ
         "invite-links" => 96 * 1024,
         "guide" => 600 * 1024,
+        // Студия: translate — пачка до 120 строк / 9000 символов (в JSON с экранированием ~40 КБ), хеши — до 900 × 23 Б
+        "studio/translate" | "studio/translate/lookup" => 96 * 1024,
         r if r.starts_with("guide/") && r.ends_with("/next") => 200 * 1024,
         "museum" => 410 * 1024,
         // Состав мира для облака: до 8000 файлов с хешами частей (site/lib/cloud/worlds.mjs, MAX_FILES).
@@ -873,6 +878,10 @@ mod tests {
         assert!(!route_allowed("GET", "guide") && !route_allowed("GET", "guide/xyz"));
         assert_eq!(body_limit("guide"), 600 * 1024);
         assert_eq!(body_limit(&format!("guide/{key}/next")), 200 * 1024);
+        // Студия: translate
+        assert!(route_allowed("POST", "studio/translate") && route_allowed("POST", "studio/translate/lookup") && route_allowed("GET", "studio/translate/quota"));
+        assert!(!route_allowed("GET", "studio/translate") && !route_allowed("POST", "studio/translate/quota") && !route_allowed("POST", "studio/translate/all"));
+        assert_eq!(body_limit("studio/translate"), 96 * 1024);
         assert!(route_allowed("POST", "link/join") && !route_allowed("GET", "link/join"));
         assert!(route_allowed("GET", "feed?kind=clip&limit=20&before=2026-12-04T10%3A00%3A00.000Z") && route_allowed("POST", "feed/react"));
         assert!(route_allowed("POST", "invites/ask") && route_allowed("DELETE", "invites/ask") && !route_allowed("GET", "invites/ask"));

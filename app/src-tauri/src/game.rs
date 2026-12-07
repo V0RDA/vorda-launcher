@@ -866,6 +866,12 @@ impl Game {
             joined = Some(format!("{host}:{port}"));
         } else if let Some(world) = options.world.clone().filter(|w| !options.new_world && util::valid_file_name(w) && dir.join("saves").join(w).is_dir()) {
             options_launch.world = Some(world);
+        } else if server_text.is_none() && options.world.is_none() && !options.new_world && !options.dry_run && options.challenge.is_none() && options.vorda_server.is_none() {
+            // Студия: world — у сборки карта автора («Мир и спавн», studio_world.rs): «Играть» сразу в мир игрока.
+            let d = dir.clone();
+            if let Ok(Some(world)) = tokio::task::spawn_blocking(move || crate::studio_world::auto_world(&d)).await {
+                options_launch.world = Some(world);
+            }
         }
         let is_server_pack = matches!(manifest.get("source").and_then(Value::as_str), Some("server" | crate::challenge::SOURCE | crate::vorda_servers::SOURCE));
         let eligible = joined.is_none() && !is_server_pack;

@@ -1,7 +1,7 @@
 //! Лицензия мода — из самого jar: `fabric.mod.json` (`license`), `quilt.mod.json` (`quilt_loader.metadata.license`),
 //! `META-INF/mods.toml` / `META-INF/neoforge.mods.toml` (`license` в корне). Нужна, чтобы решить, можно ли положить
 //! jar внутрь архива выпуска, когда его нет на площадке (Modrinth/CurseForge принимают чужие файлы только так).
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -10,7 +10,7 @@ const META_LIMIT: u64 = 1024 * 1024;
 
 /// open — раздавать можно (MIT, Apache, GPL, CC и т. п.); closed — «все права защищены» или прямой запрет;
 /// unknown — не указана или своя формулировка: нужен ответ автора мода.
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Class {
     Open,

@@ -64,6 +64,14 @@ pub mod webperm;
 pub mod watch;
 pub mod shots;
 pub mod voice;
+// Студия: publish — «Проверка и выпуск» (studio_publish.rs, docs/handoff/studio-publish.md)
+pub mod studio_publish;
+// Студия: world — «Мир и спавн» (studio_world.rs, docs/handoff/studio-world.md)
+pub mod studio_world;
+// Студия: translate — «Перевод» (studio_translate.rs, docs/handoff/studio-translate.md)
+pub mod studio_translate;
+// Студия: recipes — «Рецепты и баланс» (studio_recipes.rs, docs/handoff/studio-recipes.md)
+pub mod studio_recipes;
 
 use crate::account::Accounts;
 use crate::catalog::Catalog;
@@ -3644,6 +3652,14 @@ pub fn run() {
             content_catalog::catalog_plan, content_catalog::catalog_build, content_catalog::pack_replicate, pack_mods, content_catalog::catalog_build_cancel, content_catalog::server_cores_list, content_catalog::catalog_addons, content_catalog::catalog_featured,
             museum::museum_local_list, museum::museum_local_read, museum::museum_local_rename, museum::museum_local_delete, museum::museum_textures,
             museum_schem::museum_export_schem, shots::shots_list, shots::shots_read, shots::shots_reveal, clips_publish, voice::voice_overlay,
+            // Студия: publish
+            studio_publish::commands::studio_publish_overview, studio_publish::commands::studio_publish_save, studio_publish::commands::studio_publish_diagnose, studio_publish::commands::studio_publish_trial_finish, studio_publish::commands::studio_publish_menu_file, studio_publish::commands::studio_publish_release, studio_publish::commands::studio_publish_rollback, studio_publish::commands::studio_publish_compare, studio_publish::commands::studio_publish_export_plan, studio_publish::commands::studio_publish_export, studio_publish::commands::studio_publish_submission, studio_publish::commands::studio_publish_page, studio_publish::commands::studio_publish_open_out, studio_publish::commands::studio_publish_stats, studio_publish::commands::studio_publish_first_run_preview,
+            // Студия: world
+            studio_world::studio_world_get, studio_world::studio_world_pick, studio_world::studio_world_preview, studio_world::studio_world_save, studio_world::studio_world_play, studio_world::studio_world_undo, studio_world::studio_world_remove,
+            // Студия: translate
+            studio_translate::commands::studio_translate_scan, studio_translate::commands::studio_translate_summary, studio_translate::commands::studio_translate_rows, studio_translate::commands::studio_translate_edit, studio_translate::commands::studio_translate_run, studio_translate::commands::studio_translate_status, studio_translate::commands::studio_translate_cancel, studio_translate::commands::studio_translate_apply, studio_translate::commands::studio_translate_undo,
+            // Студия: recipes
+            studio_recipes::studio_recipes_overview, studio_recipes::studio_recipes_query, studio_recipes::studio_recipes_icons, studio_recipes::studio_recipes_draft, studio_recipes::studio_recipes_apply, studio_recipes::studio_recipes_undo,
         ])
         .build(tauri::generate_context!())
         .expect("Не удалось запустить VORDA Launcher")
