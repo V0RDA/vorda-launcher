@@ -1146,6 +1146,15 @@ fn cache_path(dir: &Path) -> PathBuf {
     dir.join(".vorda").join("content-cache.json")
 }
 
+/// Сборку удалили, пока шёл разбор (pack-test 07.12): atomic_write создал бы `.vorda` заново — «призрак» папки
+/// удалённой сборки. Папки нет — кэш не пишем.
+fn save_cache(dir: &Path, cache: &Cache) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    serde_json::to_vec(cache).ok().is_some_and(|bytes| util::atomic_write(&cache_path(dir), &bytes).is_ok())
+}
+
 fn load_cache(dir: &Path) -> Cache {
     match util::read_json::<Cache>(&cache_path(dir), CACHE_LIMIT) {
         Ok(Some(cache)) if cache.version == CACHE_VERSION => cache,
@@ -1233,9 +1242,7 @@ fn entries(dir: &Path, kind: ContentKind) -> Res<Vec<Entry>> {
         cache.entries.retain(|k, _| !k.starts_with(&prefix));
         cache.entries.extend(fresh);
         cache.version = CACHE_VERSION;
-        if let Ok(bytes) = serde_json::to_vec(&cache) {
-            let _ = util::atomic_write(&cache_path(dir), &bytes);
-        }
+        save_cache(dir, &cache);
     }
 
     if kind == ContentKind::Mods {
@@ -2577,6 +2584,20 @@ versionRange="[1.21,1.21.1)"
         // Повреждённый кэш не мешает.
         fs::write(d.join(".vorda/content-cache.json"), b"{broken").unwrap();
         assert_eq!(list(d, ContentKind::Mods).unwrap(), items);
+    }
+
+    #[test]
+    fn cache_is_not_written_into_a_deleted_pack() {
+        // pack-test 07.12: разбор модов закончился после «Удалить» — atomic_write создавал `.vorda` в удалённой сборке.
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("pack");
+        fs::create_dir_all(&d).unwrap();
+        let cache = load_cache(&d);
+        assert!(save_cache(&d, &cache));
+        assert!(cache_path(&d).is_file());
+        fs::remove_dir_all(&d).unwrap();
+        assert!(!save_cache(&d, &cache));
+        assert!(!d.exists(), "папка удалённой сборки не возрождается");
     }
 
     #[test]

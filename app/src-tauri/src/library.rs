@@ -361,7 +361,30 @@ pub fn rename(dir: &Path, name: &str) -> Res<()> {
 }
 
 pub fn delete(dir: &Path) -> Res<()> {
-    fs::remove_dir_all(dir).map_err(|e| format!("Не удалось удалить сборку ({e}). Закрой игру и программы, которые держат её файлы."))
+    delete_with_retry(dir, 6, std::time::Duration::from_millis(400))
+}
+
+/// pack-test 07.12: «Удалить» сразу после установки падало с os error 32 — jar ещё читает фоновый разбор модов
+/// (content.rs) или антивирус. Занятый файл отпускают за доли секунды: повторяем, а не пугаем игрока.
+fn delete_with_retry(dir: &Path, attempts: u32, pause: std::time::Duration) -> Res<()> {
+    let mut last = None;
+    for attempt in 0..attempts.max(1) {
+        match fs::remove_dir_all(dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt > 0 => return Ok(()),
+            Err(e) => {
+                // Не «занято» (нет прав, путь) — повтор не поможет.
+                let busy = matches!(e.raw_os_error(), Some(32 | 33 | 5)) || e.kind() == std::io::ErrorKind::DirectoryNotEmpty;
+                last = Some(e);
+                if !busy {
+                    break;
+                }
+                std::thread::sleep(pause);
+            }
+        }
+    }
+    let e = last.map(|e| e.to_string()).unwrap_or_default();
+    Err(format!("Не удалось удалить сборку ({e}). Закрой игру и программы, которые держат её файлы."))
 }
 
 /// Отметить запуск: время и счётчик игрового времени.
@@ -763,5 +786,31 @@ mod tests {
             .expect("parser must not overflow the stack");
         assert!(result.is_none());
     }
-}
 
+    #[test]
+    fn delete_waits_for_a_busy_file() {
+        // pack-test 07.12: «Удалить» сразу после установки — jar ещё открыт фоновым разбором модов (os error 32).
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("pack");
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        let jar = dir.join("mods").join("a.jar");
+        fs::write(&jar, b"x").unwrap();
+        // Как обычный читатель на Windows: без FILE_SHARE_DELETE (Rust по умолчанию его даёт).
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).share_mode(1).open(&jar).unwrap()
+        };
+        #[cfg(not(windows))]
+        let held = fs::File::open(&jar).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        delete_with_retry(&dir, 10, std::time::Duration::from_millis(100)).unwrap();
+        release.join().unwrap();
+        assert!(!dir.exists());
+        // Нет папки с первого раза — ошибка, как раньше (удалять нечего).
+        assert!(delete_with_retry(&dir, 2, std::time::Duration::from_millis(1)).is_err());
+    }
+}
