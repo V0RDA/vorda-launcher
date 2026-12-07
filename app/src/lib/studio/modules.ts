@@ -18,7 +18,7 @@ export const STUDIO_MODULES: StudioModule[] = [
   { id: 'world', title: 'Мир и спавн', hint: 'Своя карта или постройка, точка появления, правила мира', icon: 'map' },
   { id: 'quests', title: 'Квесты и достижения', hint: 'Главы FTB Quests на холсте, награды, свои достижения', icon: 'flag' },
   { id: 'recipes', title: 'Рецепты и баланс', hint: 'Рецепты, добыча, торговля, руды и мобы', icon: 'layers' },
-  { id: 'publish', title: 'Проверка и выпуск', hint: 'Первый запуск, «Проверено VORDA», выпуск в каталог', icon: 'sparkles' },
+  { id: 'publish', title: 'Проверка и выпуск', hint: 'Первый запуск, проверка, версии, файлы для Modrinth и CurseForge', icon: 'sparkles' },
 ];
 
 /** Пропсы панели любого модуля */

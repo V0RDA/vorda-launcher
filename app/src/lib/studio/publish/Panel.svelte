@@ -1,6 +1,7 @@
 <script lang="ts">
   // Студия: publish — «Проверка и выпуск» (концепт docs/concepts-07-12/studio-publish.html, вариант A «Путь к выпуску»).
-  // Слева шаги и открытый раздел, справа готовность, значок «Проверено VORDA» и пробный запуск.
+  // Слева шаги и открытый раздел, справа готовность и пробный запуск. Этап 2 (флаг VITE_VORDA_STUDIO_CATALOG):
+  // вкладка «Кабинет автора», значок «Проверено VORDA», заявка в каталог.
   import { onMount } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { call, on, isTauri } from '$lib/bridge';
@@ -13,7 +14,7 @@
   import CheckSection from './CheckSection.svelte';
   import VersionSection from './VersionSection.svelte';
   import ReleaseSection from './ReleaseSection.svelte';
-  import CabinetSection from './CabinetSection.svelte';
+  import { CATALOG_ON, loadCabinet } from './flag';
   import './ui.css';
 
   let { slug, pack }: StudioPanelProps = $props();
@@ -27,9 +28,9 @@
   let trialSince = 0;
   let sawGame = false;
 
-  const list = $derived(o ? buildSteps(o, diag) : []);
+  const list = $derived(o ? buildSteps(o, diag, CATALOG_ON) : []);
   const done = $derived(list.filter((s) => s.state === 'done').length);
-  const badge = $derived(o ? badgeText(o.badge, o) : null);
+  const badge = $derived(o && CATALOG_ON ? badgeText(o.badge, o) : null);
   const lastTrial = $derived(o ? trialFor(o.state.trials, o.fingerprint) : null);
   const c = $derived(counts(diag));
 
@@ -117,13 +118,15 @@
   {:else}
     <div class="grid">
       <div class="stack">
-        <div class="tabs seg" role="group" aria-label="Раздел">
-          <button aria-pressed={open !== 'cabinet'} onclick={() => (open = 'check')}>Путь к выпуску</button>
-          <button aria-pressed={open === 'cabinet'} onclick={() => (open = 'cabinet')}>Кабинет автора</button>
-        </div>
+        {#if loadCabinet}
+          <div class="tabs seg" role="group" aria-label="Раздел">
+            <button aria-pressed={open !== 'cabinet'} onclick={() => (open = 'check')}>Путь к выпуску</button>
+            <button aria-pressed={open === 'cabinet'} onclick={() => (open = 'cabinet')}>Кабинет автора</button>
+          </div>
+        {/if}
 
-        {#if open === 'cabinet'}
-          <CabinetSection {slug} />
+        {#if open === 'cabinet' && loadCabinet}
+          {#await loadCabinet() then m}<m.default {slug} />{/await}
         {:else}
           <div class="card">
             <div class="hd">
@@ -182,7 +185,7 @@
             {#if lastTrial?.renderer}<dt>Видеокарта</dt><dd>{lastTrial.renderer}</dd>{/if}
             <dt>Лаунчер</dt><dd>{o.launcher}</dd>
           </dl>
-          <p class="small muted">Это проверка на твоём ПК. «Проверено VORDA» ставит команда после прогона на своём стенде.</p>
+          <p class="small muted">Это проверка на твоём ПК{CATALOG_ON ? '. «Проверено VORDA» ставит команда после прогона на своём стенде.' : ': у игроков с другой видеокартой и памятью итог может отличаться.'}</p>
         </div>
 
         <div class="card pad side-card">

@@ -117,7 +117,7 @@
 <style>
   .split {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-columns: minmax(0, 1fr) 210px;
     gap: 12px;
     align-items: start;
   }
@@ -242,7 +242,8 @@
     border-radius: 3px;
   }
   .col .was {
-    border: 1px dashed var(--ink-4);
+    border: 1px dashed var(--ink-3);
+    background: var(--fill);
   }
   .col .now {
     background: var(--ac);

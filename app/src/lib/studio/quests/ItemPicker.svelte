@@ -3,6 +3,7 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { onMount } from 'svelte';
   import { api } from './api';
+  import { toBody } from './toBody';
   import ItemIcon from './ItemIcon.svelte';
   import { ns, prettyId, validItemId } from './logic';
   import type { ItemRef, ModInfo } from './types';
@@ -102,7 +103,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && onclose()} role="presentation">
+<div class="scrim" use:toBody onpointerdown={(e) => e.target === e.currentTarget && onclose()} role="presentation">
   <div class="dlg panel" role="dialog" aria-modal="true" aria-labelledby="ip-h">
     <header>
       <h3 id="ip-h" class="disp">{title}</h3>

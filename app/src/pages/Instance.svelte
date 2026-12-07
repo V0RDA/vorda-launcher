@@ -345,6 +345,8 @@
           {/if}
           {#if i.state !== 'installing'}
             <button class="btn big fx" onclick={() => (ui.optimize = slug)} title="Больше FPS и меньше памяти — с откатом одной кнопкой"><Icon name="gauge" />Оптимизировать</button>
+            <!-- Студия: translate — «Перевести сборку» для игрока; сама решает, показываться ли (>5 % английского) -->
+            {#await import('$lib/studio/translate/TranslateButton.svelte') then T}<T.default slug={i.slug} name={i.name} />{/await}
           {/if}
         </div>
       </div>

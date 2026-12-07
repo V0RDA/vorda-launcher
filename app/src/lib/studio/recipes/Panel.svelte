@@ -105,8 +105,7 @@
       {#if !o.fmt.datapacks}<span class="old">{o.minecraft}: датапаков нет — только посмотреть</span>{/if}
     </div>
 
-    <div class="grid">
-      <nav class="tabs">
+    <nav class="tabs">
         {#each tabs as t (t.id)}
           <button class:on={tab === t.id} class:off={t.off} onclick={() => (tab = t.id)}>
             <Icon name={t.icon} size={16} />
@@ -114,8 +113,9 @@
             {#if t.badge}<em class:warn={t.warn}>{t.badge}</em>{/if}
           </button>
         {/each}
-      </nav>
+    </nav>
 
+    <div class="grid">
       <main>
         {#if tab === 'recipes'}<RecipesTab />
         {:else if tab === 'conflicts'}<ConflictsTab />
@@ -163,22 +163,25 @@
   }
   .grid {
     display: grid;
-    grid-template-columns: 200px minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr) 310px;
     gap: 12px;
     align-items: start;
   }
   .tabs {
-    display: grid;
+    display: flex;
     gap: 2px;
-    position: sticky;
-    top: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    border-bottom: 1px solid var(--line);
   }
   .tabs button {
-    display: grid;
-    grid-template-columns: 18px minmax(0, 1fr) auto;
-    gap: 9px;
+    flex: none;
+    display: flex;
+    gap: 7px;
     align-items: center;
-    padding: 9px 10px;
+    padding: 8px 11px;
+    white-space: nowrap;
     border-radius: 10px;
     background: none;
     border: 0;
@@ -215,24 +218,13 @@
   main {
     min-width: 0;
   }
-  @media (max-width: 1280px) {
-    .grid {
-      grid-template-columns: 180px minmax(0, 1fr);
-    }
-    .grid > :global(.cart) {
-      grid-column: 1 / -1;
-      position: static;
-      max-height: none;
-    }
-  }
-  @media (max-width: 860px) {
+  @media (max-width: 1180px) {
     .grid {
       grid-template-columns: 1fr;
     }
-    .tabs {
+    .grid > :global(.cart) {
       position: static;
-      grid-auto-flow: column;
-      overflow-x: auto;
+      max-height: none;
     }
   }
 </style>

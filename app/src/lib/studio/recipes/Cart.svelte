@@ -35,7 +35,7 @@
   <div class="list">
     {#each r?.changes ?? [] as ch, i (ch.area + ch.id + i)}
       <div class="ch">
-        {#if ch.icon}<ItemIcon id={ch.icon} size={24} />{:else}<span class="dot"></span>{/if}
+        {#if ch.icon}<ItemIcon id={ch.icon} size={24} />{:else}<span class="mark"></span>{/if}
         <div>
           <small class="lbl">{AREA[ch.area] ?? ch.area}</small>
           <b>{ch.title}</b>
@@ -62,7 +62,7 @@
           <span class="rad"></span>
           <span class="tx">
             <b>{info.title} {#if t === targets.recommended}<i>лучше всего</i>{/if}</b>
-            <small>{info.text}</small>
+            {#if chosen === t}<small>{info.text}</small>{/if}
           </span>
           <span class="bd" class:no={!info.available}>{info.badge}</span>
         </button>
@@ -106,7 +106,7 @@
     top: 0;
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 140px);
+    max-height: calc(100vh - 120px);
   }
   .cnt {
     min-width: 22px;
@@ -125,7 +125,7 @@
   }
   .list {
     overflow-y: auto;
-    min-height: 60px;
+    min-height: 120px;
     flex: 1 1 auto;
   }
   .ch {
@@ -172,7 +172,7 @@
     color: var(--ink-3);
     margin-top: 2px;
   }
-  .dot {
+  .mark {
     width: 10px;
     height: 10px;
     margin: 7px;
@@ -207,7 +207,7 @@
     grid-template-columns: 14px minmax(0, 1fr) auto;
     gap: 10px;
     align-items: start;
-    padding: 9px 10px;
+    padding: 7px 10px;
     border-radius: 12px;
     background: var(--fill);
     border: 1px solid transparent;

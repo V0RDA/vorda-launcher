@@ -122,6 +122,10 @@ fn walk(dir: &Path, rel: &str, inv: &mut Inventory, total: &mut u64) -> Res<()> 
         return Ok(());
     }
     if meta.is_dir() {
+        if personal_use(&path, true) {
+            inv.skipped.push(format!("{rel} — личный пак (метка {MARK}: personal-use), в выпуск не идёт"));
+            return Ok(());
+        }
         let mut names: Vec<String> = fs::read_dir(&path).map_err(|e| format!("Не удалось прочитать {rel}: {e}"))?.filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         for name in names {
@@ -133,6 +137,10 @@ fn walk(dir: &Path, rel: &str, inv: &mut Inventory, total: &mut u64) -> Res<()> 
         return Ok(());
     }
     if !meta.is_file() {
+        return Ok(());
+    }
+    if rel.to_ascii_lowercase().ends_with(".zip") && personal_use(&path, false) {
+        inv.skipped.push(format!("{rel} — личный пак (метка {MARK}: personal-use), в выпуск не идёт"));
         return Ok(());
     }
     if meta.len() > FILE_LIMIT {
@@ -150,6 +158,35 @@ fn walk(dir: &Path, rel: &str, inv: &mut Inventory, total: &mut u64) -> Res<()> 
     *total += meta.len();
     inv.files.push(FileEntry { path: rel.to_string(), sha1, size: meta.len() });
     Ok(())
+}
+
+/// Метка Студии на паке. `license: "personal-use"` ставит «Перевод» (studio_translate.rs) на свой ресурспак
+/// `vorda_studio_ru`: тексты модов принадлежат их авторам, такой пак нельзя класть ни в выпуск, ни в личную копию
+/// (docs/handoff/studio-translate.md, п. 3). Узнаём по метке, а не по имени папки — переименование не поможет.
+pub const MARK: &str = "vorda-studio.json";
+
+fn personal_mark(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(bytes);
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|v| v.get("license").and_then(|l| l.as_str()).map(|l| l.trim().eq_ignore_ascii_case("personal-use")))
+        .unwrap_or(false)
+}
+
+/// Папка или zip-пак с меткой `personal-use` в корне.
+pub fn personal_use(path: &Path, is_dir: bool) -> bool {
+    if is_dir {
+        return matches!(util::read_limited(&path.join(MARK), 256 * 1024), Ok(Some(b)) if personal_mark(&b));
+    }
+    let Ok(file) = fs::File::open(path) else { return false };
+    let Ok(mut zip) = zip::ZipArchive::new(file) else { return false };
+    let Ok(entry) = zip.by_name(MARK) else { return false };
+    if entry.size() > 256 * 1024 {
+        return false;
+    }
+    let mut buf = Vec::new();
+    use std::io::Read;
+    entry.take(256 * 1024).read_to_end(&mut buf).is_ok() && personal_mark(&buf)
 }
 
 /// Мусор, который в выпуск не идёт: выключенное, резервные копии, журналы, системные файлы.
@@ -391,5 +428,37 @@ mod tests {
         let inv = take(dir.path(), "1.20.1", "forge").unwrap();
         let paths: Vec<&str> = inv.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, vec!["config/a.toml", "kubejs/server_scripts/s.js"]);
+    }
+
+    #[test]
+    fn take_skips_personal_use_packs_by_mark_not_by_name() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let put = |p: &str, body: &str| {
+            let path = dir.path().join(p);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, body).unwrap();
+        };
+        // Пак перевода, переименованный автором, — всё равно личный
+        put("resourcepacks/my_ru/vorda-studio.json", r#"{"generator":"VORDA Студия · Перевод","license":"personal-use"}"#);
+        put("resourcepacks/my_ru/assets/create/lang/ru_ru.json", "{}");
+        // Метка без personal-use (например, от другого модуля) не мешает
+        put("resourcepacks/vorda_studio_menu/vorda-studio.json", r#"{"license":"author"}"#);
+        put("resourcepacks/vorda_studio_menu/pack.mcmeta", "{}");
+        // Служебное состояние перевода лежит в .vorda — его опись и так не видит
+        put(".vorda/studio-translate/work.json", "{}");
+        // Zip-пак с меткой
+        let zip_path = dir.path().join("resourcepacks/ru_zip.zip");
+        let mut z = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+        z.start_file("vorda-studio.json", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(br#"{"license":"Personal-Use"}"#).unwrap();
+        z.start_file("pack.mcmeta", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"{}").unwrap();
+        z.finish().unwrap();
+        fs::create_dir_all(dir.path().join("mods")).unwrap();
+        let inv = take(dir.path(), "1.20.1", "forge").unwrap();
+        let paths: Vec<&str> = inv.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, vec!["resourcepacks/vorda_studio_menu/pack.mcmeta", "resourcepacks/vorda_studio_menu/vorda-studio.json"]);
+        assert_eq!(inv.skipped.iter().filter(|s| s.contains("personal-use")).count(), 2, "{:?}", inv.skipped);
     }
 }

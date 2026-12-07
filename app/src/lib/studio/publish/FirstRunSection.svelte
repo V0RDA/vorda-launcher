@@ -1,10 +1,11 @@
 <script lang="ts">
   // «Первое впечатление»: настройки и клавиши для новичка, меню, серверы, стартовая книга. Всё уходит только в выпуск —
-  // игра автора не меняется.
+  // игра автора не меняется. Вкладка «Глазами игрока» (PlayerView) — как это увидит новичок.
   import { untrack } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api, fileBase64 } from './api';
+  import PlayerView from './PlayerView.svelte';
   import type { FirstRun, MenuKind, Overview } from './types';
   import { PRESETS, actionLabel, changedKeys, keyLabel, pagesFromText, pagesToText, shipTitle, validAddress } from './logic';
 
@@ -16,6 +17,7 @@
   let bookText = $state(untrack(() => pagesToText(o.state.firstRun.book?.pages ?? [])));
   let saving = $state(false);
   let err = $state('');
+  let view = $state<'setup' | 'player'>('setup');
 
   const st = $derived(o.firstRun);
   const keys = $derived(changedKeys(st.authorKeys));
@@ -58,6 +60,14 @@
 </script>
 
 <div class="stack">
+  <div class="seg view" role="group" aria-label="Вид">
+    <button aria-pressed={view === 'setup'} onclick={() => (view = 'setup')}>Настройка</button>
+    <button aria-pressed={view === 'player'} onclick={() => (view = 'player')}>Глазами игрока</button>
+  </div>
+
+  {#if view === 'player'}
+    <PlayerView {slug} {o} {fr} {bookText} loader={o.loader} />
+  {:else}
   <section class="card">
     <div class="hd"><h4>Настройки для новичка</h4><span class="grow"></span><span class="tag">options.txt</span></div>
     <div class="pad stack">
@@ -156,9 +166,13 @@
     <button class="btn primary" disabled={saving} onclick={save}>{saving ? 'Сохраняю…' : 'Сохранить'}</button>
     {#if st.ships.length}<span class="small muted">Сейчас в выпуск уходят: {st.ships.map(shipTitle).join(', ')}</span>{/if}
   </div>
+  {/if}
 </div>
 
 <style>
+  .view {
+    justify-self: start;
+  }
   .faces {
     display: flex;
     gap: 6px;

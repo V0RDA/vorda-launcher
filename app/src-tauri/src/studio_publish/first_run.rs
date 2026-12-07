@@ -149,6 +149,16 @@ pub fn options_txt(cfg: &FirstRun, author: &BTreeMap<String, String>, minecraft:
     text
 }
 
+/// Убирает из списков ресурспаков автора паки-файлы (`file/…`), которые в выпуск не попадут: личный пак перевода
+/// (метка personal-use), удалённые. Встроенные (`vanilla`, `fabric`, `mod_resources`) остаются.
+pub fn keep_shipped_packs(author: &mut BTreeMap<String, String>, shipped: impl Fn(&str) -> bool) {
+    for key in ["resourcePacks", "incompatibleResourcePacks"] {
+        let Some(raw) = author.get(key).cloned() else { continue };
+        let list: Vec<String> = parse_pack_list(&raw).into_iter().filter(|p| p.strip_prefix("file/").is_none_or(|n| shipped(n))).collect();
+        author.insert(key.into(), serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()));
+    }
+}
+
 fn parse_pack_list(raw: &str) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(raw.trim()).unwrap_or_default()
 }
@@ -375,6 +385,17 @@ mod tests {
         let cfg = FirstRun { preset: "weak".into(), overrides: [("lastServer".to_string(), "x".to_string()), ("fov".to_string(), "0.5".to_string())].into(), ..Default::default() };
         let text = options_txt(&cfg, &author(), "1.20.1", false);
         assert!(text.contains("renderDistance:6") && text.contains("fov:0.5") && !text.contains("lastServer") && !text.contains("key_"));
+    }
+
+    #[test]
+    fn personal_packs_dropped_from_player_options() {
+        let mut a = author();
+        a.insert("resourcePacks".into(), r#"["vanilla","file/vorda_studio_ru","file/Faithful.zip"]"#.into());
+        keep_shipped_packs(&mut a, |n| n == "Faithful.zip");
+        let cfg = FirstRun { preset: "normal".into(), ..Default::default() };
+        let text = options_txt(&cfg, &a, "1.20.1", true);
+        assert!(text.contains(r#"resourcePacks:["vanilla","file/Faithful.zip","file/vorda_studio_menu.zip"]"#), "{text}");
+        assert!(!text.contains("vorda_studio_ru"), "{text}");
     }
 
     #[test]

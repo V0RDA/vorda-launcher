@@ -216,7 +216,11 @@
 
 {#if picker}
   {@const p = picker}
-  <ItemPicker {slug} {mods} title={p.title} initial={p.initial} withCount={p.withCount} allowTags={p.tags} onclose={() => (picker = null)} onpick={(it) => ((picker = null), p.done(it))} />
+  <ItemPicker {slug} {mods} title={p.title} initial={p.initial} withCount={p.withCount} allowTags={p.tags} onclose={() => (picker = null)} onpick={(it) => {
+      const done = p.done; // {@const} ленивый: после picker = null p уже null
+      picker = null;
+      done(it);
+    }} />
 {/if}
 
 <style>

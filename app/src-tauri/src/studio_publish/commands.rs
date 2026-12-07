@@ -154,7 +154,7 @@ pub(crate) async fn studio_publish_stats(core: C<'_>, slug: String) -> Res<Value
     blocking(move || Ok(super::stats(&dir_of(&core, &slug)?))).await
 }
 
-/// Для отладки и тестов интерфейса: какие файлы «первого впечатления» уйдут в выпуск (без записи архива).
+/// «Глазами игрока»: options.txt новичка, скрипт книги, статус и картинки меню (без записи архива).
 #[tauri::command]
 pub(crate) async fn studio_publish_first_run_preview(core: C<'_>, slug: String) -> Res<Value> {
     let core = core.inner().clone();
@@ -168,6 +168,7 @@ pub(crate) async fn studio_publish_first_run_preview(core: C<'_>, slug: String) 
             "optionsTxt": first_run::options_txt(&state.first_run, &author, &mc, false),
             "book": state.first_run.book.as_ref().map(|b| first_run::book_script(b, &mc)),
             "status": super::first_run_status(&dir, &state, &inv),
+            "menu": super::menu_preview(&dir),
         }))
     })
     .await

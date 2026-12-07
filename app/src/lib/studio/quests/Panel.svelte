@@ -9,6 +9,7 @@
   import type { StudioPanelProps } from '../modules';
   import Advancements from './Advancements.svelte';
   import { api } from './api';
+  import { toBody } from './toBody';
   import Canvas from './Canvas.svelte';
   import DraftDialog from './DraftDialog.svelte';
   import Inspector from './Inspector.svelte';
@@ -295,7 +296,7 @@
       <button class:on={tab === 'adv'} onclick={() => (tab = 'adv')}>Достижения</button>
     </div>
     {#if tab === 'quests' && book}
-      <span class="tag">{formatText}</span>
+      <span class="tag fmt">{formatText}</span>
       {#if book.langMode !== 'inline'}
         <select class="input sm lang" value={book.lang} disabled={edits > 0} title={edits ? 'Сначала сохрани правки' : 'Язык текстов'} onchange={(e) => load(e.currentTarget.value)}>
           {#each [...new Set([...book.languages, 'ru_ru', 'en_us'])] as l (l)}<option value={l}>{l === 'ru_ru' ? 'русский' : l === 'en_us' ? 'английский' : l}</option>{/each}
@@ -309,7 +310,7 @@
       </button>
     {/if}
     {#if res?.canUndo}
-      <button class="btn sm ghost fx" disabled={busy !== ''} onclick={() => (confirmUndo = true)} title="Вернуть все файлы, которые Студия поменяла в квестах и достижениях"><Icon name="undo" size={14} />Машина времени</button>
+      <button class="btn sm ghost fx" disabled={busy !== ''} onclick={() => (confirmUndo = true)} aria-label="Машина времени" title="Вернуть все файлы, которые Студия поменяла в квестах и достижениях"><Icon name="undo" size={14} /><span class="mt">Машина времени</span></button>
     {/if}
     {#if tab === 'quests' && book && !ro}
       <button class="btn primary sm fx" disabled={busy !== '' || !edits} onclick={save}>{busy === 'save' ? 'Сохраняю…' : edits ? `Сохранить · ${count(edits, 'правка', 'правки', 'правок')}` : 'Сохранено'}</button>
@@ -324,7 +325,7 @@
     <div class="center"><span class="spin"></span>Читаю книгу квестов…</div>
   {:else if tab === 'adv'}
     {#if adv}
-      <Advancements {slug} bind:adv mods={res?.mods ?? []} {names} {namespaces} onsaved={() => res && (res.canUndo = true)} />
+      <div class="fill"><Advancements {slug} bind:adv mods={res?.mods ?? []} {names} {namespaces} onsaved={() => res && (res.canUndo = true)} /></div>
     {/if}
   {:else if !book}
     <div class="center">
@@ -447,7 +448,7 @@
 </div>
 
 {#if checksOpen}
-  <div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && (checksOpen = false)} role="presentation">
+  <div class="scrim" use:toBody onpointerdown={(e) => e.target === e.currentTarget && (checksOpen = false)} role="presentation">
     <div class="dlg panel" role="dialog" aria-modal="true" aria-labelledby="ck-h">
       <header>
         <h3 id="ck-h" class="disp">Проверка книги</h3>
@@ -478,7 +479,7 @@
 {/if}
 
 {#if confirmUndo}
-  <div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && (confirmUndo = false)} role="presentation">
+  <div class="scrim" use:toBody onpointerdown={(e) => e.target === e.currentTarget && (confirmUndo = false)} role="presentation">
     <div class="dlg small panel" role="alertdialog" aria-modal="true" aria-labelledby="un-h">
       <h3 id="un-h" class="disp">Вернуть как было?</h3>
       <p class="muted">Все файлы книги и достижений, которые Студия поменяла{res?.undoAt ? ` с ${new Date(res.undoAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : ''}, вернутся к прежнему виду. Несохранённые правки пропадут. Полный снимок сборки остаётся в «Машине времени».</p>
@@ -497,8 +498,8 @@
 
 <style>
   .qs {
-    display: grid;
-    grid-template-rows: auto auto auto minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     height: max(520px, calc(100vh - 300px));
     padding: 0;
     overflow: hidden;
@@ -510,6 +511,18 @@
     padding: 10px 14px;
     border-bottom: 1px solid var(--line);
     flex-wrap: wrap;
+    container-type: inline-size;
+  }
+  /* шапка в одну строку: на узкой панели «Машина времени» — только значок, ещё уже — без тега формата */
+  @container (max-width: 1180px) {
+    .mt {
+      display: none;
+    }
+  }
+  @container (max-width: 1000px) {
+    .fmt {
+      display: none;
+    }
   }
   h3 {
     margin: 0;
@@ -566,7 +579,7 @@
     background: rgba(48, 38, 8, 0.4);
   }
   .center {
-    grid-row: 2 / -1;
+    flex: 1;
     display: grid;
     place-content: center;
     justify-items: center;
@@ -579,8 +592,13 @@
   .cols {
     display: grid;
     grid-template-columns: 232px minmax(0, 1fr) 300px;
+    flex: 1;
     min-height: 0;
-    grid-row: 4;
+  }
+  .fill {
+    flex: 1;
+    min-height: 0;
+    display: grid;
   }
   .cols.wide {
     grid-template-columns: 232px minmax(0, 1fr) 340px;

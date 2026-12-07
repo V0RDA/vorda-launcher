@@ -37,7 +37,8 @@ function stubMocks(): Plugin {
       return r && /[\\/]src[\\/]lib[\\/](.+[\\/])?([a-z]+-)?mock\.ts$/.test(r.id) ? STUB : null;
     },
     load(id) {
-      return id === STUB ? 'export default {};' : null;
+      // Модули Студии берут мок через `createMock()` и зовут его только вне Tauri — в установщике он не нужен.
+      return id === STUB ? 'export default {}; export function createMock() { throw new Error("мок не входит в сборку"); }' : null;
     },
   };
 }

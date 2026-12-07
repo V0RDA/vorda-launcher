@@ -203,7 +203,7 @@
     {/if}
   </div>
 
-  <div class="bar">
+  <div class="abar">
     <span class="small muted">Датапак <b class="mono">vorda_studio</b> · {where}</span>
     <select class="input sm tgt" bind:value={target}>
       <option value="auto">куда лучше</option>
@@ -219,7 +219,11 @@
 
 {#if picker}
   {@const p = picker}
-  <ItemPicker {slug} {mods} title={p.title} withCount={p.count} allowTags={p.tags} initial={p.initial} onclose={() => (picker = null)} onpick={(it) => ((picker = null), p.done(it))} />
+  <ItemPicker {slug} {mods} title={p.title} withCount={p.count} allowTags={p.tags} initial={p.initial} onclose={() => (picker = null)} onpick={(it) => {
+      const done = p.done; // {@const} ленивый: после picker = null p уже null
+      picker = null;
+      done(it);
+    }} />
 {/if}
 
 <style>
@@ -479,7 +483,7 @@
     display: flex;
     padding: 12px 16px;
   }
-  .bar {
+  .abar {
     grid-column: 1 / -1;
     display: flex;
     align-items: center;

@@ -1,11 +1,11 @@
 // Студия: publish — типы ядра (app/src-tauri/src/studio_publish*.rs, serde camelCase).
 
-export type Severity = 'fatal' | 'warning' | 'info';
-export type Preset = '' | 'weak' | 'normal' | 'pretty' | 'mine';
-export type Target = 'modrinth' | 'curseforge';
-export type Decision = 'link' | 'embed' | 'blocked' | 'skip';
-export type LicenseClass = 'open' | 'closed' | 'unknown';
-export type Badge = 'verified' | 'stale' | 'none';
+export type Severity = "fatal" | "warning" | "info";
+export type Preset = "" | "weak" | "normal" | "pretty" | "mine";
+export type Target = "modrinth" | "curseforge";
+export type Decision = "link" | "embed" | "blocked" | "skip";
+export type LicenseClass = "open" | "closed" | "unknown";
+export type Badge = "verified" | "stale" | "none";
 
 export interface Server {
   name: string;
@@ -32,7 +32,7 @@ export interface Trial {
   launcher: string;
   fingerprint: string;
   /** author — запуск автора; bench — стенд команды */
-  kind: 'author' | 'bench';
+  kind: "author" | "bench";
   reachedMenu: boolean;
   secondsToMenu: number | null;
   crashed: boolean;
@@ -63,7 +63,19 @@ export interface PublishState {
   trials: Trial[];
 }
 
-export type Patch = Partial<Pick<PublishState, 'name' | 'summary' | 'description' | 'author' | 'versionDraft' | 'changelogDraft' | 'firstRun' | 'ownMods'>>;
+export type Patch = Partial<
+  Pick<
+    PublishState,
+    | "name"
+    | "summary"
+    | "description"
+    | "author"
+    | "versionDraft"
+    | "changelogDraft"
+    | "firstRun"
+    | "ownMods"
+  >
+>;
 
 export interface ModChange {
   name: string;
@@ -85,7 +97,7 @@ export interface VersionHint {
   patch: string;
   minor: string;
   major: string;
-  suggest: 'patch' | 'minor' | 'major';
+  suggest: "patch" | "minor" | "major";
   why: string;
 }
 
@@ -136,12 +148,12 @@ export interface Finding {
   detail: string;
   mods: string[];
   /** mods — вкладка «Моды»; export — таблица прав; none */
-  action: 'mods' | 'export' | 'none';
+  action: "mods" | "export" | "none";
 }
 
 export interface Diagnosis {
   findings: Finding[];
-  verdict: 'ok' | 'warning' | 'fatal';
+  verdict: "ok" | "warning" | "fatal";
   checkedAt: string;
   fingerprint: string;
   mods: number;
@@ -155,7 +167,7 @@ export interface PlanFile {
   size: number;
   license: string | null;
   licenseClass: LicenseClass;
-  foundOn: 'modrinth' | 'curseforge' | 'both' | 'none';
+  foundOn: "modrinth" | "curseforge" | "both" | "none";
   decision: Decision;
   reason: string;
 }
@@ -191,8 +203,30 @@ export interface Stats {
   menuRate?: number | null;
   crashRate?: number | null;
   daily?: { installs: number[]; crashes: number[] };
-  byVersion?: { version: string; launches: number | null; menuRate: number | null; crashRate: number | null }[];
+  byVersion?: {
+    version: string;
+    launches: number | null;
+    menuRate: number | null;
+    crashRate: number | null;
+  }[];
   crashGroups?: { title: string; share: number; hint: string }[];
 }
 
-export type MenuKind = 'panorama_0' | 'panorama_1' | 'panorama_2' | 'panorama_3' | 'panorama_4' | 'panorama_5' | 'music' | 'logo';
+/** «Глазами игрока»: что получит новичок (studio_publish_first_run_preview). */
+export interface FirstRunPreview {
+  optionsTxt: string;
+  book: string | null;
+  status: FirstRunStatus;
+  /** data: URL; стороны 0–3 — кольцо панорамы вокруг игрока; null — картинки нет или она больше 3 МБ */
+  menu: { panorama: (string | null)[]; logo: string | null };
+}
+
+export type MenuKind =
+  | "panorama_0"
+  | "panorama_1"
+  | "panorama_2"
+  | "panorama_3"
+  | "panorama_4"
+  | "panorama_5"
+  | "music"
+  | "logo";

@@ -1,6 +1,6 @@
-//! Мир игрока из настроек «Мира и спавна»: датапак `vorda_studio_world` (постройка частями, спавн, правила, набор,
-//! книга) и `level.dat` нового мира. Всё, что попадает в команды, — числа и строки после строгой проверки
-//! (`WorldConfig::validate`), тексты — через экранирование JSON/SNBT, поэтому строка не может «выйти» из команды.
+//! Мир игрока из настроек «Мира и спавна»: датапак `vorda_studio_world` (постройка частями, спавн, правила, стартовый
+//! набор) и `level.dat` нового мира. Всё, что попадает в команды, — числа и id после строгой проверки
+//! (`WorldConfig::validate`), свободного текста в командах нет. Стартовая книга — одна на сборку, в «Проверке и выпуске».
 use super::formats::{self, c, s, Part, Structure};
 use super::WorldConfig;
 use crate::link::world::nbt::{self, Tag};
@@ -73,31 +73,6 @@ pub fn seed_of(text: &str) -> i64 {
         h = h.wrapping_mul(31).wrapping_add(u as i32);
     }
     h as i64
-}
-
-// ---------------------------------------------------------------------------------------------
-// Экранирование текстов
-
-/// Строка SNBT в двойных кавычках (1.21.5+ понимает \n).
-fn snbt(t: &str) -> String {
-    let mut o = String::from("\"");
-    for ch in t.chars() {
-        match ch {
-            '\\' => o.push_str("\\\\"),
-            '"' => o.push_str("\\\""),
-            '\n' => o.push_str("\\n"),
-            '\r' | '\t' => o.push(' '),
-            c if c.is_control() => {}
-            c => o.push(c),
-        }
-    }
-    o.push('"');
-    o
-}
-/// JSON-текст (компонент) внутри SNBT-строки в одинарных кавычках: '"..."'.
-fn json_in_snbt(t: &str) -> String {
-    let json = serde_json::to_string(t).unwrap_or_else(|_| "\"\"".into());
-    format!("'{}'", json.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -273,7 +248,7 @@ pub fn datapack(cfg: &WorldConfig, mc: &str, st: Option<&Structure>) -> Res<Data
     }
     files.push((fun("setup"), (setup.join("\n") + "\n").into_bytes()));
 
-    // --- tick: пока мир готовится — тёмный экран и защита; потом новичкам — спавн, режим, набор, книга
+    // --- tick: пока мир готовится — тёмный экран и защита; потом новичкам — спавн, режим, набор
     let tick = format!(
         "execute unless score #ready {OBJ} matches 1 run effect give @a[tag=!{NS}_joined] minecraft:blindness 2 0 true\n\
          execute unless score #ready {OBJ} matches 1 run effect give @a[tag=!{NS}_joined] minecraft:resistance 2 4 true\n\
@@ -292,9 +267,6 @@ pub fn datapack(cfg: &WorldConfig, mc: &str, st: Option<&Structure>) -> Res<Data
     for k in &cfg.kit {
         join.push(format!("give @s {} {}", k.id, k.count));
     }
-    if let Some(book) = cfg.book.as_ref().filter(|b| !b.pages.iter().all(|p| p.trim().is_empty())) {
-        join.push(book_command(book, v));
-    }
     join.push(format!("tag @s add {NS}_joined"));
     files.push((fun("join"), (join.join("\n") + "\n").into_bytes()));
     files.extend(extra);
@@ -311,23 +283,6 @@ fn rule_value(v: &serde_json::Value) -> String {
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Number(n) => n.as_i64().unwrap_or(0).to_string(),
         _ => "false".into(),
-    }
-}
-
-/// Стартовая книга: формат команды по версии (NBT → компоненты с JSON → компоненты SNBT).
-fn book_command(b: &super::Book, v: (u32, u32, u32)) -> String {
-    let title = if b.title.trim().is_empty() { "Книга" } else { b.title.trim() };
-    let author = if b.author.trim().is_empty() { "VORDA" } else { b.author.trim() };
-    let pages: Vec<&String> = b.pages.iter().filter(|p| !p.trim().is_empty()).collect();
-    if v >= (1, 21, 5) {
-        let p: Vec<String> = pages.iter().map(|p| snbt(p)).collect();
-        format!("give @s minecraft:written_book[minecraft:written_book_content={{title:{},author:{},pages:[{}]}}]", snbt(title), snbt(author), p.join(","))
-    } else if v >= (1, 20, 5) {
-        let p: Vec<String> = pages.iter().map(|p| json_in_snbt(p)).collect();
-        format!("give @s minecraft:written_book[minecraft:written_book_content={{title:{},author:{},pages:[{}]}}]", snbt(title), snbt(author), p.join(","))
-    } else {
-        let p: Vec<String> = pages.iter().map(|p| json_in_snbt(p)).collect();
-        format!("give @s minecraft:written_book{{title:{},author:{},pages:[{}]}}", snbt(title), snbt(author), p.join(","))
     }
 }
 
@@ -488,7 +443,7 @@ pub fn template_level(raw: &[u8], cfg: &WorldConfig, mc: &str) -> Res<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::studio_world::{Book, KitItem};
+    use crate::studio_world::KitItem;
 
     fn cfg() -> WorldConfig {
         let mut c = WorldConfig::default();
@@ -497,7 +452,6 @@ mod tests {
         c.spawn = [12, 71, 38];
         c.yaw = 180.0;
         c.kit = vec![KitItem { id: "minecraft:bread".into(), count: 8 }];
-        c.book = Some(Book { title: "Дневник \"мельника\"".into(), author: "Автор".into(), pages: vec!["Строка 1\nСтрока 2 'кавычки' \\ конец".into()] });
         c.rules.insert("doDaylightCycle".into(), serde_json::json!(false));
         c
     }
@@ -532,11 +486,9 @@ mod tests {
         let join = file(&dp, "join.mcfunction");
         assert!(join.contains("tp @s 12.5 71 38.5 180 0"));
         assert!(join.contains("give @s minecraft:bread 8"));
-        // 1.20.1: книга NBT, страница — JSON внутри одинарных кавычек; перевод строки не рвёт команду
-        let book = join.lines().find(|l| l.contains("written_book")).unwrap();
-        assert!(book.starts_with("give @s minecraft:written_book{title:\"Дневник \\\"мельника\\\"\""), "{book}");
-        assert!(book.contains(r#"'"Строка 1\\nСтрока 2 \'кавычки\' \\\\ конец"'"#), "{book}");
-        assert_eq!(join.lines().count(), 6);
+        // книги нет: она одна на сборку, в «Проверке и выпуске»
+        assert!(!join.contains("written_book"));
+        assert_eq!(join.lines().count(), 5);
     }
 
     #[test]
@@ -556,8 +508,6 @@ mod tests {
         assert!(place.contains("place template vorda_studio:part_1 -47 62 -48 clockwise_90"), "{place}");
         let setup = file(&dp, "setup.mcfunction");
         assert!(setup.contains("forceload add"));
-        // книга 1.21.1 — компоненты с JSON
-        assert!(file(&dp, "join.mcfunction").contains("written_book[minecraft:written_book_content={title:"));
     }
 
     #[test]
@@ -575,8 +525,6 @@ mod tests {
         assert!(file(&dp, "placed.mcfunction").contains("setworldspawn 12 ~9 38"));
         assert!(datapack(&c, "1.19.2", Some(&st)).is_err());
         assert!(datapack(&cfg(), "1.18.2", Some(&st)).is_err());
-        // 1.21.5+: книга SNBT
-        assert!(file(&datapack(&cfg(), "1.21.5", None).unwrap(), "join.mcfunction").contains("pages:[\"Строка 1\\nСтрока 2 'кавычки' \\\\ конец\"]"));
     }
 
     #[test]

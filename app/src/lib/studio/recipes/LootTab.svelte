@@ -100,9 +100,9 @@
     <div class="tables">
       {#each rows as l (l.id)}
         <button class="tb" class:on={sel?.id === l.id} onclick={() => (sel = l)}>
-          <span class="ic">{#each l.drops.slice(0, 3) as d (d.item)}<ItemIcon id={d.item} size={18} />{/each}</span>
+          <span class="ics">{#each l.drops.slice(0, 3) as d (d.item)}<ItemIcon id={d.item} size={18} />{/each}</span>
           <span class="nm"><b>{l.id.split(':')[1]?.split('/').pop()?.replace(/_/g, ' ')}</b><small>{l.id}</small></span>
-          {#if editedTables.has(l.id)}<i class="dot" title="Есть правки"></i>{/if}
+          {#if editedTables.has(l.id)}<i class="mark" title="Есть правки"></i>{/if}
         </button>
       {:else}
         <p class="empty small muted">Ничего не нашлось.</p>
@@ -178,7 +178,7 @@
 <style>
   .split {
     display: grid;
-    grid-template-columns: 290px minmax(0, 1fr);
+    grid-template-columns: 240px minmax(0, 1fr);
     gap: 12px;
     align-items: start;
   }
@@ -223,7 +223,7 @@
   .tb.on {
     background: var(--ac-soft);
   }
-  .ic {
+  .ics {
     display: flex;
     gap: 1px;
   }
@@ -246,7 +246,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .dot {
+  .mark {
     width: 7px;
     height: 7px;
     border-radius: 50%;
@@ -262,7 +262,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: 26px minmax(120px, 1fr) minmax(80px, 160px) 62px 104px 108px 30px;
+    grid-template-columns: 26px minmax(110px, 1fr) minmax(70px, 150px) 58px 112px 96px 30px;
     gap: 10px;
     align-items: center;
     padding: 5px 0;
@@ -288,7 +288,7 @@
     accent-color: var(--ac);
   }
   .input.w {
-    width: 62px;
+    width: 58px;
   }
   .cnt {
     display: flex;

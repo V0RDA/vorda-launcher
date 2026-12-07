@@ -112,7 +112,7 @@
       </div>
     {/if}
 
-    <div class="bar">
+    <div class="qbar">
       <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Что получается: «кирка», iron_ingot…" /></div>
       <select class="input" bind:value={mod} onchange={() => (group = '')}>
         <option value="">Все моды</option>
@@ -150,12 +150,12 @@
           </div>
           <div class="acts">
             {#if swap}
-              <span class="tag ok">заменён</span>
+              <span class="pill ok">заменён</span>
             {:else if gone}
-              <span class="tag bad">будет убран</span>
+              <span class="pill bad">будет убран</span>
               <button class="btn sm ghost" onclick={() => c.set(toggleRemoved(c.spec, r.id))}><Icon name="undo" size={13} />Вернуть</button>
             {:else if r.group === 'machine' || r.group === 'special'}
-              <span class="tag" title="Формат машин у каждого мода свой и меняется от версии к версии — правка пока только через сам мод.">только посмотреть</span>
+              <span class="pill" title="Формат машин у каждого мода свой и меняется от версии к версии — правка пока только через сам мод.">только посмотреть</span>
               {#if !readOnly}<button class="btn sm ghost" onclick={() => c.set(toggleRemoved(c.spec, r.id))}><Icon name="trash" size={13} />Убрать</button>{/if}
             {:else if !readOnly}
               <button class="btn sm ghost" onclick={() => replace(r)}><Icon name="swap" size={13} />Заменить</button>
@@ -188,7 +188,7 @@
     display: block;
     padding: 4px 16px 6px;
   }
-  .bar {
+  .qbar {
     display: flex;
     gap: 8px;
     padding: 8px 16px 6px;
@@ -281,7 +281,7 @@
     gap: 4px;
     align-items: center;
   }
-  .tag {
+  .pill {
     font-size: 11px;
     font-weight: 700;
     padding: 3px 8px;
@@ -290,11 +290,11 @@
     color: var(--ink-3);
     white-space: nowrap;
   }
-  .tag.ok {
+  .pill.ok {
     background: var(--ok-soft);
     color: var(--ok);
   }
-  .tag.bad {
+  .pill.bad {
     background: var(--bad-soft);
     color: var(--bad);
   }

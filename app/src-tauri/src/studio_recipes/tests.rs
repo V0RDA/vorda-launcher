@@ -224,9 +224,21 @@ fn recipe_json_follows_the_version() {
 
 #[test]
 fn removal_files_and_kubejs_script() {
-    assert_eq!(removed_recipe("forge", (1, 20, 1))["conditions"][0]["type"], "forge:false");
-    assert_eq!(removed_recipe("neoforge", (1, 21, 1))["neoforge:conditions"][0]["type"], "neoforge:false");
-    assert!(removed_recipe("fabric", (1, 20, 1)).get("fabric:load_conditions").is_some());
+    assert_eq!(removed_recipe("forge", &Fmt::of("1.20.1"))["conditions"][0]["type"], "forge:false");
+    assert_eq!(removed_recipe("neoforge", &Fmt::of("1.21.1"))["neoforge:conditions"][0]["type"], "neoforge:false");
+    assert!(removed_recipe("fabric", &Fmt::of("1.20.1")).get("fabric:load_conditions").is_some());
+    // без загрузчика — валидная пустышка, а не несуществующий тип (с 26.3 он валит загрузку мира)
+    let plain = removed_recipe("", &Fmt::of("26.3"));
+    assert_eq!(plain["type"], "minecraft:crafting_shapeless");
+    assert_eq!(plain["ingredients"], json!(["minecraft:barrier"]));
+    assert_eq!(plain["result"], json!({"id": "minecraft:barrier", "count": 1}));
+    assert_eq!(removed_recipe("", &Fmt::of("1.20.1"))["ingredients"], json!([{"item": "minecraft:barrier"}]));
+    assert_eq!(plain["vorda_studio"], "removed");
+    assert!(removed_recipe("", &Fmt::of("1.18.2")).get("category").is_none());
+    let mut rd = Reader::new("1.21.11", None);
+    let root = rd.add_root("dp", "datapack", PathBuf::from("dp"), false);
+    rd.add(root, "data/minecraft/recipe/stick.json", &plain.to_string());
+    assert!(rd.finish().recipe("minecraft:stick").is_none(), "Студия видит рецепт убранным");
     let p = pack_of("1.20.1", &[]);
     let f = Fmt::of("1.20.1");
     let spec = Spec { recipes: vec![pickaxe()], removed: vec!["thermal:tools/copper_pickaxe".into()], ..Spec::default() };

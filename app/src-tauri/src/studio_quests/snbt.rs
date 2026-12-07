@@ -6,7 +6,7 @@
 //! - `Snbt` (FTB Quests 1.16–1.21, ftblibrary): табуляция, без запятых, `{ }`/`[ ]` для пустых, список из одного
 //!   элемента — `[{ … }]`, предметы — в одну строку `{ count: 1, id: "…" }`;
 //! - `Json5` (FTB Quests 26.x): два пробела, запятая после каждого элемента;
-//! - `Snbt112` (FTB Quests 1.12, запятые между записями) — только чтение, запись как у `Snbt` с запятыми.
+//! - `Snbt112` (FTB Quests 1.12, запятые между записями) — запись как у FTB 1.12: запятые, списки записей `[{…},\n{…}]`.
 //!
 //! Только std: модуль проверяется отдельно (`rustc --test`) на настоящих книгах, без сборки всего лаунчера.
 
@@ -1039,8 +1039,27 @@ impl W<'_> {
             self.out.push(']');
             return;
         }
+        // FTB 1.12: записи списка — `[{` … `},` ↵ `{` … `}]` на глубине списка; строки и числа — всегда построчно.
+        if self.d == Dialect::Snbt112 && no_comments {
+            let records = items
+                .iter()
+                .all(|i| matches!(i.node.val, Val::Compound { .. }) && !i.node.is_inline());
+            if records {
+                self.out.push('[');
+                for (i, it) in items.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push(',');
+                        self.out.push_str(self.nl);
+                        self.indent(depth);
+                    }
+                    self.node(&it.node, depth);
+                }
+                self.out.push(']');
+                return;
+            }
+        }
         // FTB (SNBT): один элемент — без переноса: `[{ … }]`, `["строка"]`.
-        if self.d != Dialect::Json5 && items.len() == 1 && no_comments {
+        if self.d == Dialect::Snbt && items.len() == 1 && no_comments {
             self.out.push('[');
             self.node(&items[0].node, depth);
             self.out.push(']');

@@ -4,7 +4,9 @@
 //! результат ИИ-строителя. Два режима:
 //!   • «Мир-шаблон» — копия мира автора (без его инвентаря и статистики);
 //!   • «Постройка в новом мире» — свой `level.dat` (сид, генерация, правила) и датапак, который при первом входе
-//!     ставит постройку частями (`place template`) и встречает игрока: точка спавна, взгляд, режим, набор, книга.
+//!     ставит постройку частями (`place template`) и встречает игрока: точка спавна, взгляд, режим, стартовый набор.
+//!   Стартовой книги здесь нет: она одна на сборку, в «Проверке и выпуске» (studio_publish). Старое поле `book`
+//!   в config.json просто пропускается при чтении.
 //! В сборке: `vorda-studio/world/` — `config.json`, `source.vsw` (постройка), `template.zip` (стартовый мир целиком).
 //! Мир игрока — `saves/<папка>` + метка `vorda-studio.json`; что уже создано — `.vorda/studio-world.json`.
 //!
@@ -18,7 +20,7 @@ use crate::{library, museum, packtools, util, Core, Res};
 use formats::Structure;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -64,13 +66,6 @@ pub struct KitItem {
     pub count: u32,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-pub struct Book {
-    pub title: String,
-    pub author: String,
-    pub pages: Vec<String>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorldConfig {
@@ -111,7 +106,6 @@ pub struct WorldConfig {
     /// gamerule → true/false или число
     pub rules: BTreeMap<String, Value>,
     pub kit: Vec<KitItem>,
-    pub book: Option<Book>,
     /// «Играть» в карточке сборки — сразу в этот мир
     pub autostart: bool,
 }
@@ -141,7 +135,6 @@ impl Default for WorldConfig {
             day_time: 1000,
             rules: BTreeMap::new(),
             kit: Vec::new(),
-            book: None,
             autostart: true,
         }
     }
@@ -203,16 +196,6 @@ impl WorldConfig {
             }
             if !valid_item(&k.id) || !(1..=6400).contains(&k.count) {
                 return Err(format!("Предмет «{}» задан неверно.", clean_text(&k.id, 60)));
-            }
-        }
-        if let Some(b) = &mut self.book {
-            b.title = clean_text(b.title.trim(), 32).replace('\n', " ");
-            b.author = clean_text(b.author.trim(), 64).replace('\n', " ");
-            if b.pages.len() > 50 {
-                return Err("В книге — не больше 50 страниц.".into());
-            }
-            for p in &mut b.pages {
-                *p = clean_text(p, 1000);
             }
         }
         let kinds = ["", "world", "museum", "file", "ai"];
@@ -403,6 +386,54 @@ pub struct Picked {
     pub warnings: Vec<String>,
 }
 
+/// Моды, чьи блоки есть в постройке, а в сборке мода нет. Мод узнаём по `assets/<ns>/` или `data/<ns>/` внутри
+/// jar из `mods/` (так же, как игра находит его блоки). Без мода игра поставит вместо таких блоков воздух.
+pub fn missing_mods(dir: &Path, st: &Structure) -> Vec<String> {
+    let mut left: BTreeSet<String> = st
+        .palette
+        .iter()
+        .filter_map(|p| p.split_once(':').map(|(ns, _)| ns))
+        .filter(|ns| *ns != "minecraft" && !ns.is_empty())
+        .map(String::from)
+        .collect();
+    if left.is_empty() {
+        return Vec::new();
+    }
+    if let Ok(rd) = fs::read_dir(dir.join("mods")) {
+        for e in rd.flatten().take(3000) {
+            // только обычные файлы .jar (ссылки и выключенные .jar.disabled — мимо)
+            if !e.file_type().is_ok_and(|t| t.is_file()) || !e.file_name().to_string_lossy().to_ascii_lowercase().ends_with(".jar") {
+                continue;
+            }
+            let Ok(file) = fs::File::open(e.path()) else { continue };
+            let Ok(z) = zip::ZipArchive::new(file) else { continue };
+            for name in z.file_names().take(200_000) {
+                let rest = name.strip_prefix("assets/").or_else(|| name.strip_prefix("data/"));
+                if let Some(ns) = rest.and_then(|r| r.split_once('/')).map(|(ns, _)| ns) {
+                    left.remove(ns);
+                }
+            }
+            if left.is_empty() {
+                break;
+            }
+        }
+    }
+    left.into_iter().collect()
+}
+
+fn missing_mods_warning(dir: &Path, st: &Structure) -> Option<String> {
+    let miss = missing_mods(dir, st);
+    if miss.is_empty() {
+        return None;
+    }
+    let mut list = miss.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
+    if miss.len() > 6 {
+        list.push_str(&format!(" и ещё {}", miss.len() - 6));
+    }
+    let word = if miss.len() == 1 { "мода" } else { "модов" };
+    Some(format!("В постройке блоки {word} {list} — в сборке {} нет, игра заменит их воздухом.", if miss.len() == 1 { "его" } else { "их" }))
+}
+
 /// Подсказка спавна: у «фасада» (юг) по центру — на верхнем блоке внутри, если там есть земля, иначе перед постройкой.
 fn suggest(st: &Structure, place: [i32; 3]) -> [i32; 3] {
     let x = st.sx / 2;
@@ -473,6 +504,7 @@ pub fn pick(dir: &Path, layout: &crate::runtime::Layout, kind: &str, reference: 
     if !st.entities.is_empty() || !st.block_nbt.is_empty() {
         warnings.push(format!("Сундуков и табличек: {}, сущностей: {} — переносятся вместе с постройкой.", st.block_nbt.len(), st.entities.len()));
     }
+    warnings.extend(missing_mods_warning(dir, &st));
     let parts = formats::split(&st, true, dv).len();
     let place = [-(st.sx as i32 / 2), 64, -(st.sz as i32 / 2)];
     let spawn = suggest(&st, place);
@@ -615,7 +647,8 @@ fn build_template(dir: &Path, cfg: &mut WorldConfig, mc: &str) -> Res<(u64, usiz
             let dp = pack::datapack(cfg, mc, Some(&st))?;
             zip.start_file("level.dat", zip_opts("level.dat")).map_err(|e| e.to_string())?;
             zip.write_all(&pack::new_level(cfg, mc, pack::seed_of(&cfg.seed))).map_err(|e| e.to_string())?;
-            let w = dp.warnings.clone();
+            let mut w = dp.warnings.clone();
+            w.extend(missing_mods_warning(dir, &st));
             (dp, w)
         };
         for (rel, bytes) in &dp.files {
@@ -940,6 +973,38 @@ mod tests {
     }
 
     #[test]
+    fn old_config_with_book_still_reads() {
+        // до 07.12 в «Мире и спавне» была своя книга; теперь она одна на сборку — в «Проверке и выпуске»
+        let json = r#"{"version":2,"mode":"structure","kit":[{"id":"minecraft:bread","count":2}],"book":{"title":"Т","author":"А","pages":["x"]}}"#;
+        let c: WorldConfig = serde_json::from_str(json).unwrap();
+        assert_eq!((c.version, c.kit.len()), (2, 1));
+        assert!(!serde_json::to_string(&c).unwrap().contains("book"));
+    }
+
+    #[test]
+    fn mod_blocks_without_mod_are_reported() {
+        let t = pack_dir("1.20.1");
+        let dir = t.path();
+        let mut st = Structure::empty(2, 1, 1).unwrap();
+        st.palette.extend(["minecraft:stone".to_string(), "create:shaft[axis=y]".into(), "tallcrops:tall_wheat".into()]);
+        st.blocks = vec![2, 3];
+        assert_eq!(missing_mods(dir, &st), vec!["create".to_string(), "tallcrops".into()]);
+        // мод create в сборке есть (jar с assets/create/), tallcrops — нет
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        let mut z = zip::ZipWriter::new(fs::File::create(dir.join("mods/create-1.0.jar")).unwrap());
+        z.start_file("assets/create/blockstates/shaft.json", zip::write::SimpleFileOptions::default()).unwrap();
+        z.write_all(b"{}").unwrap();
+        z.finish().unwrap();
+        fs::write(dir.join("mods/tallcrops.jar.disabled"), b"x").unwrap();
+        assert_eq!(missing_mods(dir, &st), vec!["tallcrops".to_string()]);
+        let w = missing_mods_warning(dir, &st).unwrap();
+        assert_eq!(w, "В постройке блоки мода tallcrops — в сборке его нет, игра заменит их воздухом.");
+        st.palette.truncate(2);
+        st.blocks = vec![1, 1];
+        assert!(missing_mods_warning(dir, &st).is_none(), "ванильные блоки — без предупреждения");
+    }
+
+    #[test]
     fn base64_roundtrip() {
         let data: Vec<u8> = (0..=255).collect();
         assert_eq!(unbase64(&library::base64(&data), 1000).unwrap(), data);
@@ -1054,7 +1119,6 @@ mod tests {
             gamemode,
             day_time: 6000,
             kit: vec![KitItem { id: "minecraft:lantern".into(), count: 1 }, KitItem { id: "minecraft:bread".into(), count: 8 }],
-            book: Some(Book { title: "Проверка".into(), author: "VORDA".into(), pages: vec!["Книга из Студии.".into()] }),
             ..Default::default()
         };
         let r = save(dir, cfg).unwrap();

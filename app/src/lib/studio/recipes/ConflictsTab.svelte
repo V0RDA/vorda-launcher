@@ -52,10 +52,10 @@
     <div class="conf" class:done={!!kept} class:mine={own.includes(x)}>
       <div class="ch">
         <span class="lbl">{GROUP[x.group] ?? x.group}</span>
-        {#if own.includes(x)}<span class="tag warn">твой рецепт</span>{/if}
+        {#if own.includes(x)}<span class="pill warn">твой рецепт</span>{/if}
         <span class="grow"></span>
         {#if kept}
-          <span class="tag ok"><Icon name="check" size={12} />остаётся {modName(kept)}</span>
+          <span class="pill ok"><Icon name="check" size={12} />остаётся {modName(kept)}</span>
           <button class="btn sm ghost" onclick={() => reset(x)}><Icon name="undo" size={13} />Вернуть как было</button>
         {/if}
       </div>
@@ -63,11 +63,11 @@
         {#each x.recipes as id, i (id)}
           {@const out = x.outputs[i] ?? x.outputs[0]}
           {@const isKept = kept === id}
-          <div class="opt" class:kept={isKept} class:lost={!!kept && !isKept}>
+          <div class="opt" class:kept={isKept} class:lost={!!kept && !isKept} title={id}>
             <ItemIcon id={out} size={36} />
             <div class="t">
               <b>{c.name(out)}</b>
-              <small>{modName(id)} · <code>{id}</code></small>
+              <small>{modName(id)}</small>
             </div>
             {#if !kept}
               <button class="btn sm" class:primary={id === pickKeep(x, priority)} onclick={() => keep(x, id)}>Оставить этот</button>
@@ -101,7 +101,7 @@
   }
   .opts {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
     gap: 8px;
   }
   .opt {
@@ -140,10 +140,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  code {
-    font-family: var(--f-mono);
-  }
-  .tag {
+  .pill {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -152,11 +149,11 @@
     padding: 3px 8px;
     border-radius: 99px;
   }
-  .tag.ok {
+  .pill.ok {
     background: var(--ok-soft);
     color: var(--ok);
   }
-  .tag.warn {
+  .pill.warn {
     background: var(--warn-soft);
     color: var(--warn);
   }

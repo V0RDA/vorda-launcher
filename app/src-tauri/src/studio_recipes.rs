@@ -541,7 +541,7 @@ fn plan(dir: &Path, e: &Env, pack: &Pack, spec: &Spec) -> Res<Plan> {
     };
     let out = write::build(spec, &ctx)?;
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut put_pack = |base: &str, files: &mut BTreeMap<String, Vec<u8>>| {
+    let put_pack = |base: &str, files: &mut BTreeMap<String, Vec<u8>>| {
         for (p, b) in &out.datapack {
             files.insert(format!("{base}/{p}"), b.clone());
         }

@@ -206,8 +206,21 @@ pub fn trim_pattern(rows: &[String]) -> Vec<String> {
 
 /// Файл, который «убирает» чужой рецепт: тот же id, условие «никогда» загрузчика и несуществующий тип —
 /// рецепт не загрузится ни при каком раскладе (без условий — с одной строкой в журнале).
-pub fn removed_recipe(loader: &str, ver: Ver) -> Value {
-    let mut o = json!({ "type": "vorda_studio:removed" });
+/// Убранный рецепт: тот же id. Загрузчик выкидывает файл по ложному условию; без загрузчика (чистая ваниль) остаётся
+/// валидная пустышка «барьер → барьер» (барьер есть только в творческом режиме). Несуществующий тип нельзя: с 26.3
+/// рецепты — реестр, одна ошибка разбора валит загрузку мира; служебный рецепт тоже нельзя — там они одиночки и дубль
+/// запрещён (оба проверены на сервере 26.3). Метка `vorda_studio` — чтобы Студия видела рецепт убранным.
+pub fn removed_recipe(loader: &str, f: &Fmt) -> Value {
+    let ver = f.ver;
+    let mut o = json!({
+        "type": "minecraft:crafting_shapeless",
+        "ingredients": [ing("minecraft:barrier", f)],
+        "result": result("minecraft:barrier", 1, f),
+        "vorda_studio": "removed",
+    });
+    if ver >= (1, 19, 3) {
+        o["category"] = json!("misc");
+    }
     match loader {
         "forge" => o["conditions"] = json!([{ "type": "forge:false" }]),
         "neoforge" => {
@@ -290,7 +303,7 @@ pub fn build(spec: &Spec, ctx: &Ctx) -> Result<Output, String> {
         }
         match ctx.mode {
             Mode::Datapack => {
-                dp.insert(dp_path(f.recipe_dir, id), removed_recipe(ctx.loader, f.ver));
+                dp.insert(dp_path(f.recipe_dir, id), removed_recipe(ctx.loader, f));
             }
             Mode::Kubejs => script.push(format!("  event.remove({{ id: {} }})", js(id))),
         }

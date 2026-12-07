@@ -66,7 +66,7 @@ pub struct File {
 }
 
 impl File {
-    fn create(rel: String, dialect: Dialect, crlf: bool) -> File {
+    pub(super) fn create(rel: String, dialect: Dialect, crlf: bool) -> File {
         File {
             rel,
             doc: Doc::new(dialect, crlf),
@@ -90,8 +90,10 @@ pub struct Book {
     pub tables: Vec<File>,
     /// Языковые файлы: язык → файлы.
     pub lang: BTreeMap<String, Vec<File>>,
-    /// Модель книг «только чтение» (1.12, папки 1.16) собирается сразу при чтении.
+    /// Модель книги «только чтение» (папки в `quests/chapters`) собирается сразу при чтении.
     pub legacy: Option<Node>,
+    /// Книга 1.12: чтение и запись по своим правилам (`legacy.rs`).
+    pub old: Option<super::legacy::Old>,
     pub problems: Vec<(String, String)>,
     /// Переводы `{ключ}` из ресурсов KubeJS/ресурспаков сборки (ATM 9 пишет названия так).
     pub resource_lang: HashMap<String, String>,
@@ -203,8 +205,9 @@ impl Book {
     }
     pub fn read_only(&self) -> Option<&'static str> {
         match self.format {
-            Format::Legacy112 => Some("Книга FTB Quests для Minecraft 1.12 — Студия показывает её, но править можно только в игре."),
-            Format::Folder116 => Some("Книга в старом формате FTB Quests (папка на главу) — Студия показывает её, но править можно только в игре. Откройте книгу в игре и сохраните: FTB Quests перепишет её в новый формат."),
+            // FTB Quests 1.14–1.20 пишет главу одним файлом; папки с chapter.snbt в `quests/chapters` — ручная
+            // или переделанная книга, как её читает игра — неизвестно, поэтому Студия её не правит.
+            Format::Folder116 => Some("Книга в нестандартном виде: главы — папки с chapter.snbt внутри config/ftbquests/quests. FTB Quests 1.14–1.20 так не пишет, поэтому Студия книгу показывает, но не правит. Если игра её читает — откройте книгу в игре и сохраните любую правку: FTB Quests перепишет её в обычный формат."),
             _ => None,
         }
     }
@@ -227,6 +230,7 @@ impl Book {
             tables: Vec::new(),
             lang: BTreeMap::new(),
             legacy: None,
+            old: None,
             problems: Vec::new(),
             resource_lang: HashMap::new(),
             crlf: false,
@@ -234,7 +238,7 @@ impl Book {
         book.resource_lang = resource_lang(dir);
         match format {
             Format::Legacy112 => {
-                book.legacy = Some(legacy_112(&root, &base, &mut book.problems));
+                book.old = Some(super::legacy::Old::load(dir, &base));
                 return Ok(book);
             }
             Format::Folder116 => {
@@ -403,6 +407,9 @@ impl Book {
     // ------------------------------------------------------------------ модель для интерфейса
 
     pub fn model(&self, lang: &str) -> Node {
+        if let Some(o) = &self.old {
+            return o.model();
+        }
         if let Some(m) = &self.legacy {
             let mut m = m.clone();
             m.set("readOnly", json::null());
@@ -757,7 +764,7 @@ pub fn norm_id(s: &str) -> Option<String> {
     Some(format!("{:0>16}", t.to_ascii_uppercase()))
 }
 
-fn short_type(t: &str) -> String {
+pub(super) fn short_type(t: &str) -> String {
     t.strip_prefix("ftbquests:").unwrap_or(t).to_string()
 }
 
@@ -1020,94 +1027,6 @@ fn parse_file(p: &Path, base_dir: &Path, problems: &mut Vec<(String, String)>) -
     }
 }
 
-/// 1.12: `normal/chapters/<id главы>/chapter.snbt` + `<id квеста>.snbt`.
-fn legacy_112(root: &Path, _base: &str, problems: &mut Vec<(String, String)>) -> Node {
-    let title = parse_file(&root.join("file.snbt"), root, problems)
-        .and_then(|f| f.str_at("title").map(str::to_string))
-        .unwrap_or_default();
-    let mut chapters = Vec::new();
-    let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("chapters"))
-        .map(|rd| {
-            rd.filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| p.is_dir())
-                .collect()
-        })
-        .unwrap_or_default();
-    dirs.sort();
-    let index = parse_file(&root.join("index.snbt"), root, problems);
-    let order: Vec<String> = index
-        .as_ref()
-        .map(|i| {
-            i.list_at("index")
-                .iter()
-                .filter_map(|x| x.as_str().and_then(norm_id))
-                .collect()
-        })
-        .unwrap_or_default();
-    for d in dirs {
-        let cid_raw = d
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_string();
-        let Some(cid) = norm_id(&cid_raw) else {
-            continue;
-        };
-        let ch = parse_file(&d.join("chapter.snbt"), root, problems).unwrap_or_else(Node::compound);
-        let mut files: Vec<PathBuf> = fs::read_dir(&d)
-            .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).collect())
-            .unwrap_or_default();
-        files.sort();
-        let mut quests = Vec::new();
-        for (i, f) in files.iter().enumerate() {
-            let name = f.file_stem().and_then(|n| n.to_str()).unwrap_or_default();
-            if name == "chapter" || f.extension().is_none_or(|e| e != "snbt") {
-                continue;
-            }
-            let Some(qid) = norm_id(name) else { continue };
-            if let Some(q) = parse_file(f, root, problems) {
-                quests.push(legacy_quest(&qid, &q, i as f64));
-            }
-        }
-        let pos = order
-            .iter()
-            .position(|o| *o == cid)
-            .unwrap_or(1000 + chapters.len());
-        chapters.push((
-            pos,
-            obj()
-                .s("id", &cid)
-                .s("file", &rel_of(root, &d))
-                .s("filename", &cid_raw)
-                .s("title", ch.str_at("title").unwrap_or(&cid_raw))
-                .null("shown")
-                .strs(
-                    "subtitle",
-                    &ch.strings_at("description").unwrap_or_default(),
-                )
-                .s("group", "")
-                .v("icon", item_of(ch.get("icon")).unwrap_or_else(json::null))
-                .n("order", pos as f64)
-                .s(
-                    "defaultShape",
-                    ch.str_at("default_quest_shape").unwrap_or(""),
-                )
-                .n("images", 0.0)
-                .v("links", Node::list(vec![]))
-                .v("quests", Node::list(quests))
-                .done(),
-        ));
-    }
-    chapters.sort_by_key(|c| c.0);
-    legacy_book(
-        Format::Legacy112,
-        chapters.into_iter().map(|c| c.1).collect(),
-        problems,
-        &title,
-    )
-}
-
 /// Ранние 1.15–1.16: `quests/chapters/<имя>/chapter.snbt` + `<id квеста>.snbt` (id внутри файла).
 fn folder_116(
     root: &Path,
@@ -1259,7 +1178,7 @@ impl Ctx<'_> {
 }
 
 /// Ставит/убирает ключ: значение по умолчанию — ключа нет (как пишет FTB).
-fn put(n: &mut Node, key: &str, v: Option<Node>) -> bool {
+pub(super) fn put(n: &mut Node, key: &str, v: Option<Node>) -> bool {
     match v {
         Some(v) => n.set(key, v),
         None => n.remove(key).is_some(),
@@ -1267,7 +1186,7 @@ fn put(n: &mut Node, key: &str, v: Option<Node>) -> bool {
 }
 
 /// Поле со значением по умолчанию: совпадает по смыслу — не трогаем; ключа нет и новое = по умолчанию — не добавляем.
-fn field(n: &mut Node, key: &str, new: Node, default: Node) -> bool {
+pub(super) fn field(n: &mut Node, key: &str, new: Node, default: Node) -> bool {
     match n.get(key) {
         Some(cur) if cur.same(&new) => false,
         Some(_) => n.set(key, new),
@@ -1367,11 +1286,11 @@ pub fn valid_item(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b))
 }
 
-fn valid_shape(s: &str) -> bool {
+pub(super) fn valid_shape(s: &str) -> bool {
     s.len() <= 24 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
-fn clean_line(s: &str, max: usize) -> String {
+pub(super) fn clean_line(s: &str, max: usize) -> String {
     s.chars()
         .filter(|c| !c.is_control() || *c == '\n')
         .take(max)
@@ -1565,6 +1484,9 @@ struct Texts {
 impl Book {
     /// Применяет модель интерфейса и возвращает план записи. Ничего не пишет на диск.
     pub fn apply(&mut self, model: &Node) -> Result<Plan, String> {
+        if let Some(o) = &mut self.old {
+            return o.apply(model);
+        }
         if let Some(why) = self.read_only() {
             return Err(why.into());
         }

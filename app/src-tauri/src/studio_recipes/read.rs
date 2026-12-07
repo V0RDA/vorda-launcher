@@ -214,8 +214,8 @@ impl Reader {
     // ------------------------------------------------------------------------------------- рецепты
 
     fn recipe(&mut self, id: &str, o: &Value, src: &Src) {
-        if !self.conditions(o) {
-            return;
+        if !self.conditions(o) || str_of(o, "vorda_studio") == Some("removed") {
+            return; // условия не выполнены или рецепт убран Студией
         }
         let Some(kind) = str_of(o, "type") else { return };
         if kind.ends_with(":conditional") {

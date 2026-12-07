@@ -61,6 +61,7 @@ fn reads_every_format() {
         ("atm11-26", "json5", "split", "modern"),
         ("ob-1.16", "snbt", "inline", "plain"),
         ("sb2-1.12", "legacy112", "inline", "plain"),
+        ("academy-1.12", "legacy112", "inline", "plain"),
     ];
     for (name, format, lang, style) in cases {
         let b = Book::load(&fixture(name)).unwrap();
@@ -82,9 +83,18 @@ fn reads_every_format() {
             }
         }
     }
-    // 1.12 — только чтение, с понятной причиной
-    let m = Book::load(&fixture("sb2-1.12")).unwrap().model("en_us");
-    assert!(m.str_at("readOnly").unwrap().contains("1.12"));
+    // 1.12 — правится; что Студия в ней не правит — списком
+    let m = Book::load(&fixture("academy-1.12")).unwrap().model("en_us");
+    assert!(json::is_null(m.get("readOnly")));
+    assert!(m.list_at("limits").len() >= 3);
+    // главы — по chapters/index.snbt; подзаголовок квеста — `description`, описание — `text`
+    let ids: Vec<&str> = m.list_at("chapters").iter().map(|c| c.str_at("filename").unwrap()).collect();
+    assert_eq!(ids, ["10341042", "7f97d308", "0e7d6240"]);
+    let q = find(&m, "000000000FDD32AB").unwrap();
+    assert_eq!(q.str_at("subtitle"), Some("{academy.minoshroom.desc}"));
+    assert_eq!(q.strings_at("description").unwrap().len(), 3);
+    assert_eq!(q.strings_at("deps").unwrap(), ["0000000048385FA7"]);
+    assert_eq!(q.list_at("tasks")[0].str_at("target"), Some("twilightforest:progress_labyrinth"));
     // тексты 1.21 — из lang/en_us/chapters/pylons.snbt
     let m = Book::load(&fixture("atm10-1.21")).unwrap().model("en_us");
     let pylons = m
@@ -110,7 +120,7 @@ fn reads_every_format() {
 
 #[test]
 fn saving_without_edits_writes_nothing() {
-    for name in ["atm9-1.20", "atm10-1.21", "atm11-26", "ob-1.16"] {
+    for name in ["atm9-1.20", "atm10-1.21", "atm11-26", "ob-1.16", "sb2-1.12", "academy-1.12"] {
         let mut b = Book::load(&fixture(name)).unwrap();
         let m = json::parse(&json::write(&b.model("en_us"))).unwrap();
         let plan = b.apply(&m).unwrap();
@@ -380,16 +390,237 @@ fn refuses_when_files_changed_after_opening() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// ------------------------------------------------------------------ 1.12: папка на главу, файл на квест
+
+const NORMAL: &str = "config/ftbquests/normal";
+
+/// Все файлы папки: путь от неё → байты.
+fn snapshot(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, p: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        for e in fs::read_dir(p).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                out.insert(rel, fs::read(&p).unwrap());
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+/// id Студии (16 hex) → имя файла 1.12 (8 hex, нижний регистр).
+fn code(id: &str) -> String {
+    id[8..].to_ascii_lowercase()
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8(b.to_vec()).unwrap().replace("\r\n", "\n")
+}
+
 #[test]
-fn legacy_books_are_read_only() {
-    let mut b = Book::load(&fixture("sb2-1.12")).unwrap();
-    let m = b.model("en_us");
-    assert!(b.apply(&m).is_err());
-    let q = quests(&m)
-        .into_iter()
-        .find(|q| !q.list_at("tasks").is_empty())
-        .unwrap();
-    assert!(q.list_at("tasks")[0].get("item").is_some());
+fn edits_1_12_quest_files() {
+    let dir = scratch("academy-1.12");
+    let before = snapshot(&dir);
+    let mut b = Book::load(&dir).unwrap();
+    let mut m = b.model("en_us");
+    let (moved, removed, carried);
+    {
+        let mut chs = m.get_mut("chapters").unwrap().items_mut().into_iter();
+        let c0 = chs.next().unwrap();
+        let c1 = chs.next().unwrap();
+        let qs = c1.get_mut("quests").unwrap();
+        assert!(qs.items().len() >= 3);
+        let q = &mut qs.items_mut()[0];
+        moved = q.str_at("id").unwrap().to_string();
+        let x = q.f64_at("x").unwrap();
+        q.set("x", json::num(x + 1.5));
+        removed = qs.items().last().unwrap().str_at("id").unwrap().to_string();
+        carried = qs.items()[1].str_at("id").unwrap().to_string();
+        let carried_node = qs.items()[1].clone();
+        qs.retain(|n| {
+            n.str_at("id") != Some(removed.as_str()) && n.str_at("id") != Some(carried.as_str())
+        });
+        qs.push(new_quest(&moved));
+        c0.get_mut("quests").unwrap().push(carried_node);
+    }
+    let plan = b.apply(&m).unwrap();
+    let names: Vec<&String> = plan.writes.iter().map(|w| &w.0).collect();
+    // сдвинутый, новый, удалённый, перенесённый (старый путь — удалить, новый — записать)
+    assert_eq!(plan.writes.len(), 5, "{names:?}");
+    book::write_plan(&dir, &b.base, &plan).unwrap();
+    let nid = plan.ids.get("new:q").unwrap().clone();
+    assert!(nid.starts_with("00000000"), "id 1.12 — 32 бита: {nid}");
+    let c0 = format!("{NORMAL}/chapters/10341042");
+    let c1 = format!("{NORMAL}/chapters/7f97d308");
+    let after = snapshot(&dir);
+    let [f_moved, f_removed, f_carried] =
+        [&moved, &removed, &carried].map(|id| format!("{c1}/{}.snbt", code(id)));
+    // нетронутое — байт-в-байт
+    for (rel, bytes) in &before {
+        if [&f_moved, &f_removed, &f_carried].contains(&rel) {
+            continue;
+        }
+        assert!(after.get(rel) == Some(bytes), "{rel} изменился");
+    }
+    assert!(!after.contains_key(&f_removed), "удалённый квест — вместе с файлом");
+    assert!(!after.contains_key(&f_carried));
+    assert!(
+        after.get(&format!("{c0}/{}.snbt", code(&carried))) == before.get(&f_carried),
+        "перенесённый квест — тот же файл в папке другой главы"
+    );
+    // у сдвинутого поменялась ровно строка x
+    let (old, new) = (text(&before[&f_moved]), text(&after[&f_moved]));
+    assert_eq!(old.lines().count(), new.lines().count());
+    let diff: Vec<(&str, &str)> = old.lines().zip(new.lines()).filter(|(a, b)| a != b).collect();
+    assert!(diff.len() == 1 && diff[0].1.starts_with("\tx: ") && diff[0].1.ends_with("d,"), "{diff:?}");
+    // новый квест — <id>.snbt в папке главы, как пишет FTB 1.12 (запятые, CRLF как в книге)
+    let raw = &after[&format!("{c1}/{}.snbt", code(&nid))];
+    assert!(String::from_utf8_lossy(raw).contains("\r\n"));
+    let t = text(raw);
+    assert!(
+        t.starts_with("{\n\ttitle: \"Первая кирка\",\n\tx: 3.0d,\n\ty: -2.0d,\n\ttext: [\n\t\t\"Строка 1\",\n\t\t\"Строка «2»\"\n\t],\n"),
+        "{t}"
+    );
+    assert!(t.contains(&format!("\tdependencies: [\n\t\t\"{}\"\n\t],\n", code(&moved))), "{t}");
+    assert!(t.contains("\ttasks: [{\n\t\tuid: \""), "{t}");
+    assert!(
+        t.contains("\t\ttype: \"item\",\n\t\titems: [{\n\t\t\titem: \"minecraft:iron_pickaxe\"\n\t\t}],\n\t\tcount: 2L\n\t},\n\t{\n"),
+        "{t}"
+    );
+    assert!(t.contains("\t\ttype: \"kill\",\n\t\tentity: \"minecraft:zombie\",\n\t\tvalue: 5L\n"), "{t}");
+    assert!(t.contains("\t\ttype: \"item\",\n\t\titem: \"minecraft:diamond\",\n\t\tcount: 3\n"), "{t}");
+    assert!(t.contains("\t\txp: 100\n") && t.contains("\t\tcommand: \"/say привет\"\n"), "{t}");
+    assert!(t.ends_with("\t}]\n}\n"), "{t}");
+    // перечитанная книга
+    let m2 = Book::load(&dir).unwrap().model("en_us");
+    let q = find(&m2, &nid).expect("новый квест в книге");
+    assert_eq!(q.str_at("title"), Some("Первая кирка"));
+    assert_eq!(q.strings_at("description").unwrap(), ["Строка 1", "Строка «2»"]);
+    assert_eq!(q.strings_at("deps").unwrap(), vec![moved.clone()]);
+    let t = q.list_at("tasks");
+    assert_eq!(t[0].get("item").unwrap().str_at("id"), Some("minecraft:iron_pickaxe"));
+    assert_eq!(t[0].i64_at("count"), Some(2));
+    assert_eq!((t[1].str_at("target"), t[1].i64_at("count")), (Some("minecraft:zombie"), Some(5)));
+    let r = q.list_at("rewards");
+    assert_eq!((r[0].get("item").unwrap().str_at("id"), r[0].i64_at("count")), (Some("minecraft:diamond"), Some(3)));
+    assert_eq!(r[1].i64_at("count"), Some(100));
+    assert_eq!(r[2].str_at("command"), Some("/say привет"));
+    assert!(find(&m2, &removed).is_none());
+    assert!(m2.list_at("chapters")[0].list_at("quests").iter().any(|q| q.str_at("id") == Some(carried.as_str())));
+    // после записи — снова «без правок»
+    let mut b3 = Book::load(&dir).unwrap();
+    let m3 = json::parse(&json::write(&b3.model("en_us"))).unwrap();
+    assert!(b3.apply(&m3).unwrap().writes.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chapters_1_12_index_and_folders() {
+    let dir = scratch("academy-1.12");
+    let mut b = Book::load(&dir).unwrap();
+    let mut m = b.model("en_us");
+    let anchor = m.list_at("chapters")[0].list_at("quests")[0].str_at("id").unwrap().to_string();
+    {
+        let chs = m.get_mut("chapters").unwrap();
+        chs.retain(|c| c.str_at("filename") != Some("0e7d6240"));
+        chs.reorder(&[1, 0]);
+        let mut ch = json::parse(r#"{"id":"new:c","filename":"","title":"Начало пути","subtitle":["Подзаголовок"],"group":"","icon":{"id":"minecraft:oak_log","count":1},"order":99,"defaultShape":"","quests":[]}"#).unwrap();
+        ch.get_mut("quests").unwrap().push(new_quest(&anchor));
+        chs.push(ch);
+    }
+    let plan = b.apply(&m).unwrap();
+    book::write_plan(&dir, &b.base, &plan).unwrap();
+    let (cid, qid) = (plan.ids["new:c"].clone(), plan.ids["new:q"].clone());
+    let root = dir.join(NORMAL);
+    assert_eq!(
+        text(&fs::read(root.join("chapters/index.snbt")).unwrap()),
+        format!("{{\n\tindex: [\n\t\t\"7f97d308\",\n\t\t\"10341042\",\n\t\t\"{}\"\n\t]\n}}\n", code(&cid))
+    );
+    assert_eq!(
+        text(&fs::read(root.join(format!("chapters/{}/chapter.snbt", code(&cid)))).unwrap()),
+        "{\n\ttitle: \"Начало пути\",\n\ticon: \"minecraft:oak_log\",\n\tdescription: [\n\t\t\"Подзаголовок\"\n\t],\n\talways_invisible: false,\n\tgroup: 0,\n\tdefault_quest_shape: \"\"\n}\n"
+    );
+    assert!(root.join(format!("chapters/{}/{}.snbt", code(&cid), code(&qid))).is_file());
+    // удалённая глава — без chapter.snbt и квестов (пустую папку убирает склейка)
+    assert_eq!(fs::read_dir(root.join("chapters/0e7d6240")).map(|d| d.count()).unwrap_or(0), 0);
+    let m2 = Book::load(&dir).unwrap().model("en_us");
+    let names: Vec<&str> = m2.list_at("chapters").iter().map(|c| c.str_at("filename").unwrap()).collect();
+    assert_eq!(names, ["7f97d308", "10341042", code(&cid).as_str()]);
+    let c = m2.list_at("chapters")[2];
+    assert_eq!(c.str_at("title"), Some("Начало пути"));
+    assert_eq!(c.strings_at("subtitle").unwrap(), ["Подзаголовок"]);
+    assert_eq!(c.list_at("quests")[0].strings_at("deps").unwrap(), vec![anchor]);
+    let mut b3 = Book::load(&dir).unwrap();
+    let m3 = json::parse(&json::write(&b3.model("en_us"))).unwrap();
+    assert!(b3.apply(&m3).unwrap().writes.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn edits_1_12_task_fields_in_place() {
+    let dir = scratch("academy-1.12");
+    let mut b = Book::load(&dir).unwrap();
+    let mut m = b.model("en_us");
+    // задача «измерение»: в 1.12 это номер; предмет задачи с NBT — меняется только первый элемент `items`
+    let mut dim_quest = String::new();
+    for c in m.get_mut("chapters").unwrap().items_mut() {
+        for q in c.get_mut("quests").unwrap().items_mut() {
+            let id = q.str_at("id").unwrap().to_string();
+            if let Some(tasks) = q.get_mut("tasks") {
+                for t in tasks.items_mut() {
+                    if t.str_at("type") == Some("dimension") {
+                        t.set("target", Node::str("minecraft:the_nether"));
+                        dim_quest = id.clone();
+                    }
+                }
+            }
+        }
+    }
+    assert!(!dim_quest.is_empty(), "в выдержке есть задача «измерение»");
+    let plan = b.apply(&m).unwrap();
+    assert_eq!(plan.writes.len(), 1);
+    let t = text(plan.writes[0].1.as_deref().unwrap().as_bytes());
+    assert!(t.contains("\t\tdim: -1"), "{t}");
+    book::write_plan(&dir, &b.base, &plan).unwrap();
+    let m2 = Book::load(&dir).unwrap().model("en_us");
+    let task = find(&m2, &dim_quest).unwrap().list_at("tasks").into_iter().find(|t| t.str_at("type") == Some("dimension")).unwrap();
+    assert_eq!(task.str_at("target"), Some("minecraft:the_nether"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_1_12_refuses_what_it_cannot_write() {
+    let dir = scratch("academy-1.12");
+    let base = Book::load(&dir).unwrap().model("en_us");
+    let with = |key: &str, node: &str| {
+        let mut m = base.clone();
+        {
+            let mut chs = m.get_mut("chapters").unwrap().items_mut();
+            let mut qs = chs[0].get_mut("quests").unwrap().items_mut();
+            let q = &mut qs[0];
+            if q.get(key).is_none() {
+                q.set(key, Node::list(vec![]));
+            }
+            q.get_mut(key).unwrap().push(json::parse(node).unwrap());
+        }
+        Book::load(&dir).unwrap().apply(&m).err().unwrap_or_default()
+    };
+    // таблицы наград 1.12 — только в игре; задач «структура» в 1.12 нет
+    assert!(with("rewards", r#"{"id":"new:r","type":"random","table":"x"}"#).contains("в игре"));
+    assert!(with("tasks", r#"{"id":"new:t","type":"structure","target":"minecraft:village"}"#).contains("1.12"));
+    // id не из 8 hex — отказ, а не порча книги
+    assert!(with("tasks", r#"{"id":"0123456789ABCDEF","type":"checkmark"}"#).contains("1.12"));
+    // файл поменялся после открытия (FTB Quests сохранил книгу в игре)
+    let p = dir.join(NORMAL).join("chapters/10341042/0fdd32ab.snbt");
+    let t = fs::read_to_string(&p).unwrap();
+    fs::write(&p, t.replace("x: 6.0d", "x: 7.0d")).unwrap();
+    let e = Book::load(&dir).unwrap().apply(&base).err().unwrap();
+    assert!(e.contains("изменился после открытия"), "{e}");
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -431,7 +662,7 @@ fn real_books_from_env() {
             dir.display(),
             json::write(m.get("problems").unwrap())
         );
-        if format == book::Format::Snbt || format == book::Format::Json5 {
+        if format != book::Format::Folder116 {
             let back = json::parse(&json::write(&m)).unwrap();
             assert!(
                 b.apply(&back).unwrap().writes.is_empty(),

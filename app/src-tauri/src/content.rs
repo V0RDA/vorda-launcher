@@ -421,7 +421,11 @@ fn verify_entries(on: &[&Entry], info: &PackInfo) -> Vec<Issue> {
             .map(|e| {
                 let mut e = (*e).clone();
                 if e.meta.fml_library {
-                    e.meta = Meta::default();
+                    // Свои требования библиотеки FML не читает, но вложенные jar (jarjar) грузит: Kotlin for Forge —
+                    // LIBRARY, а сам мод kotlinforforge лежит внутри (kffmod). Поэтому что jar даёт (id, версии) —
+                    // оставляем, а требования, несовместимости и версии загрузчика/игры — убираем.
+                    let m = std::mem::take(&mut e.meta);
+                    e.meta = Meta { ids: m.ids, name: m.name, version: m.version, loaders: m.loaders, provides: m.provides, versions: m.versions, by_loader: m.by_loader, ..Meta::default() };
                 }
                 e
             })
@@ -2137,10 +2141,14 @@ pub(crate) mod tests {
         let hit = issues.iter().find(|i| i.kind == "known-conflict").expect("Create 6 + Sodium 0.5 — несовместимы");
         assert_eq!(hit.severity, "fatal");
         assert!(hit.detail.contains("Sodium 0.5.11"), "{}", hit.detail);
-        write(d, "mods/sodium.jar", &fabric_jar("sodium", "Sodium", "0.6.13+mc1.20.1", &[], ""));
+        // Новое имя файла: кэш разбора jar ключуется путём, размером и временем, а версии 0.5.11/0.6.13 одной длины.
+        fs::remove_file(d.join("mods/sodium.jar")).unwrap();
+        write(d, "mods/sodium-06.jar", &fabric_jar("sodium", "Sodium", "0.6.13+mc1.20.1", &[], ""));
         assert!(!verify(d, &info("1.20.1", "fabric", "0.16.10", 17)).unwrap().iter().any(|i| i.kind == "known-conflict"), "Sodium 0.6 — можно");
-        write(d, "mods/create.jar", &fabric_jar("create", "Create", "0.5.1-j-build.1631+mc1.20.1", &[], ""));
-        write(d, "mods/sodium.jar", &fabric_jar("sodium", "Sodium", "0.5.11+mc1.20.1", &[], ""));
+        fs::remove_file(d.join("mods/create.jar")).unwrap();
+        fs::remove_file(d.join("mods/sodium-06.jar")).unwrap();
+        write(d, "mods/create-05.jar", &fabric_jar("create", "Create", "0.5.1-j-build.1631+mc1.20.1", &[], ""));
+        write(d, "mods/sodium-05.jar", &fabric_jar("sodium", "Sodium", "0.5.11+mc1.20.1", &[], ""));
         assert!(!verify(d, &info("1.20.1", "fabric", "0.16.10", 17)).unwrap().iter().any(|i| i.kind == "known-conflict"), "старый Create 0.5 с Sodium 0.5 — можно");
     }
 

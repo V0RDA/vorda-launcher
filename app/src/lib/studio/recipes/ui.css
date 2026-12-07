@@ -60,4 +60,6 @@
 }
 .rcp input[type='number'].input {
   font-variant-numeric: tabular-nums;
+  height: 34px;
+  padding: 0 4px 0 8px;
 }

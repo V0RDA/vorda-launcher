@@ -4,6 +4,7 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { onMount } from 'svelte';
   import { api } from './api';
+  import { toBody } from './toBody';
   import ItemIcon from './ItemIcon.svelte';
   import { questName } from './logic';
   import type { Chapter, DraftOptions, ModInfo } from './types';
@@ -37,7 +38,7 @@
   const steps = $derived(result ? new Set(result.quests.map((q) => q.x)).size : 0);
 </script>
 
-<div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && onclose()} role="presentation">
+<div class="scrim" use:toBody onpointerdown={(e) => e.target === e.currentTarget && onclose()} role="presentation">
   <div class="dlg panel" role="dialog" aria-modal="true" aria-labelledby="dr-h">
     <header>
       <h3 id="dr-h" class="disp">Черновик главы по моду</h3>
@@ -67,8 +68,7 @@
           <button class:on={!o.russian} onclick={() => (o.russian = false)}>English</button>
         </div>
         <p class="small muted note">
-          Квест — предмет мода, связь — «из чего делается» по рецептам этой сборки. Названия квестов берутся из предметов, в описании —
-          для чего предмет нужен дальше. Тексты потом правишь сам.
+          Квест — предмет мода, связь — «из чего делается» по рецептам этой сборки. Тексты потом правишь сам.
         </p>
         <button class="btn primary fx" disabled={busy || !o.namespace} onclick={build}><Icon name="wand" size={16} />{busy ? 'Читаю рецепты…' : result ? 'Пересобрать' : 'Собрать'}</button>
       </aside>
@@ -111,7 +111,7 @@
   }
   .dlg {
     width: min(1000px, calc(100vw - 48px));
-    height: min(620px, calc(100vh - 80px));
+    height: min(640px, calc(100vh - 64px));
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
     padding: 0;
@@ -140,8 +140,10 @@
     display: grid;
     align-content: start;
     gap: 8px;
-    padding: 16px 20px;
+    padding: 14px 20px;
     border-right: 1px solid var(--line);
+    min-height: 0;
+    overflow-y: auto;
   }
   .seg {
     display: grid;

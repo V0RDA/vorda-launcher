@@ -93,4 +93,15 @@ describe('вид сверху из VMUW', () => {
     expect(play.status).toBe('update');
     expect((await api.play('x', 'keep')).status).toBe('ready');
   });
+
+  it('книги в «Мире» нет, блоки модов без мода — предупреждение', async () => {
+    const api = createMock();
+    const s = await api.get();
+    expect(s.config && 'book' in s.config).toBe(false);
+    expect('book' in DEFAULT_CONFIG).toBe(false);
+    const p = await api.pick('x', 'ai', '', 'mill.zip', null);
+    expect(p.warnings.join()).toMatch(/tallcrops.*воздухом/);
+    const r = await api.save('x', { ...s.config!, source: p.source });
+    expect(r.warnings.join()).toMatch(/воздухом/);
+  });
 });

@@ -1,6 +1,7 @@
 <!-- Студия → «Мир и спавн» (docs/handoff/studio-world.md, концепт docs/concepts-07-12/studio-world.html, вариант A).
      Карта сборки: свой мир, постройка из Музея, файл .nbt/.schem/.litematic или результат ИИ-строителя. Где стоит
-     постройка, где и куда глядя появляется игрок, правила мира, набор и книга; «Играть» — сразу в этот мир. -->
+     постройка, где и куда глядя появляется игрок, правила мира, стартовый набор; «Играть» — сразу в этот мир.
+     Стартовая книга — одна на сборку, в «Проверке и выпуске». -->
 <script lang="ts">
   import Icon from '$lib/icons/Icon.svelte';
   import { app } from '$lib/state/app.svelte';
@@ -42,7 +43,6 @@
     return { x: cfg.place[0], z: cfg.place[2], w, l };
   });
   const issues = $derived(st ? problems(cfg, { supportsStructure: st.supportsStructure, supportsSurface: st.supportsSurface, mc: st.mc }) : []);
-  const bookText = $derived((cfg.book?.pages ?? []).join('\n---\n'));
 
   async function load() {
     busy = 'load';
@@ -216,12 +216,10 @@
     else next[key] = v;
     cfg.rules = next;
   }
-  function setBook(text: string) {
-    const pages = text.split(/\n-{3,}\n/).map((p) => p.trim()).filter(Boolean);
-    cfg.book = pages.length || cfg.book?.title ? { title: cfg.book?.title ?? '', author: cfg.book?.author ?? '', pages } : null;
-  }
   const num = (v: string, d: number) => (Number.isFinite(Number(v)) && v.trim() !== '' ? Math.round(Number(v)) : d);
   const sizeText = (s: [number, number, number]) => `${s[0]} × ${s[1]} × ${s[2]}`;
+  // Блоки модов, которых нет в сборке, и прочее, что игрок увидит сломанным, — жёлтым
+  const isWarn = (n: string) => /воздух|пропасть/.test(n);
   const KINDS: Record<string, string> = { world: 'Свой мир', museum: 'Музей', file: 'Файл', ai: 'ИИ-строитель' };
 </script>
 
@@ -436,16 +434,7 @@
           {:else}
             <p class="muted tiny">Пусто — игрок начнёт с пустыми руками.</p>
           {/each}
-        </section>
-
-        <section class="card">
-          <span class="lbl">Книга в начале</span>
-          <div class="row two">
-            <input class="input sm" placeholder="Название" maxlength="32" value={cfg.book?.title ?? ''} oninput={(e) => (cfg.book = { title: e.currentTarget.value, author: cfg.book?.author ?? '', pages: cfg.book?.pages ?? [] })} />
-            <input class="input sm" placeholder="Автор" maxlength="64" value={cfg.book?.author ?? ''} oninput={(e) => (cfg.book = { title: cfg.book?.title ?? '', author: e.currentTarget.value, pages: cfg.book?.pages ?? [] })} />
-          </div>
-          <textarea class="input ta" rows="4" placeholder={'Текст первой страницы\n---\nВторая страница'} value={bookText} onchange={(e) => setBook(e.currentTarget.value)}></textarea>
-          <p class="muted tiny">Страницы разделяй строкой «---». Книга этого мира; общая книга сборки — в «Проверке и выпуске».</p>
+          <p class="muted tiny">Стартовая книга — одна на всю сборку, её пишут в «Проверке и выпуске».</p>
         </section>
 
         <label class="tg card"><input type="checkbox" bind:checked={cfg.autostart} /><span>«Играть» в карточке — сразу в этот мир <small>иначе мир появится в списке миров</small></span></label>
@@ -453,12 +442,13 @@
       </aside>
     </div>
 
-    {#each notes as n (n)}<p class="note"><Icon name="info" size={14} />{n}</p>{/each}
+    {#each notes as n (n)}<p class="note" class:warn={isWarn(n)}><Icon name={isWarn(n) ? 'alert' : 'info'} size={14} />{n}</p>{/each}
     {#if report}
       <div class="note ok">
         <Icon name="check" size={14} />
-        <span>Сохранено: версия карты {report.config.version}, стартовый мир {mb(report.templateBytes)}{report.parts ? `, частей постройки: ${report.parts}` : ''}. {report.changed.join(' · ')}{report.warnings.length ? ` ${report.warnings.join(' ')}` : ''}</span>
+        <span>Сохранено: версия карты {report.config.version}, стартовый мир {mb(report.templateBytes)}{report.parts ? `, частей постройки: ${report.parts}` : ''}. {report.changed.join(' · ')}</span>
       </div>
+      {#each report.warnings.filter((w) => !notes.includes(w)) as w (w)}<p class="note warn"><Icon name="alert" size={14} />{w}</p>{/each}
     {/if}
     {#if error}<div class="err" role="alert"><Icon name="alert" size={16} />{error}</div>{/if}
 
@@ -734,12 +724,6 @@
     padding: 0 10px;
     font-size: 13px;
   }
-  .ta {
-    height: auto;
-    padding: 8px 10px;
-    font-size: 13px;
-    resize: vertical;
-  }
   .kit {
     display: flex;
     gap: 6px;
@@ -763,6 +747,9 @@
   }
   .note.ok {
     color: var(--ok);
+  }
+  .note.warn {
+    color: var(--warn);
   }
   .err {
     display: flex;

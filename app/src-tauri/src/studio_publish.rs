@@ -367,6 +367,30 @@ pub fn trial_finish(dir: &Path, since_ms: u64) -> Res<Trial> {
 // Меню: файлы автора
 // ---------------------------------------------------------------------------------------------
 
+/// Base64 для превью картинок в интерфейсе (data: URL).
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+/// Превью «Глазами игрока»: стороны панорамы 0–3 (кольцо вокруг игрока) и логотип как data: URL.
+/// Картинки больше 3 МБ не шлём — интерфейс покажет заглушку.
+pub fn menu_preview(dir: &Path) -> Value {
+    const LIMIT: u64 = 3 * 1024 * 1024;
+    let m = menu_dir(dir);
+    let url = |n: &str| util::read_limited(&m.join(n), LIMIT).ok().flatten().filter(|b| first_run::is_png(b)).map(|b| format!("data:image/png;base64,{}", base64_encode(&b)));
+    let ring: Vec<Option<String>> = (0..4).map(|i| url(&format!("panorama_{i}.png"))).collect();
+    json!({ "panorama": ring, "logo": url("logo.png") })
+}
+
 /// Стандартный base64 (интерфейс читает файл в браузере и присылает байты: путь к файлу WebView не отдаёт).
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let val = |c: u8| -> Option<u32> {
@@ -450,7 +474,12 @@ pub fn studio_extra(dir: &Path, state: &State, inv: &Inventory, minecraft: &str,
         extra.push((format!("resourcepacks/{}", first_run::MENU_PACK), first_run::menu_pack(&files, minecraft, name)?));
     }
     if status.ships.iter().any(|p| p == "options.txt") {
-        let author = crate::packtools::read_options(dir);
+        let mut author = crate::packtools::read_options(dir);
+        // Ресурспаки автора, которых нет в выпуске (личный пак перевода и т. п.), игроку не прописываем
+        first_run::keep_shipped_packs(&mut author, |name| {
+            let p = format!("resourcepacks/{name}");
+            inv.files.iter().any(|f| f.path == p || f.path.starts_with(&format!("{p}/")))
+        });
         extra.push(("options.txt".into(), first_run::options_txt(fr, &author, minecraft, menu_pack_on).into_bytes()));
     }
     if !fr.servers.is_empty() {
@@ -770,6 +799,11 @@ mod tests {
         assert_eq!(base64_decode("TWFu").as_deref(), Some(&b"Man"[..]));
         assert_eq!(base64_decode("TWE=").as_deref(), Some(&b"Ma"[..]));
         assert!(base64_decode("T!==").is_none());
+        assert_eq!(base64_encode(b"Man"), "TWFu");
+        assert_eq!(base64_encode(b"Ma"), "TWE=");
+        assert_eq!(base64_encode(b"OggS"), "T2dnUw==");
+        let bytes: Vec<u8> = (0..=255).collect();
+        assert_eq!(base64_decode(&base64_encode(&bytes)), Some(bytes));
         let dir = pack();
         assert!(set_menu_file(dir.path(), "music", b"OggS....").is_ok());
         assert!(set_menu_file(dir.path(), "music", b"ID3....").is_err(), "mp3 — нет");

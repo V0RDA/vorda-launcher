@@ -405,8 +405,8 @@ function ore(id: string, blocks: string[], perChunk: number, minY: number, maxY:
 }
 
 const ORES: Ore[] = [
-  ore('minecraft:ore_diamond', ['minecraft:diamond_ore'], 7, -144, 16, 4),
-  ore('minecraft:ore_iron_upper', ['minecraft:iron_ore'], 90, 80, 384, 9),
+  ore('minecraft:ore_diamond', ['minecraft:diamond_ore'], 7, -64, 16, 4),
+  ore('minecraft:ore_iron_upper', ['minecraft:iron_ore'], 90, 80, 319, 9),
   ore('minecraft:ore_iron_middle', ['minecraft:iron_ore'], 10, -24, 56, 9),
   ore('minecraft:ore_copper', ['minecraft:copper_ore'], 16, -16, 112, 10),
   ore('create:zinc_ore', ['create:zinc_ore'], 8, -63, 70, 12),
@@ -528,7 +528,7 @@ function plannedFiles(s: Spec, target: string): PlannedFile[] {
     for (const r of s.recipes) files.push({ path: `${root}/vorda_studio/recipes/${r.name}.json`, status: 'new', bytes: 310, preview: JSON.stringify({ type: `minecraft:${r.kind === 'shaped' ? 'crafting_shaped' : r.kind}`, result: { item: r.result, count: r.count } }, null, 2) });
     for (const id of s.removed) {
       const [ns, p] = id.split(':');
-      files.push({ path: `${root}/${ns}/recipes/${p}.json`, status: 'new', bytes: 96, preview: '{\n  "type": "vorda_studio:removed",\n  "conditions": [{ "type": "forge:false" }]\n}' });
+      files.push({ path: `${root}/${ns}/recipes/${p}.json`, status: 'new', bytes: 210, preview: '{\n  "type": "minecraft:crafting_shapeless",\n  "ingredients": [{ "item": "minecraft:barrier" }],\n  "result": { "item": "minecraft:barrier" },\n  "vorda_studio": "removed",\n  "category": "misc",\n  "conditions": [{ "type": "forge:false" }]\n}' });
     }
   }
   for (const l of s.loot) {

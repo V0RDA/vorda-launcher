@@ -20,12 +20,6 @@ export interface KitItem {
   count: number;
 }
 
-export interface Book {
-  title: string;
-  author: string;
-  pages: string[];
-}
-
 export interface WorldConfig {
   version: number;
   mode: Mode;
@@ -50,8 +44,8 @@ export interface WorldConfig {
   cheats: boolean;
   dayTime: number;
   rules: Record<string, boolean | number>;
+  /** Стартовой книги здесь нет: она одна на сборку, в «Проверке и выпуске». */
   kit: KitItem[];
-  book: Book | null;
   autostart: boolean;
 }
 
@@ -146,7 +140,6 @@ export const DEFAULT_CONFIG: WorldConfig = {
   dayTime: 1000,
   rules: {},
   kit: [],
-  book: null,
   autostart: true,
 };
 

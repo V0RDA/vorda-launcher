@@ -1,12 +1,13 @@
 <script lang="ts">
-  // Выпуск: заявка в каталог VORDA (модерация командой), файлы для Modrinth и CurseForge (ссылками, без чужих jar),
-  // черновик страницы проекта.
+  // Выпуск: файлы для Modrinth и CurseForge (ссылками, без чужих jar), черновик страницы проекта.
+  // Заявка в каталог VORDA — этап 2, только с флагом VITE_VORDA_STUDIO_CATALOG (flag.ts, CatalogCard.svelte).
   import { untrack } from 'svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api } from './api';
   import type { Overview, PageDraft, Plan, Target } from './types';
   import { bytes, foundText, licenseText, planGroups } from './logic';
+  import { loadCatalogCard } from './flag';
 
   let { slug, o, locked }: { slug: string; o: Overview; locked: boolean } = $props();
 
@@ -75,16 +76,9 @@
 <div class="stack">
   {#if locked}<p class="err">Сначала исправь ошибки проверки — сборка у игроков не запустится.</p>{/if}
 
-  <section class="card">
-    <div class="hd"><h4>Каталог VORDA</h4><span class="grow"></span><span class="tag gold">с модерацией</span></div>
-    <div class="pad stack">
-      <p class="small muted">Лаунчер соберёт заявку: файл сборки (моды — ссылками на Modrinth), описание, скриншоты, итоги проверок. Команда проверит сборку на стенде и добавит в каталог — тогда появится значок «Проверено VORDA». Отправка с сайта пока не подключена: заявка сохраняется папкой, её передаёшь команде.</p>
-      <div class="row">
-        <button class="btn primary" disabled={locked || busy !== null} onclick={() => run('sub', () => api.submission(slug), 'Заявка собрана')}><Icon name="send" size={15} />{busy === 'sub' ? 'Собираю…' : 'Собрать заявку'}</button>
-        <button class="btn sm ghost" onclick={() => api.openOut(slug)}><Icon name="folder" size={14} />Папка выпуска</button>
-      </div>
-    </div>
-  </section>
+  {#if loadCatalogCard}
+    {#await loadCatalogCard() then m}<m.default {slug} {locked} />{/await}
+  {/if}
 
   <section class="card">
     <div class="hd">
@@ -94,7 +88,7 @@
         <button aria-pressed={target === 'curseforge'} onclick={() => check('curseforge')}>CurseForge .zip</button>
       </div>
     </div>
-    <p class="pad small muted">Чужие моды в архив не кладём: в файле — ссылки на них, игрок скачает их с площадки. Внутрь идут конфиги, твои моды и моды, лицензия которых разрешает раздавать.</p>
+    <p class="pad small muted">Чужие моды в архив не кладём: в файле — ссылки на них, игрок скачает их с площадки. Внутрь идут конфиги, твои моды и моды, лицензия которых разрешает раздавать. Пак из «Перевода» и другие паки с пометкой «только для себя» не попадают даже в личную копию.</p>
     {#if !plan}
       <div class="pad"><button class="btn sm" disabled={planBusy} onclick={() => check(target)}><Icon name="shield" size={14} />{planBusy ? 'Ищу каждый мод на площадках…' : 'Проверить права и ссылки'}</button></div>
     {:else}
@@ -119,6 +113,7 @@
       <div class="pad row">
         <button class="btn primary" disabled={locked || plan.blocked > 0 || busy !== null} onclick={() => save(false)}><Icon name="download" size={15} />{busy === 'export' ? 'Сохраняю…' : `Сохранить ${target === 'modrinth' ? '.mrpack' : '.zip'}`}</button>
         <button class="btn sm ghost" disabled={busy !== null} onclick={() => save(true)} title="Всё внутри, включая чужие jar. Только для себя.">{busy === 'personal' ? 'Сохраняю…' : 'Личная копия'}</button>
+        <button class="btn sm ghost" onclick={() => api.openOut(slug)}><Icon name="folder" size={14} />Папка выпуска</button>
         {#if plan.blocked}<span class="small muted">Пока есть «мешают», выложить файл нельзя: убери эти моды, замени или получи разрешение автора.</span>{/if}
       </div>
     {/if}

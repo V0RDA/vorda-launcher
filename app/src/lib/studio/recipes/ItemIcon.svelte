@@ -9,7 +9,7 @@
   const letter = $derived((c.name(id).replace(/^любой\s+/, '').split(/[:/]/).pop() ?? '?').charAt(0).toUpperCase());
 </script>
 
-<span class="item" class:tag style:--sz="{size}px" title={title || c.name(id)}>
+<span class="item" class:istag={tag} style:--sz="{size}px" title={title || c.name(id)}>
   {#if src}
     <img {src} alt="" draggable="false" />
   {:else}

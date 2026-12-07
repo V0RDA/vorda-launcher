@@ -114,6 +114,8 @@ function islandWorld(): WorldPreview {
   });
 }
 
+const MOD_WARN = 'В постройке блоки мода tallcrops — в сборке его нет, игра заменит их воздухом.';
+
 export function createMock() {
   const worlds: SaveInfo[] = [
     { folder: 'Остров', name: 'Остров', bytes: 84e6, studio: false },
@@ -139,7 +141,6 @@ export function createMock() {
       { id: 'minecraft:bread', count: 8 },
       { id: 'minecraft:compass', count: 1 },
     ],
-    book: { title: 'Дневник мельника', author: 'Автор', pages: ['Мельник не выходил из башни третью ночь.', 'Если слышишь скрип крыльев — не оборачивайся.'] },
   };
   let played = { folder: 'melnitsa-v-tumane', version: 2, exists: true };
   let cache: { mill?: WorldPreview; island?: WorldPreview } = {};
@@ -148,13 +149,13 @@ export function createMock() {
       await wait(120);
       return { config, mc: '1.21.1', loader: 'fabric', supportsStructure: true, supportsSurface: true, supportsRules: true, worlds, museum, templateBytes: config ? 1_420_000 : null, played, canUndo: true };
     },
-    async pick(_slug: string, kind: string, reference: string, name: string): Promise<Picked> {
+    async pick(_slug: string, kind: string, reference: string, name: string, _data: string | null = null): Promise<Picked> {
       await wait(400);
       if (kind === 'world') return { source: { kind: 'world', reference, title: worlds.find((w) => w.folder === reference)?.name ?? reference, size: [0, 0, 0], blocks: 0 }, mode: 'template', place: [0, 64, 0], spawn: [2, 33, -6], yaw: 180, parts: 0, warnings: [] };
       const m = museum.find((b) => b.id === reference);
       const size: [number, number, number] = m?.size ?? [96, 40, 96];
       const title = m?.title ?? (name.replace(/\.[^.]+$/, '') || 'Постройка');
-      return { source: { kind: kind as Picked['source']['kind'], reference: reference || name, title, size, blocks: m?.blocks ?? 112_400 }, mode: 'structure', place: [-(size[0] >> 1), 64, -(size[2] >> 1)], spawn: [0, 64, (size[2] >> 1) + 3], yaw: 180, parts: Math.ceil(size[0] / 48) * Math.ceil(size[1] / 48) * Math.ceil(size[2] / 48), warnings: [] };
+      return { source: { kind: kind as Picked['source']['kind'], reference: reference || name, title, size, blocks: m?.blocks ?? 112_400 }, mode: 'structure', place: [-(size[0] >> 1), 64, -(size[2] >> 1)], spawn: [0, 64, (size[2] >> 1) + 3], yaw: 180, parts: Math.ceil(size[0] / 48) * Math.ceil(size[1] / 48) * Math.ceil(size[2] / 48), warnings: kind === 'ai' ? [MOD_WARN] : [] };
     },
     async preview(_slug: string, kind: string, _world: string | null, rotation: number) {
       await wait(200);
@@ -173,7 +174,7 @@ export function createMock() {
         config,
         templateBytes: cfg.mode === 'template' ? 61_300_000 : 1_420_000,
         parts: cfg.mode === 'template' ? 0 : 8,
-        warnings: [],
+        warnings: cfg.mode === 'structure' && cfg.source.kind === 'ai' ? [MOD_WARN] : [],
         snapshotId: 'pack-1765100000000',
         changed: [`vorda-studio/world/config.json — настройки мира, версия карты ${config.version}`, `vorda-studio/world/template.zip — стартовый мир`],
       };
