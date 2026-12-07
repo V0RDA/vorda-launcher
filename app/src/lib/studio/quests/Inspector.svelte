@@ -118,7 +118,7 @@
       <div class="it" class:bad={!!t.item && missing(t.item.id)}>
         {#if t.type === 'item' && t.item}
           <button class="ic fx" disabled={readOnly} onclick={() => pick('Предмет для задачи', { id: t.item!.id, count: t.count }, (it) => ((t.item = { id: it.id, count: 1 }), (t.count = it.count)), true, true)}><ItemIcon {slug} id={t.item.id} size={22} missing={missing(t.item.id)} /></button>
-          <div class="grow"><b>{TASK_NAMES.item}</b><small>{itemName(t.item.id)}{missing(t.item.id) ? ` · мода «${ns(t.item.id)}» нет` : ''}{t.item.nbt ? ' · с NBT' : ''}</small></div>
+          <div class="grow"><b>{TASK_NAMES.item}</b><small>{itemName(t.item.id)}{missing(t.item.id) ? ` · мода «${ns(t.item.id)}» нет` : ''}{t.item.nbt ? ' · с NBT' : ''}{t.more ? ` · и ещё ${t.more} (их Студия не меняет)` : ''}</small></div>
           <input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={t.count} title="Сколько" />
         {:else if t.known === false}
           <span class="ic"><Icon name="puzzle" size={16} /></span>
@@ -167,6 +167,9 @@
               {#if !book.tables.some((tb) => tb.id === r.table)}<option value={r.table}>{r.table || 'нет таблиц в книге'}</option>{/if}
             </select>
           </div>
+        {:else if r.note}
+          <span class="ic"><Icon name="chest" size={16} /></span>
+          <div class="grow"><b>{REWARD_NAMES[r.type] ?? prettyId(r.type)}</b><small>{r.note}</small></div>
         {:else}
           <span class="ic"><Icon name="puzzle" size={16} /></span>
           <div class="grow"><b>{prettyId(r.type)}</b><small>награда другого мода — сохранится как есть</small></div>

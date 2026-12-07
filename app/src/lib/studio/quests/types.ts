@@ -23,6 +23,8 @@ export interface Task {
   criterion?: string;
   consume?: boolean;
   title: string;
+  /** 1.12: ещё столько предметов в задаче — Студия меняет только первый */
+  more?: number;
 }
 
 export interface Reward {
@@ -36,6 +38,8 @@ export interface Reward {
   /** id лут-таблицы (hex) для random | loot | choice | all_table */
   table: string;
   title: string;
+  /** Пояснение, почему награда не правится (таблицы наград 1.12) */
+  note?: string;
 }
 
 export interface Quest {
@@ -98,7 +102,7 @@ export interface Table {
 }
 
 export interface Book {
-  /** legacy_112 | folder_116 | snbt | json5 */
+  /** legacy112 | folder116 | snbt | json5 */
   format: string;
   /** Почему править нельзя (старые форматы) — или null */
   readOnly: string | null;
@@ -114,6 +118,8 @@ export interface Book {
   tables: Table[];
   revs: Record<string, string>;
   problems: { file: string; error: string }[];
+  /** Что в этом формате Студия не правит (1.12) — показывается автору */
+  limits?: string[];
 }
 
 // ---------- достижения ----------

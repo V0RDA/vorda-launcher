@@ -769,7 +769,6 @@ fn apply_quest(q: &mut Node, m: &Node, cx: &mut Cx, fresh: bool, id: &str) -> Re
         .map(|l| clean_line(l, 4000))
         .take(200)
         .collect();
-    let text = trim_tail(text);
     if q.strings_at("text").unwrap_or_default() != text {
         put(
             q,
@@ -826,14 +825,6 @@ fn apply_quest(q: &mut Node, m: &Node, cx: &mut Cx, fresh: bool, id: &str) -> Re
         }
     }
     Ok(())
-}
-
-/// Пустые строки в конце описания (последний перенос в поле) не пишем.
-fn trim_tail(mut v: Vec<String>) -> Vec<String> {
-    while v.last().is_some_and(|l| l.trim().is_empty()) {
-        v.pop();
-    }
-    v
 }
 
 /// Порядок ключей, как их пишет FTB 1.12 (`writeData`), — для новых записей.

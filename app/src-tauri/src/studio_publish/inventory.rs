@@ -21,6 +21,9 @@ pub const SHIP_ROOTS: &[&str] = &[
     "openloader",
     "datapacks",
     "patchouli_books",
+    // Студия: карта автора («Мир и спавн», studio_world.rs: config.json, source.vsw, template.zip) — без неё
+    // «Играть сразу в мир автора» у игрока не работает. Свой мир игрока (`saves`, `.vorda/studio-world.json`) не идёт.
+    "vorda-studio",
 ];
 /// Предел одного файла оверрайдов и всех вместе (защита от случайно попавших архивов миров).
 pub const FILE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -419,7 +422,7 @@ mod tests {
     #[test]
     fn take_collects_ship_roots_only() {
         let dir = tempfile::tempdir().unwrap();
-        for (p, body) in [("config/a.toml", "x=1"), ("kubejs/server_scripts/s.js", "//"), ("saves/w/level.dat", "nbt"), ("logs/latest.log", "log"), ("config/old.toml.bak", "x")] {
+        for (p, body) in [("config/a.toml", "x=1"), ("kubejs/server_scripts/s.js", "//"), ("saves/w/level.dat", "nbt"), ("logs/latest.log", "log"), ("config/old.toml.bak", "x"), ("vorda-studio/world/config.json", "{}"), (".vorda/studio-world.json", "{}")] {
             let path = dir.path().join(p);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, body).unwrap();
@@ -427,7 +430,7 @@ mod tests {
         fs::create_dir_all(dir.path().join("mods")).unwrap();
         let inv = take(dir.path(), "1.20.1", "forge").unwrap();
         let paths: Vec<&str> = inv.files.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(paths, vec!["config/a.toml", "kubejs/server_scripts/s.js"]);
+        assert_eq!(paths, vec!["config/a.toml", "kubejs/server_scripts/s.js", "vorda-studio/world/config.json"]);
     }
 
     #[test]

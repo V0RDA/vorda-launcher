@@ -80,7 +80,7 @@
   };
   const formatText = $derived.by(() => {
     if (!book) return '';
-    const f = book.format === 'json5' ? 'JSON5 (26.x)' : book.format === 'snbt' ? 'SNBT' : book.format === 'legacy_112' ? '1.12' : 'старый формат';
+    const f = book.format === 'json5' ? 'JSON5 (26.x)' : book.format === 'snbt' ? 'SNBT' : book.format === 'legacy112' ? '1.12 (папка на главу)' : 'старый формат';
     const l = book.langMode === 'inline' ? 'тексты в главах' : `тексты в lang/${book.lang}`;
     return `FTB Quests · ${f} · ${l}`;
   });
@@ -343,7 +343,13 @@
     </div>
   {:else}
     {#if ro}<div class="note warn"><Icon name="lock" size={16} /><span>{book.readOnly}</span></div>{/if}
-    {#if book.problems.length}<div class="note warn"><Icon name="alert" size={16} /><span>Не прочитались файлы: {book.problems.map((p) => p.file.split('/').pop()).join(', ')} — их Студия не трогает.</span></div>{/if}
+    {#if book.limits?.length}
+      <details class="note info">
+        <summary><Icon name="info" size={16} /><span>Книга для 1.12: Студия правит её, кроме нескольких вещей — каких?</span></summary>
+        <ul>{#each book.limits as l (l)}<li>{l}</li>{/each}</ul>
+      </details>
+    {/if}
+    {#if book.problems.length}<div class="note warn" title={book.problems.map((p) => `${p.file}: ${p.error}`).join('\n')}><Icon name="alert" size={16} /><span>Студия не трогает: {book.problems.length === 1 ? `${book.problems[0].file.split('/').pop()} — ${book.problems[0].error}` : `${book.problems.map((p) => p.file.split('/').pop()).join(', ')} (почему — при наведении)`}</span></div>{/if}
     <div class="cols" class:wide={!!chapter && qIndex >= 0}>
       <aside class="chap scroll">
         {#each groups as g (g.id)}
@@ -423,7 +429,7 @@
             </section>
             <section>
               <span class="lbl">Группа</span>
-              <select class="input" disabled={ro} bind:value={book.chapters[chIndex].group}>
+              <select class="input" disabled={ro || book.format === 'legacy112'} title={book.format === 'legacy112' ? 'Группы глав в 1.12 правятся только в игре' : undefined} bind:value={book.chapters[chIndex].group}>
                 <option value="">без группы</option>
                 {#each book.groups as g (g.id)}<option value={g.id}>{g.shown ?? g.title}</option>{/each}
               </select>
@@ -577,6 +583,26 @@
   .note.warn {
     color: var(--warn);
     background: rgba(48, 38, 8, 0.4);
+  }
+  details.note {
+    display: block;
+    color: var(--ink-3);
+  }
+  details.note summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    list-style: none;
+  }
+  details.note summary::-webkit-details-marker {
+    display: none;
+  }
+  details.note ul {
+    margin: 6px 0 2px 26px;
+    padding: 0;
+    display: grid;
+    gap: 3px;
   }
   .center {
     flex: 1;
