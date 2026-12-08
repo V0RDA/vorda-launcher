@@ -368,6 +368,22 @@ pub struct Spec {
     pub trades: Vec<TradeEdit>,
     /// Almost Unified: новый порядок модов (`modPriorities`); пусто — не менять
     pub au_priorities: Vec<String>,
+    /// «Характеристики»: правки чисел предметов и мобов → патч агента VORDA Balance (`config/vorda/patches/studio.json`)
+    pub stats: Vec<StatEdit>,
+}
+
+/// Правка одного числа. `param` — как у агента: `attr:<атрибут>@<слот>` (сумма модификаторов «прибавить»), `max_damage`,
+/// `max_stack_size`; у моба — `attr:<атрибут>`. `from` — значение из снимка без патча: разошлось с игрой — агент строку
+/// не ставит («устарел»).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct StatEdit {
+    /// item | entity
+    pub kind: String,
+    pub id: String,
+    pub param: String,
+    pub from: Option<f64>,
+    pub to: f64,
 }
 
 impl Spec {
@@ -408,6 +424,18 @@ impl Spec {
         once("Руда", self.ores.iter().map(|o| o.feature.as_str()))?;
         once("Моб", self.spawns.iter().map(|s| s.entity.as_str()))?;
         once("Сделка", self.trades.iter().filter_map(|t| t.id.as_deref()))?;
+        let keys: Vec<String> = self.stats.iter().map(|e| format!("{} {} {}", e.kind, e.id, e.param)).collect();
+        once("Характеристика", keys.iter().map(String::as_str))?;
+        if self.stats.len() > 2000 {
+            return Err("Правок характеристик больше 2000 — примени часть и начни новый черновик.".into());
+        }
+        for e in &self.stats {
+            let id_ok = e.id.split_once(':').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty()) && e.id.len() <= 200;
+            let param_ok = matches!(e.param.as_str(), "max_damage" | "max_stack_size") || (e.param.starts_with("attr:") && e.param.len() <= 200);
+            if !matches!(e.kind.as_str(), "item" | "entity") || !id_ok || !param_ok || !e.to.is_finite() || e.from.is_some_and(|f| !f.is_finite()) {
+                return Err(format!("Непонятная правка характеристики «{} {}».", e.id, e.param));
+            }
+        }
         Ok(())
     }
 }

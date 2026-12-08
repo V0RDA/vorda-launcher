@@ -235,6 +235,9 @@
     font-size: 11px;
     color: #fff;
     text-shadow: 1px 1px 0 #000;
+    /* подпись версии и метки внизу кадра делят ширину пополам — на узком кадре не наезжают друг на друга */
+    max-width: calc(50% - 16px);
+    overflow-wrap: anywhere;
   }
   .chips {
     position: absolute;
@@ -244,6 +247,7 @@
     gap: 6px;
     flex-wrap: wrap;
     justify-content: flex-end;
+    max-width: calc(50% - 16px);
   }
   .chips .tag {
     backdrop-filter: blur(6px);
@@ -270,6 +274,7 @@
     font-size: 12.5px;
     line-height: 1.45;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .bt {
     font-weight: 800;
@@ -294,5 +299,6 @@
   }
   .mono {
     font-family: var(--f-mono, ui-monospace, monospace);
+    overflow-wrap: anywhere;
   }
 </style>

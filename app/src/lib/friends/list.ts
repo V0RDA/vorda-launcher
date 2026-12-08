@@ -156,8 +156,8 @@ export function seenShort(ts: number | null, now = Date.now()): string {
 
 /* ---------- Сетка карточек (06.12, концепт docs/concepts-06-12/friends-cards.html) ---------- */
 export type CardSize = 'card' | 'mini' | 'big';
-/** высота карточки по виду (px) и зазор между рядами */
-export const CARD_H: Record<CardSize, number> = { card: 206, mini: 170, big: 272 };
+/** высота карточки по виду (px) и зазор между рядами; big 08.12: 272 → 300 — с «Любимой сборкой» и витриной карточка 298 px и налезала на «Добавить друга» */
+export const CARD_H: Record<CardSize, number> = { card: 206, mini: 170, big: 300 };
 export const CARD_GAP = 12;
 /** минимальная ширина карточки — от неё считается число колонок */
 export const CARD_MIN: Record<CardSize, number> = { card: 212, mini: 196, big: 300 };

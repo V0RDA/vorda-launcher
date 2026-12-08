@@ -99,15 +99,15 @@
     display: grid;
   }
   .tx b {
+    overflow-wrap: anywhere;
     font-weight: 600;
     font-size: 14px;
   }
   .tx small {
     color: var(--ink-4);
     font-size: 12px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
   }
   .in {
     color: var(--ok);

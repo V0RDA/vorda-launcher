@@ -5,6 +5,8 @@
   --gold-line: rgba(255, 196, 77, 0.32);
   --sky: #7cc4ff;
   --sky-soft: rgba(124, 196, 255, 0.14);
+  /* раскладка разделов — по ширине самой Студии, а не окна (у Студии бывает боковая панель) */
+  container: pub / inline-size;
 }
 .pub .card {
   background: var(--bg-2);
@@ -20,8 +22,20 @@
 }
 .pub .hd h3,
 .pub .hd h4 {
+  /* без margin: стандартный отступ заголовка (≈20px сверху и снизу) раздувал шапку карточки до 84px */
+  margin: 0;
   font-size: 15px;
   font-weight: 700;
+}
+/* свёрнутая карточка — одна шапка: ровные отступы сверху и снизу */
+.pub .card > .hd:only-child {
+  padding-bottom: 14px;
+}
+/* иконка в начале строки-подсказки — в строку с текстом (у Icon display:block, она уезжала отдельной строкой) */
+.pub p > svg.ic:first-child {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 2px;
 }
 .pub .grow {
   flex: 1;
@@ -92,7 +106,13 @@
   font-weight: 700;
   background: var(--fill);
   color: var(--ink-3);
-  white-space: nowrap;
+  /* длинная метка («уйдёт в выпуск: Left Shift», «нет связи с площадками…») переносится, а не раздвигает строку */
+  min-height: 22px;
+  height: auto;
+  padding-block: 3px;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .pub .tag.ok {
   background: var(--ok-soft);
@@ -171,6 +191,7 @@
   font-size: 13px;
 }
 .pub .diff {
+  overflow-wrap: anywhere;
   font-family: var(--f-mono, ui-monospace, monospace);
   font-size: 12.5px;
   line-height: 1.7;
@@ -224,4 +245,65 @@
   font-weight: 800;
   letter-spacing: -0.02em;
   line-height: 1;
+}
+
+/* Сворачиваемые группы и карточки (удобство 08.12): заголовок — кнопка на всю ширину, справа стрелка */
+.pub .fold-hd {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  color: var(--ink);
+  flex-wrap: wrap;
+}
+.pub .fold-hd:first-child {
+  border-top: 0;
+}
+.pub .fold-hd:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+.pub .fold-hd b {
+  font-size: 13.5px;
+}
+/* заголовок карточки-переключатель: стрелка, название, сводка «что внутри» — рядом остаются свои кнопки карточки */
+.pub .hd .tgl {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  text-align: left;
+  color: var(--ink-3);
+}
+.pub .hd .tgl h4 {
+  color: var(--ink);
+}
+.pub .hd .tgl:hover {
+  color: var(--ink);
+}
+.pub .hd {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.pub .hd .sum {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.pub button.link {
+  all: unset;
+  cursor: pointer;
+  color: var(--ac);
+  font-weight: 600;
+}
+.pub button.link:hover {
+  text-decoration: underline;
+}
+.pub button.link:focus-visible,
+.pub .hd .tgl:focus-visible,
+.pub .fold-hd:focus-visible {
+  outline: 2px solid var(--gold-line);
+  outline-offset: -2px;
 }

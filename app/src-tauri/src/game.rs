@@ -1487,7 +1487,14 @@ fn build_crash_report(
 ) -> Value {
     let text = found.path.as_deref().and_then(|p| util::read_tail(p, 512 * 1024)).unwrap_or_default();
     // Если упал не по crash-report, добавим хвост latest.log — там обычно причина.
-    let text = if found.kind == "crash" { text } else {
+    let text = if found.kind == "crash" {
+        // Мод не загрузился — в отчёте лишь следствие (08.12, Avaloria: Meadow → «FTB Quests theme file is missing»).
+        // Причина есть только в latest.log, добавляем её к отчёту.
+        match util::read_tail(&dir.join("logs").join("latest.log"), 2 * 1024 * 1024).as_deref().and_then(crate::crash::loading_errors) {
+            Some(errors) => format!("{errors}\n{text}"),
+            None => text,
+        }
+    } else {
         let latest = util::read_tail(&dir.join("logs").join("latest.log"), 256 * 1024).unwrap_or_default();
         format!("{text}\n{latest}")
     };

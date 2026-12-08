@@ -5,7 +5,7 @@
   import Icon from '$lib/icons/Icon.svelte';
   import type { Friend } from '$lib/bridge';
   import { app } from '$lib/state/app.svelte';
-  import { away, colorOf, doingWhat } from './logic';
+  import { away, colorOf, conflictText, doingWhat } from './logic';
   import type { Me } from './session.svelte';
   import { duo, type PackInfo } from './store.svelte';
   import ConflictCard from './ConflictCard.svelte';
@@ -42,6 +42,26 @@
   const PATH = { direct: 'напрямую', relay: 'через VORDA', local: 'в окне' } as const;
   const PATH_HINT = { direct: 'Правки идут напрямую между вашими компьютерами (WebRTC, шифрование DTLS).', relay: 'Напрямую не соединилось — правки идут через сервер VORDA, зашифрованные вашим общим ключом: сервер их прочитать не может.', local: 'Стенд: оба лаунчера в одном окне.' } as const;
 
+  // строка о правке целиком — в подсказке: в полосе она в две строки и может не влезть
+  const lineTitle = $derived(flash ? `${flash.by}: ${flash.label}` : others.map((x) => `${x.nick} ${doingWhat(x)}`).join(' · '));
+
+  // конфликты: две карточки на виду, остальные под «Ещё N»; несколько — можно решить разом
+  let allConflicts = $state(false);
+  let resolving = $state(false);
+  const conflictWho = $derived.by(() => {
+    const who = [...new Set((s?.conflicts ?? []).map((c) => conflictText(c).who))];
+    return who.length === 1 ? who[0] : 'друзей';
+  });
+  async function resolveAll(keepMine: boolean) {
+    if (!s) return;
+    resolving = true;
+    try {
+      for (const c of [...s.conflicts]) await s.resolve(c, keepMine);
+    } finally {
+      resolving = false;
+    }
+  }
+
   async function pick(f: Friend) {
     duo.inviteFor = null;
     if (!myself) return;
@@ -65,7 +85,7 @@
         </span>
       {/if}
 
-      <span class="line">
+      <span class="line" title={lineTitle || null}>
         {#if flash}
           <span class="flash"><b style:color={colorOf(flash.by)}>{flash.by}</b>: {flash.label}</span>
         {:else if waiting}
@@ -115,9 +135,21 @@
 
     {#if s && s.conflicts.length}
       <div class="cfs">
-        {#each s.conflicts as c (c.op.id)}
+        {#if s.conflicts.length > 1}
+          <div class="cfhd">
+            <b>Вы оба меняли одно и то же · {s.conflicts.length}</b>
+            <button class="btn sm" disabled={resolving} onclick={() => resolveAll(true)}>Оставить всё моё</button>
+            <button class="btn sm ghost" disabled={resolving} onclick={() => resolveAll(false)}>Взять всё у {conflictWho}</button>
+          </div>
+        {/if}
+        {#each allConflicts ? s.conflicts : s.conflicts.slice(0, 2) as c (c.op.id)}
           <ConflictCard {c} {s} />
         {/each}
+        {#if s.conflicts.length > 2}
+          <button class="btn sm ghost more" aria-expanded={allConflicts} onclick={() => (allConflicts = !allConflicts)}>
+            <Icon name={allConflicts ? 'up' : 'down'} size={14} />{allConflicts ? 'Свернуть' : `Ещё ${s.conflicts.length - 2}`}
+          </button>
+        {/if}
       </div>
     {/if}
 
@@ -138,16 +170,25 @@
     border-radius: var(--r3);
     padding: 8px 10px;
     display: grid;
+    /* minmax(0, …): иначе длинная строка о правке (nowrap) раздвигала колонку за край Студии */
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     margin-bottom: 14px;
+    container-type: inline-size;
   }
   .duo.live {
     border-color: var(--line-2);
   }
   .bar {
+    /* глобальный .bar (design/base.css) — полоска прогресса: серый фон, height 4px, overflow hidden — сбрасываем */
+    height: auto;
+    overflow: visible;
+    background: none;
+    border-radius: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 6px 10px;
     min-height: 34px;
   }
   .bar > :global(*) {
@@ -188,10 +229,22 @@
     flex: 1 1 0;
     min-width: 0;
     font-size: 13px;
+    line-height: 1.35;
     color: var(--ink-2);
-    white-space: nowrap;
+    /* длинная подпись правки — до двух строк, целиком в подсказке */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+  }
+  /* узкая Студия: строка о правке — отдельным рядом под кнопками */
+  @container (max-width: 640px) {
+    .bar > .line {
+      order: 9;
+      flex-basis: 100%;
+    }
   }
   .line b {
     font-weight: 600;
@@ -275,6 +328,20 @@
   .cfs {
     display: grid;
     gap: 8px;
+  }
+  .cfhd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .cfhd b {
+    flex: 1 1 220px;
+    font: 600 13px var(--f-text);
+    color: var(--warn);
+  }
+  .more {
+    justify-self: start;
   }
   .journal {
     border-top: 1px solid var(--line);

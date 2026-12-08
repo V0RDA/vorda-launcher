@@ -809,6 +809,10 @@
     gap: 4px;
   }
   .bar {
+    /* глобальный .bar из design/base.css — полоска прогресса (height: 4px, overflow: hidden): сбрасываем,
+       иначе панель «Стиль · Ж · К…» сплющивается до 8 px и её не видно */
+    height: auto;
+    overflow: visible;
     display: flex;
     flex-wrap: wrap;
     gap: 2px;

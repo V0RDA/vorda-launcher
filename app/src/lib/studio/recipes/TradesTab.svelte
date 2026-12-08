@@ -1,6 +1,7 @@
 <script lang="ts">
   // Студия: recipes — торговля жителей. Данными (датапаком) она задаётся только с Minecraft 26.1; раньше — честное «пока нет».
   import Icon from '$lib/icons/Icon.svelte';
+  import { Stepper, Segmented } from '$lib/ui';
   import { useCtx } from './ctx.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
@@ -77,23 +78,38 @@
       <button class="btn sm primary" onclick={startNew}><Icon name="plus" size={14} />Новая сделка</button>
     </div>
     <div class="cats">
-      <button class="chip" class:on={!prof} onclick={() => (prof = '')}>Все</button>
-      {#each profs as p (p)}<button class="chip" class:on={prof === p} onclick={() => (prof = p)}>{PROF[p] ?? c.title('profession', p)}</button>{/each}
+      <Segmented label="Профессия" size="sm" value={prof} onchange={(v) => (prof = v)} options={[{ value: '', label: 'Все' }, ...profs.map((p) => ({ value: p, label: PROF[p] ?? c.title('profession', p) }))]} />
     </div>
     <p class="small muted pad">Работает с 26.1 и новее. Жители, у которых сделки уже есть, сохранят старые — новые увидят новые жители и новые уровни.</p>
 
     {#if fresh}
+      {@const f = fresh}
       <div class="new">
-        <select class="input" bind:value={fresh.profession}>{#each Object.entries(PROF) as [k, t] (k)}<option value={k}>{t}</option>{/each}</select>
-        <select class="input" bind:value={fresh.level}>{#each [1, 2, 3, 4, 5] as l (l)}<option value={l}>{LEVEL[l]}</option>{/each}</select>
-        <button class="slot" onclick={() => (picking = 'wants')}><ItemIcon id={fresh.wants} size={26} count={fresh.wantsCount} /></button>
-        <input class="input n" type="number" min="1" max="64" bind:value={fresh.wantsCount} aria-label="Сколько просит" />
-        <Icon name="next" size={14} />
-        <button class="slot" onclick={() => (picking = 'gives')}>{#if fresh.gives}<ItemIcon id={fresh.gives} size={26} count={fresh.givesCount} />{:else}<small>?</small>{/if}</button>
-        <input class="input n" type="number" min="1" max="64" bind:value={fresh.givesCount} aria-label="Сколько даёт" />
-        <span class="grow"></span>
-        <button class="btn sm ghost" onclick={() => (fresh = null)}>Отмена</button>
-        <button class="btn sm primary" disabled={!fresh.gives} onclick={addNew}>Добавить</button>
+        <div class="fl">
+          <span class="lbl">Кто торгует</span>
+          <Segmented size="sm" value={f.profession} onchange={(v) => (f.profession = v)} options={Object.entries(PROF).map(([k, t]) => ({ value: k, label: t }))} />
+        </div>
+        <div class="fl">
+          <span class="lbl">Уровень жителя</span>
+          <Segmented size="sm" value={f.level} onchange={(v) => (f.level = v)} options={[1, 2, 3, 4, 5].map((l) => ({ value: l, label: LEVEL[l] }))} />
+        </div>
+        <div class="deal-ed">
+          <div class="side">
+            <span class="lbl">Просит</span>
+            <button class="slot" onclick={() => (picking = 'wants')} title="Выбрать предмет"><ItemIcon id={f.wants} size={30} count={f.wantsCount} /></button>
+            <Stepper size="sm" label="Сколько" value={f.wantsCount} min={1} max={64} int onchange={(v) => (f.wantsCount = v)} />
+          </div>
+          <Icon name="next" size={18} />
+          <div class="side">
+            <span class="lbl">Даёт</span>
+            <button class="slot" onclick={() => (picking = 'gives')} title="Выбрать предмет">{#if f.gives}<ItemIcon id={f.gives} size={30} count={f.givesCount} />{:else}<small>выбрать</small>{/if}</button>
+            <Stepper size="sm" label="Сколько" value={f.givesCount} min={1} max={64} int onchange={(v) => (f.givesCount = v)} />
+          </div>
+        </div>
+        <div class="acts">
+          <button class="btn sm ghost" onclick={() => (fresh = null)}>Отмена</button>
+          <button class="btn sm primary" disabled={!f.gives} onclick={addNew}>Добавить</button>
+        </div>
       </div>
     {/if}
 
@@ -139,15 +155,38 @@
     padding: 0 16px 10px;
   }
   .new {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 16px;
+    display: grid;
+    gap: 12px;
+    padding: 14px 16px;
     border-top: 1px solid var(--line);
     background: var(--ac-soft);
   }
-  .grow {
-    flex: 1;
+  .fl {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  .deal-ed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 18px;
+    color: var(--ink-3);
+  }
+  .side {
+    display: grid;
+    grid-template-columns: auto 150px;
+    grid-template-rows: auto auto;
+    gap: 4px 10px;
+    align-items: end;
+  }
+  .side .lbl {
+    grid-column: 1 / -1;
+  }
+  .acts {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
   }
   .slot {
     width: 40px;
@@ -161,12 +200,9 @@
       inset -2px -2px 0 #fff;
     cursor: pointer;
   }
-  .input.n {
-    width: 56px;
-  }
   .row {
     display: grid;
-    grid-template-columns: 100px 150px minmax(0, 1fr) 32px;
+    grid-template-columns: minmax(70px, 100px) auto minmax(0, 1fr) 32px;
     gap: 10px;
     align-items: center;
     padding: 6px 16px;
@@ -189,9 +225,15 @@
     gap: 6px;
     color: var(--ink-3);
   }
+  .nm {
+    min-width: 0;
+  }
   .nm b {
     display: block;
     font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .nm small {
     font-size: 11px;

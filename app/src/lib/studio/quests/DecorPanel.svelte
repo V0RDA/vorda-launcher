@@ -5,6 +5,8 @@
   import { iconOf, texId, wantIcons } from './api';
   import { THEME_DEFAULTS, PRESETS, badgeSpot, bgValue, imagesOf, isDeco, newImage, parseBg, rgbOf, argb, scatter, themeValue, withAlpha, type Preset } from './decor';
   import ItemPicker from './ItemPicker.svelte';
+  import ShapeGlyph from './ShapeGlyph.svelte';
+  import { ColorPick, Field, Group, Segmented, Slider, Stepper, Toggle } from '$lib/ui';
   import { questName } from './logic';
   import { pickPng, putPicture } from './picture';
   import { SPRITES, TILES, badge, dataUrl, png, versionOf } from './pixel';
@@ -169,14 +171,6 @@
     if (!sel) return;
     add({ ...$state.snapshot(sel), k: -1, x: sel.x + 0.5, y: sel.y + 0.5, hover: [...sel.hover] });
   }
-  function layer(d: number) {
-    if (!sel) return;
-    patch({ order: Math.max(-1000, Math.min(1000, sel.order + d)) });
-  }
-  const num = (v: string, lo: number, hi: number, def: number) => {
-    const n = parseFloat(v.replace(',', '.'));
-    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def;
-  };
   const colorHex = (c: number) => `#${(c & 0xffffff).toString(16).padStart(6, '0')}`;
 
   // ---- наборы
@@ -238,7 +232,6 @@
       const { texture, w } = await putPicture(slug, 'bg_own', bytes, 'tile');
       setTheme('background', bgValue({ texture, color: '#F0FFFFFF', tile: Math.max(16, Math.min(256, w)) }));
     });
-  const colorKey = (k: string, rgb: string) => setTheme(k, withAlpha(rgb, argb(themeValue(theme, k))?.a ?? 255));
 
   const LINE_KEYS: [string, string][] = [
     ['dependency_line_completed_color', 'Связь пройдена'],
@@ -250,8 +243,7 @@
 
 <div class="dp">
   <div class="hd">
-    <span class="big"><Icon name="sparkles" size={22} /></span>
-    <div>
+    <div class="ht">
       <h4 class="disp">Оформление</h4>
       <div class="sub">Холст слева — как книга в игре</div>
     </div>
@@ -259,128 +251,143 @@
 
   {#if error}<p class="err small pad">{error}</p>{/if}
 
-  <section>
-    <div class="row"><span class="lbl">Готовые наборы</span>{#if decoCount}<button class="lnk small" disabled={readOnly} onclick={stripDeco}>снять украшения ({decoCount})</button>{/if}</div>
-    <div class="presets">
-      {#each PRESETS as p (p.id)}
-        <button class="preset fx" disabled={readOnly || !!busy} onclick={() => applyPreset(p)} title={p.desc} style="background-image:url({tileUrl.get(p.tile)})">
-          <span class="sp">
-            {#each p.decor.slice(0, 3) as d, n (n)}<img src={spriteUrl.get(d)} alt="" />{/each}
-          </span>
-          <b>{busy === `preset:${p.id}` ? 'Кладу…' : p.name}</b>
-        </button>
-      {/each}
-    </div>
-    <label class="chk"><input type="checkbox" bind:checked={everywhere} /> во всех главах (иначе — только в этой)</label>
-    {#if version}<label class="chk"><input type="checkbox" bind:checked={withBadge} /> плашка версии «v{version}» в первой главе</label>{/if}
-    <p class="small muted">Набор ставит фон, цвета связей и рамок, форму квестов и украшения вокруг квестов. Твои картинки остаются.</p>
-  </section>
-
-  <section>
-    <div class="row"><span class="lbl">Картинки главы</span><span class="mono small">{imgs.length}</span></div>
-    <div class="adds">
-      <button class="btn sm fx" disabled={readOnly || !!busy} onclick={() => addOwn(true)} title="PNG любой формы, встанет над квестами"><Icon name="image" size={14} />Логотип</button>
-      <button class="btn sm fx" disabled={readOnly || !!busy} onclick={() => addOwn(false)} title="PNG до 1024 точек, до 512 КБ"><Icon name="upload" size={14} />Свой PNG</button>
-      <button class="btn sm fx" disabled={readOnly || !!busy} onclick={() => (sprites = !sprites)}><Icon name="sparkles" size={14} />Пиксель-арт</button>
-      <button class="btn sm fx" disabled={readOnly || !!busy} onclick={() => (itemPick = true)}><Icon name="cube" size={14} />Предмет</button>
-      <button class="btn sm fx" disabled={readOnly || !!busy} onclick={addBadge} title="Пластина с номером версии из названия книги"><Icon name="flag" size={14} />Версия</button>
-    </div>
-    {#if sprites}
-      <div class="sprites">
-        {#each SPRITES as s (s.id)}
-          <button class="spr fx" disabled={!!busy} onclick={() => addSprite(s.id)} title={s.name}><img src={spriteUrl.get(s.id)} alt="" /><span>{s.name}</span></button>
-        {/each}
-      </div>
-    {/if}
-    {#if imgs.length}
-      <div class="list">
-        {#each imgs as im, i (i)}
-          <button class="it fx" class:on={imageSel === i} onclick={() => (imageSel = i)}>
-            <span class="th">{#if tex(im.image)}<span style="background-image:url({tex(im.image)})"></span>{:else}?{/if}</span>
-            <span class="nm mono">{im.image.split('/').pop()?.replace(/\.png$/, '')}</span>
-            {#if isDeco(im)}<em>набор</em>{/if}
+  <div class="groups">
+    <Group title="Готовые наборы" id="quests.decor.presets" hint="Фон, цвета связей и рамок, форма квестов и украшения вокруг квестов. Твои картинки остаются.">
+      {#snippet actions()}
+        {#if decoCount}<button class="btn sm ghost fx" disabled={readOnly} onclick={stripDeco} title="Убрать украшения наборов из всех глав">Снять ({decoCount})</button>{/if}
+      {/snippet}
+      <div class="presets">
+        {#each PRESETS as p (p.id)}
+          <button class="preset fx" disabled={readOnly || !!busy} onclick={() => applyPreset(p)} title={p.desc} style="background-image:url({tileUrl.get(p.tile)})">
+            <span class="sp">
+              {#each p.decor.slice(0, 3) as d, n (n)}<img src={spriteUrl.get(d)} alt="" />{/each}
+            </span>
+            <b>{busy === `preset:${p.id}` ? 'Кладу…' : p.name}</b>
           </button>
         {/each}
       </div>
-    {:else}
-      <p class="small muted">Картинок нет. Логотип, плашка версии, листья и искры — всё здесь; на холсте их можно двигать, тянуть и крутить.</p>
-    {/if}
-  </section>
+      <Toggle checked={everywhere} label="Во всех главах" hint="Иначе — только в этой" onchange={(v) => (everywhere = v)} />
+      {#if version}<Toggle checked={withBadge} label="Плашка версии «v{version}»" hint="В первой главе" onchange={(v) => (withBadge = v)} />{/if}
+    </Group>
 
-  {#if sel && imageSel !== null}
-    <section class="edit">
-      <div class="row"><span class="lbl">Картинка</span><span class="mono small" title={sel.image}>{sel.image.length > 34 ? '…' + sel.image.slice(-32) : sel.image}</span></div>
-      <div class="grid4">
-        <label>X<input class="input sm mono" disabled={readOnly} value={sel.x} onchange={(e) => patch({ x: num(e.currentTarget.value, -1e5, 1e5, sel.x) })} /></label>
-        <label>Y<input class="input sm mono" disabled={readOnly} value={sel.y} onchange={(e) => patch({ y: num(e.currentTarget.value, -1e5, 1e5, sel.y) })} /></label>
-        <label>Ширина<input class="input sm mono" disabled={readOnly} value={sel.width} onchange={(e) => patch({ width: num(e.currentTarget.value, 0.05, 64, sel.width) })} /></label>
-        <label>Высота<input class="input sm mono" disabled={readOnly} value={sel.height} onchange={(e) => patch({ height: num(e.currentTarget.value, 0.05, 64, sel.height) })} /></label>
+    <Group title="Картинки главы" id="quests.decor.images" count={imgs.length}>
+      <div class="adds">
+        <button class="btn sm fx" disabled={readOnly || !!busy} onclick={() => addOwn(true)} title="PNG любой формы, встанет над квестами"><Icon name="image" size={14} />Логотип</button>
+        <button class="btn sm fx" disabled={readOnly || !!busy} onclick={() => addOwn(false)} title="PNG до 1024 точек, до 512 КБ"><Icon name="upload" size={14} />Свой PNG</button>
+        <button class="btn sm fx" class:on={sprites} disabled={readOnly || !!busy} aria-expanded={sprites} onclick={() => (sprites = !sprites)}><Icon name="sparkles" size={14} />Пиксель-арт</button>
+        <button class="btn sm fx" disabled={readOnly || !!busy} onclick={() => (itemPick = true)}><Icon name="cube" size={14} />Предмет</button>
+        <button class="btn sm fx" disabled={readOnly || !!busy} onclick={addBadge} title="Пластина с номером версии из названия книги"><Icon name="flag" size={14} />Версия</button>
       </div>
-      <label class="rng">Поворот <span class="mono">{sel.rotation}°</span><input type="range" min="-180" max="180" step="5" disabled={readOnly} value={sel.rotation} oninput={(e) => patch({ rotation: +e.currentTarget.value })} /></label>
-      <label class="rng">Непрозрачность <span class="mono">{Math.round((sel.alpha / 255) * 100)}%</span><input type="range" min="0" max="255" disabled={readOnly} value={sel.alpha} oninput={(e) => patch({ alpha: +e.currentTarget.value })} /></label>
-      <div class="row">
-        <label class="clr">Окраска <input type="color" disabled={readOnly} value={colorHex(sel.color)} oninput={(e) => patch({ color: parseInt(e.currentTarget.value.slice(1), 16) })} />{#if (sel.color & 0xffffff) !== 0xffffff}<button class="lnk small" onclick={() => patch({ color: 0xffffff })}>без</button>{/if}</label>
-        <span class="layer">Слой <span class="mono">{sel.order}</span><button class="btn sm ghost fx" disabled={readOnly} onclick={() => layer(-1)} aria-label="Ниже"><Icon name="down" size={13} /></button><button class="btn sm ghost fx" disabled={readOnly} onclick={() => layer(1)} aria-label="Выше"><Icon name="up" size={13} /></button></span>
-      </div>
-      <span class="lbl">Подсказка при наведении</span>
-      <textarea class="input area" disabled={readOnly} value={sel.hover.join('\n')} oninput={(e) => patch({ hover: e.currentTarget.value ? e.currentTarget.value.split('\n') : [] })} placeholder="Например: «Добро пожаловать в Эдем»"></textarea>
-      <span class="lbl">Ссылка по щелчку</span>
-      <input class="input mono" disabled={readOnly} value={sel.click} onchange={(e) => patch({ click: e.currentTarget.value.trim() })} placeholder="https://… — необязательно" />
-      {#if sel.click && !/^https?:\/\/\S+$/.test(sel.click)}<p class="small warn">FTB откроет только ссылку вида https://…</p>{/if}
-      <span class="lbl">Показывать</span>
-      <select class="input" disabled={readOnly} value={sel.dependency} onchange={(e) => patch({ dependency: e.currentTarget.value })}>
-        <option value="">всегда</option>
-        {#each chapter.quests as q (q.id)}<option value={q.id}>после квеста «{questName(q, names)}»</option>{/each}
-      </select>
-      <label class="chk"><input type="checkbox" disabled={readOnly} checked={sel.dev} onchange={(e) => patch({ dev: e.currentTarget.checked })} /> только в режиме редактора FTB (заметка для себя)</label>
-      {#if !readOnly}
-        <div class="row">
-          <button class="btn sm ghost fx" onclick={duplicate}><Icon name="copy" size={14} />Копия</button>
-          <button class="btn sm danger fx" onclick={remove}><Icon name="trash" size={14} />Убрать</button>
+      {#if sprites}
+        <div class="sprites">
+          {#each SPRITES as s (s.id)}
+            <button class="spr fx" disabled={!!busy} onclick={() => addSprite(s.id)} title={s.name}><img src={spriteUrl.get(s.id)} alt="" /><span>{s.name}</span></button>
+          {/each}
         </div>
       {/if}
-    </section>
-  {/if}
-
-  <section>
-    <span class="lbl">Квесты</span>
-    <label class="two">Форма в книге
-      <select class="input sm" disabled={readOnly} bind:value={book.defaultShape}>
-        {#each SHAPES as s (s)}<option value={s}>{SHAPE_NAMES[s]}</option>{/each}
-      </select>
-    </label>
-    <label class="two">Форма в главе
-      <select class="input sm" disabled={readOnly} bind:value={book.chapters[chIndex].defaultShape}>
-        <option value="">как в книге</option>
-        {#each SHAPES as s (s)}<option value={s}>{SHAPE_NAMES[s]}</option>{/each}
-      </select>
-    </label>
-    <label class="chk"><input type="checkbox" disabled={readOnly} checked={!!chapter.hideLines} onchange={(e) => (book.chapters[chIndex].hideLines = e.currentTarget.checked)} /> скрыть линии связей в главе</label>
-    <p class="small muted">Форма и размер отдельного квеста — в его карточке (режим «Квесты»).</p>
-  </section>
-
-  <section>
-    <div class="row"><span class="lbl">Книга: фон и цвета</span>{#if themed}<button class="lnk small" disabled={readOnly} onclick={() => (theme = Object.fromEntries(Object.keys(THEME_DEFAULTS).map((k) => [k, ''])))}>как у мода</button>{/if}</div>
-    <div class="tiles">
-      {#each TILES as t (t.id)}
-        <button class="tile fx" disabled={readOnly || !!busy} onclick={() => pickTile(t.id)} title={t.name} style="background-image:url({tileUrl.get(t.id)})" class:on={bg.texture.includes(`/${t.id}_`)}></button>
-      {/each}
-      <button class="tile own fx" disabled={readOnly || !!busy} onclick={ownTile} title="Своя плитка фона: квадратный PNG 16–512"><Icon name="upload" size={14} /></button>
-    </div>
-    <div class="row">
-      <span class="small">Сейчас: {bg.texture.startsWith('ftblibrary:') ? 'фон FTB' : (TILES.find((t) => bg.texture.includes(`/${t.id}_`))?.name ?? 'свой')}</span>
-      {#if !bg.texture.startsWith('ftblibrary:')}
-        <label class="rng in">яркость<input type="range" min="40" max="255" disabled={readOnly} value={argb(bg.color)?.a ?? 255} oninput={(e) => setTheme('background', bgValue({ ...bg, color: withAlpha(rgbOf(bg.color), +e.currentTarget.value) }))} /></label>
+      {#if imgs.length}
+        <div class="list">
+          {#each imgs as im, i (i)}
+            <button class="it fx" class:on={imageSel === i} onclick={() => (imageSel = i)} title={im.image}>
+              <span class="th">{#if tex(im.image)}<span style="background-image:url({tex(im.image)})"></span>{:else}?{/if}</span>
+              <span class="nm mono">{im.image.split('/').pop()?.replace(/\.png$/, '')}</span>
+              {#if isDeco(im)}<em>набор</em>{/if}
+            </button>
+          {/each}
+        </div>
+      {:else}
+        <p class="small muted">Картинок нет. Логотип, плашка версии, листья и искры — всё здесь; на холсте их можно двигать, тянуть и крутить.</p>
       {/if}
-    </div>
-    <div class="colors">
-      {#each LINE_KEYS as [k, name] (k)}
-        <label class="clr">{name}<input type="color" disabled={readOnly} value={rgbOf(themeValue(theme, k))} oninput={(e) => colorKey(k, e.currentTarget.value)} /></label>
-      {/each}
-    </div>
-    <label class="rng">Толщина связей <span class="mono">{themeValue(theme, 'dependency_line_thickness')}</span><input type="range" min="0.05" max="0.5" step="0.01" disabled={readOnly} value={themeValue(theme, 'dependency_line_thickness')} oninput={(e) => setTheme('dependency_line_thickness', String(+(+e.currentTarget.value).toFixed(2)))} /></label>
-    <p class="small muted">Тема пишется в <span class="mono">{place}/ftbquests/ftb_quests_theme.txt</span> — только изменённое, остальное берётся из FTB Quests. Проверено на FTB Quests для 1.20.1.</p>
-  </section>
+    </Group>
+
+    {#if sel && imageSel !== null}
+      <Group title="Картинка" id="quests.decor.image">
+        {#snippet actions()}<span class="mono small path" title={sel.image}>{sel.image.split('/').pop()}</span>{/snippet}
+        <div class="nums">
+          <Stepper label="X" value={sel.x} step={0.5} min={-1e5} max={1e5} disabled={readOnly} onchange={(v) => patch({ x: v })} />
+          <Stepper label="Y" value={sel.y} step={0.5} min={-1e5} max={1e5} disabled={readOnly} onchange={(v) => patch({ y: v })} />
+          <Stepper label="Ширина" value={sel.width} step={0.25} min={0.05} max={64} disabled={readOnly} onchange={(v) => patch({ width: v })} />
+          <Stepper label="Высота" value={sel.height} step={0.25} min={0.05} max={64} disabled={readOnly} onchange={(v) => patch({ height: v })} />
+        </div>
+        <Slider label="Поворот" unit="°" value={sel.rotation} min={-180} max={180} step={5} disabled={readOnly} onchange={(v) => patch({ rotation: v })} />
+        <Slider label="Непрозрачность" unit="%" value={Math.round((sel.alpha / 255) * 100)} min={0} max={100} disabled={readOnly} onchange={(v) => patch({ alpha: Math.round((v / 100) * 255) })} />
+        <div class="nums">
+          <ColorPick label="Окраска" value={colorHex(sel.color)} disabled={readOnly} onchange={(v) => patch({ color: parseInt(v.slice(-6), 16) })} />
+          <Stepper label="Слой" hint="больше — выше" int value={sel.order} min={-1000} max={1000} disabled={readOnly} onchange={(v) => patch({ order: v })} />
+        </div>
+        {#if (sel.color & 0xffffff) !== 0xffffff && !readOnly}<button class="btn sm ghost fx self" onclick={() => patch({ color: 0xffffff })}>Без окраски</button>{/if}
+        <Field label="Подсказка при наведении">
+          <textarea class="input area" disabled={readOnly} value={sel.hover.join('\n')} oninput={(e) => patch({ hover: e.currentTarget.value ? e.currentTarget.value.split('\n') : [] })} placeholder="Например: «Добро пожаловать в Эдем»"></textarea>
+        </Field>
+        <Field label="Ссылка по щелчку" hint={sel.click && !/^https?:\/\/\S+$/.test(sel.click) ? 'FTB откроет только ссылку вида https://…' : undefined}>
+          <input class="input mono wide" disabled={readOnly} value={sel.click} onchange={(e) => patch({ click: e.currentTarget.value.trim() })} placeholder="https://… — необязательно" />
+        </Field>
+        <Segmented
+          label="Показывать"
+          full
+          disabled={readOnly}
+          value={sel.dependency ? 'after' : 'always'}
+          options={[
+            { value: 'always', label: 'Всегда' },
+            { value: 'after', label: 'После квеста', disabled: !chapter.quests.length },
+          ]}
+          onchange={(v) => patch({ dependency: v === 'after' ? (chapter.quests[0]?.id ?? '') : '' })}
+        />
+        {#if sel.dependency}
+          <select class="input wide" disabled={readOnly} value={sel.dependency} onchange={(e) => patch({ dependency: e.currentTarget.value })} aria-label="После какого квеста">
+            {#each chapter.quests as q (q.id)}<option value={q.id}>{questName(q, names)}</option>{/each}
+          </select>
+        {/if}
+        <Toggle checked={sel.dev} label="Только в редакторе FTB" hint="Заметка для себя: игроки её не видят" disabled={readOnly} onchange={(v) => patch({ dev: v })} />
+        {#if !readOnly}
+          <div class="acts">
+            <button class="btn fx" onclick={duplicate}><Icon name="copy" size={14} />Копия</button>
+            <button class="btn danger fx" onclick={remove}><Icon name="trash" size={14} />Удалить</button>
+          </div>
+        {/if}
+      </Group>
+    {/if}
+
+    <Group title="Квесты" id="quests.decor.shapes" hint="Форма и размер отдельного квеста — в его карточке (режим «Квесты»).">
+      <Segmented label="Форма в книге" size="sm" disabled={readOnly} value={book.defaultShape} options={SHAPES.map((s) => ({ value: s, title: SHAPE_NAMES[s] }))} onchange={(v) => (book.defaultShape = v)}>
+        {#snippet item(o)}<ShapeGlyph shape={o.value} />{/snippet}
+      </Segmented>
+      <Segmented
+        label="Форма в главе"
+        size="sm"
+        disabled={readOnly}
+        value={chapter.defaultShape}
+        options={[{ value: '', label: 'как в книге', title: 'Как в книге' }, ...SHAPES.map((s) => ({ value: s as string, title: SHAPE_NAMES[s] }))]}
+        onchange={(v) => (book.chapters[chIndex].defaultShape = v)}
+      >
+        {#snippet item(o)}{#if o.value}<ShapeGlyph shape={o.value} />{:else}<span class="t">{o.label}</span>{/if}{/snippet}
+      </Segmented>
+      <Toggle checked={!!chapter.hideLines} label="Скрыть линии связей в главе" disabled={readOnly} onchange={(v) => (book.chapters[chIndex].hideLines = v)} />
+    </Group>
+
+    <Group title="Книга: фон и цвета" id="quests.decor.theme">
+      {#snippet actions()}
+        {#if themed}<button class="btn sm ghost fx" disabled={readOnly} onclick={() => (theme = Object.fromEntries(Object.keys(THEME_DEFAULTS).map((k) => [k, ''])))} title="Вернуть тему FTB Quests">Как у мода</button>{/if}
+      {/snippet}
+      <div class="tiles">
+        {#each TILES as t (t.id)}
+          <button class="tile fx" disabled={readOnly || !!busy} onclick={() => pickTile(t.id)} title={t.name} aria-label={t.name} style="background-image:url({tileUrl.get(t.id)})" class:on={bg.texture.includes(`/${t.id}_`)}></button>
+        {/each}
+        <button class="tile own fx" disabled={readOnly || !!busy} onclick={ownTile} title="Своя плитка фона: квадратный PNG 16–512" aria-label="Своя плитка фона"><Icon name="upload" size={14} /></button>
+      </div>
+      <span class="small now">Сейчас: {bg.texture.startsWith('ftblibrary:') ? 'фон FTB' : (TILES.find((t) => bg.texture.includes(`/${t.id}_`))?.name ?? 'свой')}</span>
+      {#if !bg.texture.startsWith('ftblibrary:')}
+        <Slider label="Яркость фона" unit="%" min={16} max={100} disabled={readOnly} value={Math.round(((argb(bg.color)?.a ?? 255) / 255) * 100)} onchange={(v) => setTheme('background', bgValue({ ...bg, color: withAlpha(rgbOf(bg.color), Math.round((v / 100) * 255)) }))} />
+      {/if}
+      <div class="colors">
+        {#each LINE_KEYS as [k, name] (k)}
+          <ColorPick label={name} value={themeValue(theme, k)} disabled={readOnly} onchange={(v) => setTheme(k, v)} />
+        {/each}
+      </div>
+      <Slider label="Толщина связей" min={0.05} max={0.5} step={0.01} disabled={readOnly} value={+themeValue(theme, 'dependency_line_thickness')} onchange={(v) => setTheme('dependency_line_thickness', String(+v.toFixed(2)))} />
+      <p class="small muted note">Тема пишется в <span class="mono" title="{place}/ftbquests/ftb_quests_theme.txt">{place}/ftbquests/ftb_quests_theme.txt</span> — только изменённое, остальное берётся из FTB Quests. Проверено на FTB Quests для 1.20.1.</p>
+    </Group>
+  </div>
 </div>
 
 {#if itemPick}
@@ -388,15 +395,14 @@
 {/if}
 
 <style>
-  .warn {
-    margin: 0;
-    color: var(--warn);
-  }
   .dp {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
+    min-width: 0;
     min-height: 0;
     overflow: auto;
+    overflow-x: hidden;
   }
   .hd {
     display: flex;
@@ -404,16 +410,10 @@
     align-items: center;
     padding: 14px 16px;
     border-bottom: 1px solid var(--line);
+    min-width: 0;
   }
-  .big {
-    width: 46px;
-    height: 46px;
-    border-radius: 13px;
-    background: #211c12;
-    color: #ffc44d;
-    display: grid;
-    place-items: center;
-    flex: none;
+  .ht {
+    min-width: 0;
   }
   h4 {
     margin: 0;
@@ -423,17 +423,14 @@
     color: var(--ink-3);
     font-size: 12px;
   }
-  section {
+  /* в широком листе группы встают в две колонки */
+  .groups {
     display: grid;
-    gap: 8px;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--line);
-  }
-  .row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    align-items: start;
+    gap: 10px;
+    padding: 12px;
+    min-width: 0;
   }
   .pad {
     padding: 8px 16px 0;
@@ -441,20 +438,14 @@
   .err {
     color: #ff9b9b;
   }
-  .lnk {
-    border: 0;
-    background: none;
-    color: #ffc44d;
-    cursor: pointer;
-    padding: 0;
-  }
   .presets {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
     gap: 6px;
   }
   .preset {
     height: 64px;
+    min-width: 0;
     border: 0;
     border-radius: 10px;
     background-size: 64px;
@@ -468,11 +459,14 @@
     color: #fff;
   }
   .preset:hover {
-    box-shadow: inset 0 0 0 2px #ffc44d;
+    box-shadow: inset 0 0 0 2px var(--ac);
   }
   .preset b {
     font-size: 12px;
     text-shadow: 0 1px 2px #000;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .sp {
     display: flex;
@@ -484,21 +478,21 @@
     height: 20px;
     image-rendering: pixelated;
   }
-  .chk {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    font-size: 12.5px;
-    color: var(--ink-2);
-  }
   .adds {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
     gap: 5px;
+  }
+  .adds :global(.btn) {
+    justify-content: flex-start;
+    min-width: 0;
+  }
+  .adds :global(.btn.on) {
+    box-shadow: inset 0 0 0 1px var(--ac-line);
   }
   .sprites {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
     gap: 4px;
   }
   .spr {
@@ -508,17 +502,24 @@
     padding: 6px 2px;
     border: 0;
     border-radius: 8px;
-    background: #12141b;
+    background: var(--bg-3);
     color: var(--ink-3);
     font-size: 10px;
     cursor: pointer;
+    min-width: 0;
+  }
+  .spr span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .spr img {
     width: 28px;
     height: 28px;
   }
   .spr:hover {
-    box-shadow: inset 0 0 0 1px #ffc44d;
+    box-shadow: inset 0 0 0 1px var(--ac);
   }
   .list {
     display: grid;
@@ -530,6 +531,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
     padding: 4px 6px;
     border: 0;
     border-radius: 8px;
@@ -538,9 +540,12 @@
     cursor: pointer;
     text-align: left;
   }
+  .it:hover {
+    background: var(--fill);
+  }
   .it.on {
-    background: #211c12;
-    box-shadow: inset 0 0 0 1px #ffc44d;
+    background: var(--ac-soft);
+    box-shadow: inset 0 0 0 1px var(--ac-line);
   }
   .th {
     width: 22px;
@@ -565,87 +570,61 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     flex: 1;
+    min-width: 0;
   }
   .it em {
     font-size: 10px;
     color: var(--ink-4);
     font-style: normal;
   }
-  .grid4 {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 5px;
-  }
-  .grid4 label {
-    display: grid;
-    gap: 2px;
-    font-size: 11px;
+  .path {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--ink-3);
   }
-  .grid4 input {
-    width: 100%;
+  .nums {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
     min-width: 0;
   }
-  .rng {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 2px 8px;
-    font-size: 12px;
-    color: var(--ink-2);
-  }
-  .rng input {
-    grid-column: 1 / -1;
-  }
-  .rng.in {
-    display: flex;
-    align-items: center;
-  }
-  .clr {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--ink-2);
-  }
-  .clr input {
-    width: 28px;
-    height: 22px;
-    padding: 0;
-    border: 0;
-    background: none;
-  }
-  .layer {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    color: var(--ink-2);
+  .self {
+    justify-self: start;
   }
   .area {
+    width: 100%;
     min-height: 52px;
     resize: vertical;
     font: inherit;
     font-size: 13px;
   }
-  .two {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    font-size: 12.5px;
-    color: var(--ink-2);
+  .wide {
+    width: 100%;
+    min-width: 0;
   }
-  .two select {
-    width: 150px;
+  .acts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-top: 4px;
+  }
+  .acts :global(.btn) {
+    justify-content: center;
+  }
+  .t {
+    font-size: 11.5px;
+    white-space: nowrap;
   }
   .tiles {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
     gap: 5px;
-    flex-wrap: wrap;
   }
   .tile {
-    width: 38px;
-    height: 38px;
+    aspect-ratio: 1;
+    min-width: 0;
     border: 0;
     border-radius: 8px;
     background-size: 38px;
@@ -654,17 +633,26 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
   }
   .tile.on {
-    box-shadow: inset 0 0 0 2px #ffc44d;
+    box-shadow: inset 0 0 0 2px var(--ac);
   }
   .tile.own {
     display: grid;
     place-items: center;
-    background: #12141b;
+    background: var(--bg-3);
     color: var(--ink-3);
+  }
+  .now {
+    color: var(--ink-2);
   }
   .colors {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 8px;
+    min-width: 0;
+  }
+  .note {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
 </style>
+

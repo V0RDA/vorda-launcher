@@ -8,6 +8,7 @@
   import DuoCursors from '$lib/studio/duo/DuoCursors.svelte';
   import DuoMarks from '$lib/studio/duo/DuoMarks.svelte';
   import { duoHere } from '$lib/studio/duo/hook';
+  import { perf } from '$lib/state/perf.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import { bounds, ns, questName } from './logic';
   import { questIcon, type Reg } from './registry';
@@ -156,11 +157,25 @@
     panY = h / 2 - ((b.y0 + b.y1) / 2) * uu;
   }
 
-  export function focus(id: string): void {
+  /** квест, к которому перешли из проверки: мигает рамкой (без мигания — при уменьшенной анимации) */
+  let flash = $state<string | null>(null);
+  let flashT: ReturnType<typeof setTimeout> | undefined;
+  /** Квест в центр. После смены главы холст мог ещё не получить новую главу или размер — дождёмся пары кадров;
+   *  и fit() новой главы не должен увести вид обратно. */
+  export function focus(id: string, blink = false, tries = 12): void {
     const q = byId.get(id);
-    if (!q) return;
+    if (!q || w <= 0) {
+      if (tries > 0) requestAnimationFrame(() => focus(id, blink, tries - 1));
+      return;
+    }
+    lastChapter = chapter.id;
     panX = w / 2 - q.x * u;
     panY = h / 2 - q.y * u;
+    if (blink) {
+      flash = id;
+      clearTimeout(flashT);
+      flashT = setTimeout(() => (flash = null), 2200);
+    }
   }
 
   $effect(() => {
@@ -403,6 +418,8 @@
     <div
       class="q"
       class:sel={q.id === selected}
+      class:flash={q.id === flash}
+      class:still={!perf.motion}
       class:target={link?.over === q.id}
       style="left:{sx(q.x)}px;top:{sy(q.y)}px"
       role="button"
@@ -645,6 +662,29 @@
   }
   .q.sel .sh.ftb {
     filter: drop-shadow(0 0 8px rgba(255, 196, 77, 0.55));
+  }
+  /* переход из проверки: рамка вокруг квеста; мигает трижды, при уменьшенной анимации — просто горит */
+  .q.flash::after {
+    content: '';
+    position: absolute;
+    inset: -8px;
+    border: 2px solid var(--warn);
+    border-radius: 12px;
+    pointer-events: none;
+    animation: qflash 0.7s ease-in-out 3;
+  }
+  .q.flash.still::after {
+    animation: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .q.flash::after {
+      animation: none;
+    }
+  }
+  @keyframes qflash {
+    50% {
+      opacity: 0.15;
+    }
   }
   .q.target .mk.line {
     background: var(--ok) !important;

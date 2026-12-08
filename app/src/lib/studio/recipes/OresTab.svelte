@@ -1,6 +1,7 @@
 <script lang="ts">
   // Студия: recipes — руды: сколько жил на чанк, на каких высотах, размер жилы. Сбоку шкала высот «было / стало».
   import Icon from '$lib/icons/Icon.svelte';
+  import { Stepper, Segmented } from '$lib/ui';
   import { useCtx } from './ctx.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import { DIMENSIONS, freq, setOre } from './logic';
@@ -46,7 +47,7 @@
     if (e.size === o.size) e.size = null;
     c.set(setOre(c.spec, e));
   }
-  const val = (e: Event) => +(e.currentTarget as HTMLInputElement).value;
+  let width = $state(0);
   const y = (v: number) => `${((hi - Math.min(hi, Math.max(lo, v))) / (hi - lo)) * 100}%`;
   const h = (a: number, b: number) => `${(Math.max(0, Math.min(hi, b) - Math.max(lo, a)) / (hi - lo)) * 100}%`;
 </script>
@@ -54,38 +55,40 @@
 {#if !ok}
   <div class="card"><div class="hd"><h3>Руды</h3></div><p class="pad muted">Частоту руд датапаком можно менять с Minecraft 1.18. В {c.o?.minecraft} руды задаёт сам мод — пока нет.</p></div>
 {:else}
-  <div class="split">
+  <div class="split" class:narrow={width > 0 && width < 760} bind:clientWidth={width}>
     <div class="card">
       <div class="hd">
         <h3>Руды</h3>
         <span class="grow"></span>
-        {#each Object.entries(DIMENSIONS) as [d, t] (d)}
-          <button class="chip" class:on={dim === d} onclick={() => (dim = d)}>{t}</button>
-        {/each}
+        <Segmented size="sm" value={dim} onchange={(v) => (dim = v)} options={Object.entries(DIMENSIONS).map(([d, t]) => ({ value: d, label: t }))} />
       </div>
       <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Олово, diamond, мод…" /></div>
       <p class="small muted pad">Меняется только в новых чанках: уже открытая карта останется прежней. Работает с 1.18 и новее.</p>
-      <div class="head small muted"><span></span><span>Руда</span><span>Жил на чанк</span><span>Высота, Y</span><span>Размер</span><span></span></div>
       {#each rows as o (o.id)}
         {@const n = cur(o)}
         <div class="row" class:off={n.off} class:edited={n.edited}>
-          <ItemIcon id={o.blocks[0] ?? ''} size={28} />
-          <div class="nm">
-            <b>{c.title('feature', o.id)}</b>
-            <small>{o.id}{o.known ? '' : ' · формат мода — частота примерная'}</small>
+          <div class="rh">
+            <ItemIcon id={o.blocks[0] ?? ''} size={30} />
+            <div class="nm">
+              <b>{c.title('feature', o.id)}</b>
+              <small>{o.id}{o.known ? '' : ' · формат мода — частота примерная'}</small>
+            </div>
+            <span class="fq" title="Сколько жил на чанк">
+              {#if n.off}<b class="down">выключена</b>{:else if n.per !== o.perChunk}<s>{freq(o.perChunk)}</s><i>→</i><b class:up={n.per > o.perChunk} class:down={n.per < o.perChunk}>{freq(n.per)}</b>{:else}<b>{freq(n.per)}</b>{/if}
+            </span>
+            <div class="acts">
+              {#if n.edited}<button class="btn sm ghost" onclick={() => c.set(setOre(c.spec, { feature: o.id, perChunk: null, minY: null, maxY: null, size: null, off: false }))} aria-label="Как было" title="Как было"><Icon name="undo" size={13} /></button>{/if}
+              <button class="btn sm ghost" onclick={() => change(o, { off: !n.off })} title={n.off ? 'Вернуть' : 'Выключить руду'}><Icon name={n.off ? 'eye' : 'x'} size={13} /></button>
+            </div>
           </div>
-          <div class="per">
-            <input class="range" type="range" min="0" max={Math.max(32, Math.ceil(o.perChunk * 3))} step={o.perChunk < 1 ? 0.05 : 1} value={n.per} disabled={n.off || !o.known} oninput={(e) => change(o, { perChunk: val(e) })} aria-label="Жил на чанк" />
-            <small>{#if n.per !== o.perChunk}<s>{freq(o.perChunk)}</s> {/if}{freq(n.per)}</small>
-          </div>
-          <div class="ys">
-            <input class="input n" type="number" value={n.min} disabled={n.off || !o.known} onchange={(e) => change(o, { minY: val(e) })} aria-label="Нижняя высота" />…<input class="input n" type="number" value={n.max} disabled={n.off || !o.known} onchange={(e) => change(o, { maxY: val(e) })} aria-label="Верхняя высота" />
-          </div>
-          <input class="input n" type="number" min="1" max="64" value={n.size} disabled={n.off || !o.known} onchange={(e) => change(o, { size: val(e) })} aria-label="Размер жилы" />
-          <div class="acts">
-            {#if n.edited}<button class="btn sm ghost" onclick={() => c.set(setOre(c.spec, { feature: o.id, perChunk: null, minY: null, maxY: null, size: null, off: false }))} aria-label="Как было"><Icon name="undo" size={13} /></button>{/if}
-            <button class="btn sm ghost" onclick={() => change(o, { off: !n.off })} title={n.off ? 'Вернуть' : 'Выключить руду'}><Icon name={n.off ? 'eye' : 'x'} size={13} /></button>
-          </div>
+          {#if !n.off}
+            <div class="ctl">
+              <Stepper size="sm" label="Жил на чанк" value={n.per} base={o.perChunk} min={0} step={o.perChunk < 1 ? 0.05 : 1} quick disabled={!o.known} onchange={(v) => change(o, { perChunk: v })} />
+              <Stepper size="sm" label="Высота от, Y" value={n.min} base={o.minY} min={lo} max={n.max} int step={4} disabled={!o.known} onchange={(v) => change(o, { minY: v })} />
+              <Stepper size="sm" label="до, Y" value={n.max} base={o.maxY} min={n.min} max={hi} int step={4} disabled={!o.known} onchange={(v) => change(o, { maxY: v })} />
+              <Stepper size="sm" label="Размер жилы" value={n.size} base={o.size} min={1} max={64} int disabled={!o.known} onchange={(v) => change(o, { size: v })} />
+            </div>
+          {/if}
         </div>
       {:else}
         <p class="pad muted">Нет руд в этом измерении.</p>
@@ -135,20 +138,10 @@
   .search .input {
     flex: 1;
   }
-  .head,
   .row {
     display: grid;
-    grid-template-columns: 28px minmax(140px, 1fr) minmax(130px, 190px) 128px 56px 64px;
-    gap: 10px;
-    align-items: center;
-    padding: 6px 16px;
-  }
-  .head {
-    border-top: 1px solid var(--line);
-    padding-top: 8px;
-    font-weight: 700;
-  }
-  .row {
+    gap: 8px;
+    padding: 10px 16px;
     border-top: 1px solid var(--line);
   }
   .row.edited {
@@ -161,12 +154,21 @@
   .row.off .nm b {
     text-decoration: line-through;
   }
+  .rh {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) auto auto;
+    gap: 10px;
+    align-items: center;
+  }
   .nm {
     min-width: 0;
   }
   .nm b {
     display: block;
     font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .nm small {
     display: block;
@@ -176,31 +178,34 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .per {
+  .fq {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .fq b {
+    font-size: 15px;
+    font-weight: 800;
+  }
+  .fq s,
+  .fq i {
+    font-size: 12px;
+    font-style: normal;
+    color: var(--ink-3);
+  }
+  .fq .up {
+    color: var(--warn);
+  }
+  .fq .down {
+    color: var(--ac);
+  }
+  .ctl {
     display: grid;
-    gap: 2px;
-  }
-  .per small {
-    font-size: 11.5px;
-    color: var(--ink-2);
-  }
-  .per s {
-    color: var(--ink-3);
-  }
-  .range {
-    width: 100%;
-    accent-color: var(--ac);
-  }
-  .ys {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    color: var(--ink-3);
-  }
-  .input.n {
-    width: 58px;
-    padding-left: 6px;
-    padding-right: 4px;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px 12px;
+    padding-left: 40px;
   }
   .acts {
     display: flex;
@@ -259,9 +264,15 @@
     left: 50%;
     transform: translateX(-50%);
   }
-  @media (max-width: 1100px) {
-    .split {
-      grid-template-columns: 1fr;
+  .split.narrow {
+    grid-template-columns: 1fr;
+  }
+  .split.narrow .sc {
+    height: 260px;
+  }
+  @media (max-width: 560px) {
+    .ctl {
+      padding-left: 0;
     }
   }
 </style>

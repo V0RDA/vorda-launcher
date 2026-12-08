@@ -4,6 +4,8 @@
 //! в мирах или глобально, либо скриптом KubeJS. Перед записью — снимок «Машины времени» и точная копия всего, что
 //! перезаписываем, — откат в один клик. Пишем только внутри папки сборки и только свои файлы (+ настройки Almost Unified).
 mod analyze;
+mod balance;
+mod cfgfile;
 mod data;
 mod img;
 mod jarcache;
@@ -11,6 +13,7 @@ mod names;
 mod read;
 mod scan;
 pub mod search;
+mod stats;
 #[cfg(test)]
 mod tests;
 mod write;
@@ -95,7 +98,98 @@ struct Env {
     game: PathBuf,
 }
 
+/// Окружение сборки в памяти. Список модов (`content-cache.json` с иконками модов — мегабайты JSON, а без него —
+/// разбор каждого JAR) иначе разбирался на каждый опрос обзора, запрос вкладки и пачку иконок — по 3–6 раз
+/// в секунду, пока сборка читается. Ключ — время изменения описания сборки и папок mods, saves, config.
+fn envs() -> &'static Mutex<HashMap<PathBuf, (String, Instant, Env)>> {
+    static E: OnceLock<Mutex<HashMap<PathBuf, (String, Instant, Env)>>> = OnceLock::new();
+    E.get_or_init(|| Mutex::new(HashMap::new()))
+}
+/// Правку файла внутри config (настройки Almost Unified, загрузчика датапаков) и докачку клиента игры
+/// время папки не ловит — окружение всё равно перечитывается не реже этого
+const ENV_TTL: Duration = Duration::from_secs(10);
+
+fn env_stamp(dir: &Path) -> String {
+    let t = |p: PathBuf| fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("{}|{}|{}|{}", t(dir.join(library::MANIFEST)), t(dir.join("mods")), t(dir.join("saves")), t(dir.join("config")))
+}
+
 fn env(layout: &Layout, dir: &Path) -> Res<Env> {
+    let stamp = env_stamp(dir);
+    if let Some((s, at, e)) = lock(envs()).get(dir) {
+        if *s == stamp && at.elapsed() < ENV_TTL {
+            return Ok(e.clone());
+        }
+    }
+    let e = env_read(layout, dir)?;
+    let mut m = lock(envs());
+    m.retain(|_, v| v.1.elapsed() < ENV_TTL * 6);
+    m.insert(dir.to_path_buf(), (stamp, Instant::now(), e.clone()));
+    Ok(e)
+}
+
+/// Окружение для интерфейса, не задерживая его дольше `ENV_WAIT`. Список модов без `content-cache.json` (первое
+/// открытие после установки сборки, новая версия кэша) — это разбор каждого JAR: 5,6 с на 300 модов по 99 МБ,
+/// на Edenium — десятки секунд, и всё это время на экране был один спиннер. Теперь он строится в фоне,
+/// обзор отвечает этапом «Список модов» (`None`), интерфейс спрашивает снова.
+fn env_soon(layout: &Layout, dir: &Path) -> Res<Option<Env>> {
+    let stamp = env_stamp(dir);
+    if let Some((s, at, e)) = lock(envs()).get(dir) {
+        if *s == stamp && at.elapsed() < ENV_TTL {
+            return Ok(Some(e.clone()));
+        }
+    }
+    if let Some(err) = lock(env_errors()).remove(dir) {
+        return Err(err);
+    }
+    if lock(env_busy()).insert(dir.to_path_buf()) {
+        let (l, d) = (layout.clone(), dir.to_path_buf());
+        let spawned = std::thread::Builder::new().name("studio-recipes-env".into()).spawn(move || {
+            if let Err(err) = env(&l, &d) {
+                lock(env_errors()).insert(d.clone(), err);
+            }
+            lock(env_busy()).remove(&d);
+        });
+        if spawned.is_err() {
+            lock(env_busy()).remove(dir);
+            return env(layout, dir).map(Some);
+        }
+    }
+    let t = Instant::now();
+    while t.elapsed() < ENV_WAIT {
+        std::thread::sleep(Duration::from_millis(15));
+        if !lock(env_busy()).contains(dir) {
+            if let Some(err) = lock(env_errors()).remove(dir) {
+                return Err(err);
+            }
+            if let Some((_, _, e)) = lock(envs()).get(dir) {
+                return Ok(Some(e.clone()));
+            }
+        }
+    }
+    Ok(None)
+}
+const ENV_WAIT: Duration = Duration::from_millis(400);
+fn env_busy() -> &'static Mutex<HashSet<PathBuf>> {
+    static B: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(HashSet::new()))
+}
+fn env_errors() -> &'static Mutex<HashMap<PathBuf, String>> {
+    static B: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Пока строится список модов: версия игры и загрузчик из описания сборки, модов — сколько JAR в папке.
+fn env_listing(layout: &Layout, dir: &Path) -> Res<(Env, usize)> {
+    let manifest = library::read_manifest(dir)?;
+    let minecraft = manifest.get("minecraft").and_then(Value::as_str).ok_or("В сборке не указана версия Minecraft.")?.to_string();
+    let loader = crate::runtime::parse_loader_spec(manifest.get("loader").and_then(Value::as_str))?.map(|(k, _)| k.id().to_string()).unwrap_or_default();
+    let jars = fs::read_dir(dir.join("mods")).map(|rd| rd.flatten().filter(|x| x.file_name().to_string_lossy().to_ascii_lowercase().ends_with(".jar")).count()).unwrap_or(0);
+    let targets = Targets { worlds: Vec::new(), global: None, kubejs: None, recommended: "worlds".into() };
+    Ok((Env { minecraft, loader, mods: Vec::new(), targets, au: None, create: false, client_jar: None, game: layout.minecraft.clone() }, jars))
+}
+
+fn env_read(layout: &Layout, dir: &Path) -> Res<Env> {
     let manifest = library::read_manifest(dir)?;
     let minecraft = manifest.get("minecraft").and_then(Value::as_str).ok_or("В сборке не указана версия Minecraft.")?.to_string();
     let loader = crate::runtime::parse_loader_spec(manifest.get("loader").and_then(Value::as_str))?.map(|(k, _)| k.id().to_string()).unwrap_or_default();
@@ -203,6 +297,8 @@ struct Loaded {
     info: ReadInfo,
     /// Конфликты и материалы для черновика (ключ — хэш черновика и приоритетов): опрос обзора не пересчитывает их
     analysis: Option<(u64, Arc<(Vec<Conflict>, Vec<Material>)>)>,
+    /// Какой черновик (хэш) сейчас анализируется в фоне
+    analyzing: Option<u64>,
 }
 
 /// Как прочиталась сборка — видно автору под заголовком и в отчётах о скорости.
@@ -231,6 +327,9 @@ pub struct Progress {
     pub ms: u64,
     /// Есть частичный список (по уже прочитанным модам)
     pub partial: bool,
+    /// Этап: `list` — список модов (total — JAR в папке), `mods` — разбор модов (done из total), `build` — сборка
+    /// тегов, рецептов, добычи, генерации мира
+    pub stage: &'static str,
 }
 
 fn cache() -> &'static Mutex<HashMap<PathBuf, Loaded>> {
@@ -305,7 +404,7 @@ fn job_for(dir: &Path, e: &Env, key: &str) -> Arc<Job> {
         if let Ok((pack, info)) = &r {
             let mut c = lock(cache());
             c.retain(|k, _| k == &d); // одна сборка в памяти
-            c.insert(d.clone(), Loaded { key: j.key.clone(), pack: pack.clone(), info: info.clone(), analysis: None });
+            c.insert(d.clone(), Loaded { key: j.key.clone(), pack: pack.clone(), info: info.clone(), analysis: None, analyzing: None });
         }
         {
             let mut st = lock(&j.st);
@@ -443,7 +542,7 @@ fn read_pack(dir: &Path, e: &Env, job: &Job) -> Res<(Arc<Pack>, ReadInfo)> {
     let parts = parts(dir, e);
     let total = parts.len();
     let ru = vanilla_russian(e);
-    lock(&job.st).progress = Progress { total, ..Progress::default() };
+    lock(&job.st).progress = Progress { total, stage: "mods", ..Progress::default() };
     // 4 ядра — 3 потока разбора: интерфейс и игра не замирают; память — по одному JAR на поток
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).saturating_sub(1).clamp(1, 3).min(total.max(1));
     let next = AtomicUsize::new(0);
@@ -474,7 +573,10 @@ fn read_pack(dir: &Path, e: &Env, job: &Job) -> Res<(Arc<Pack>, ReadInfo)> {
         }
         drop(tx);
         let mut done = 0;
+        // первый частичный список — почти сразу (по нескольким модам он строится за доли секунды), дальше —
+        // не чаще, чем вдвое дольше последней сборки: на сборке в 300 модов она сама занимает секунды
         let mut snap = Instant::now();
+        let mut every = Duration::from_millis(SNAPSHOT_MS.load(Ordering::Relaxed) / 2);
         for (i, x, hit) in rx {
             got[i] = Some(x);
             done += 1;
@@ -490,8 +592,11 @@ fn read_pack(dir: &Path, e: &Env, job: &Job) -> Res<(Arc<Pack>, ReadInfo)> {
                 break;
             }
             // долгое чтение — список и поиск по уже прочитанному
-            if done < total && snap.elapsed() >= Duration::from_millis(SNAPSHOT_MS.load(Ordering::Relaxed)) {
+            if done < total && snap.elapsed() >= every {
+                let t = Instant::now();
                 let partial = Arc::new(build(e, ru.as_deref(), &parts, &got));
+                let base = SNAPSHOT_MS.load(Ordering::Relaxed);
+                every = if base == 0 { Duration::ZERO } else { Duration::from_millis(base).max(t.elapsed() * 2) };
                 let mut st = lock(&job.st);
                 st.partial = Some(partial);
                 st.progress.partial = true;
@@ -503,7 +608,11 @@ fn read_pack(dir: &Path, e: &Env, job: &Job) -> Res<(Arc<Pack>, ReadInfo)> {
         return Err(STOPPED.into());
     }
     let extract_ms = started.elapsed().as_millis() as u64;
-    lock(&job.st).progress.current = "теги, рецепты, добыча, генерация мира".into();
+    {
+        let mut st = lock(&job.st);
+        st.progress.current = "теги, рецепты, добыча, генерация мира".into();
+        st.progress.stage = "build";
+    }
     let t = Instant::now();
     let pack = Arc::new(build(e, ru.as_deref(), &parts, &got));
     let build_ms = t.elapsed().as_millis() as u64;
@@ -565,6 +674,8 @@ pub struct Overview {
     /// Сборка ещё читается: ход чтения; данные выше — по уже прочитанным модам (или пустые)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loading: Option<Progress>,
+    /// Конфликты и одинаковые материалы ещё считаются в фоне (списки пустые) — спросить обзор ещё раз
+    pub analyzing: bool,
     pub skipped: usize,
     pub targets: Targets,
     pub au: Option<AuInfo>,
@@ -590,13 +701,17 @@ fn priority(e: &Env) -> Vec<String> {
 }
 
 /// Конфликты и одинаковые материалы для черновика: считаются один раз на сборку и черновик (опрос обзора, черновик).
-fn analysis(dir: &Path, pack: &Arc<Pack>, spec: &Spec, e: &Env) -> Arc<(Vec<Conflict>, Vec<Material>)> {
+fn analysis_key(spec: &Spec, prio: &[String]) -> u64 {
     use std::hash::{Hash, Hasher};
-    let prio = priority(e);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     serde_json::to_string(spec).unwrap_or_default().hash(&mut h);
     prio.hash(&mut h);
-    let h = h.finish();
+    h.finish()
+}
+
+fn analysis(dir: &Path, pack: &Arc<Pack>, spec: &Spec, e: &Env) -> Arc<(Vec<Conflict>, Vec<Material>)> {
+    let prio = priority(e);
+    let h = analysis_key(spec, &prio);
     if let Some(a) = lock(cache()).get(dir).filter(|l| Arc::ptr_eq(&l.pack, pack)).and_then(|l| l.analysis.as_ref().filter(|a| a.0 == h).map(|a| a.1.clone())) {
         return a;
     }
@@ -609,12 +724,57 @@ fn analysis(dir: &Path, pack: &Arc<Pack>, spec: &Spec, e: &Env) -> Arc<(Vec<Conf
     a
 }
 
+/// Конфликты и материалы для обзора, не задерживая его: посчитанные — сразу, иначе считаются в фоне (`None`,
+/// обзор говорит `analyzing` и интерфейс спросит ещё). На сборке в 300 модов это секунды — раньше первый экран
+/// после чтения ждал их целиком.
+fn analysis_soon(dir: &Path, pack: &Arc<Pack>, spec: &Spec, e: &Env) -> Option<Arc<(Vec<Conflict>, Vec<Material>)>> {
+    let h = analysis_key(spec, &priority(e));
+    {
+        let mut c = lock(cache());
+        let Some(l) = c.get_mut(dir).filter(|l| Arc::ptr_eq(&l.pack, pack)) else {
+            drop(c);
+            return Some(analysis(dir, pack, spec, e)); // сборки нет в памяти (вытеснена другой) — по-старому
+        };
+        if let Some(a) = l.analysis.as_ref().filter(|a| a.0 == h) {
+            return Some(a.1.clone());
+        }
+        if l.analyzing == Some(h) {
+            return None;
+        }
+        l.analyzing = Some(h);
+    }
+    let (d, p, s, env) = (dir.to_path_buf(), pack.clone(), spec.clone(), e.clone());
+    let spawned = std::thread::Builder::new().name("studio-recipes-analysis".into()).spawn(move || {
+        analysis(&d, &p, &s, &env);
+        if let Some(l) = lock(cache()).get_mut(&d).filter(|l| l.analyzing == Some(h)) {
+            l.analyzing = None;
+        }
+    });
+    if spawned.is_err() {
+        if let Some(l) = lock(cache()).get_mut(dir) {
+            l.analyzing = None;
+        }
+        return Some(analysis(dir, pack, spec, e));
+    }
+    None
+}
+
 /// Обзор сборки. Пока сборка читается — сразу ответ с ходом чтения (и данными по уже прочитанным модам):
 /// интерфейс спрашивает снова, пока `loading` не пропадёт.
 pub fn overview(layout: &Layout, slug: &str) -> Res<Overview> {
     let dir = library::instance_dir(layout, slug)?;
-    let e = env(layout, &dir)?;
-    let (pack, info, loading) = match peek(&dir, &e)? {
+    let (e, listing) = match env_soon(layout, &dir)? {
+        Some(e) => (e, None),
+        None => {
+            let (e, jars) = env_listing(layout, &dir)?;
+            (e, Some(jars))
+        }
+    };
+    let got = match listing {
+        Some(jars) => Got::Loading(Progress { total: jars, stage: "list", current: "список модов".into(), ..Progress::default() }, None),
+        None => peek(&dir, &e)?,
+    };
+    let (pack, info, loading) = match got {
         Got::Ready(p, info) => (p, info, None),
         Got::Loading(prog, partial) => (partial.unwrap_or_else(|| Arc::new(Pack { fmt: Some(Fmt::of(&e.minecraft)), ..Pack::default() })), ReadInfo::default(), Some(prog)),
     };
@@ -623,8 +783,9 @@ pub fn overview(layout: &Layout, slug: &str) -> Res<Overview> {
     }
     let spec = draft(&dir);
     // конфликты и материалы — только по всей сборке (по части модов они врут)
-    let a = if loading.is_none() { analysis(&dir, &pack, &spec, &e) } else { Arc::new((Vec::new(), Vec::new())) };
-    let (conflicts, materials) = (a.0.clone(), a.1.clone());
+    let a = if loading.is_none() { analysis_soon(&dir, &pack, &spec, &e) } else { Some(Arc::new((Vec::new(), Vec::new()))) };
+    let analyzing = a.is_none();
+    let (conflicts, materials) = a.map(|a| (a.0.clone(), a.1.clone())).unwrap_or_default();
     let mut names = BTreeMap::new();
     for id in conflicts.iter().flat_map(|c| &c.outputs).chain(materials.iter().flat_map(|m| m.forms.iter().flat_map(|f| &f.items))) {
         names.insert(id.clone(), pack.name(id));
@@ -638,7 +799,7 @@ pub fn overview(layout: &Layout, slug: &str) -> Res<Overview> {
         ("spawns".into(), pack.spawns.len()),
         ("trades".into(), pack.trades.len()),
         ("items".into(), pack.items.len()),
-        ("mods".into(), e.mods.len()),
+        ("mods".into(), listing.unwrap_or(e.mods.len())),
     ]);
     Ok(Overview {
         fmt: pack.fmt.clone().unwrap_or_else(|| Fmt::of(&e.minecraft)),
@@ -653,6 +814,7 @@ pub fn overview(layout: &Layout, slug: &str) -> Res<Overview> {
         create: e.create,
         changes: if loading.is_none() { write::preview(&pack, &spec) } else { Vec::new() },
         loading,
+        analyzing,
         conflicts,
         materials,
         names,
@@ -727,6 +889,51 @@ pub fn query(layout: &Layout, slug: &str, q: &Query) -> Res<Page> {
 
 /// Строки. `live` (панель «Рецептов») — не ждать: пока сборка читается, строки по уже прочитанным модам и `loading`.
 /// `what: "stop"` — автор ушёл из «Рецептов»: остановить чтение сборки (кэш на диске остаётся).
+/// Правки характеристик в списке «было → стало» черновика: числа как в подсказке игры (с базой игрока).
+fn stat_changes(dir: &Path, pack: &Pack, edits: &[StatEdit]) -> Vec<write::Change> {
+    let snap = balance::load(dir);
+    edits
+        .iter()
+        .map(|e| {
+            let it = snap.as_ref().and_then(|s| s.items.get(&e.id));
+            let hit = it.and_then(|i| i.edit.iter().find(|(_, v)| v["param"] == e.param.as_str()));
+            let (key, base) = hit.map(|(k, v)| (k.as_str(), v["base"].as_f64().unwrap_or(0.0))).unwrap_or((e.param.as_str(), 0.0));
+            let label = match key {
+                "damage" => "урон",
+                "speed" => "скорость атаки",
+                "armor" => "защита",
+                "toughness" => "твёрдость",
+                "knockback" => "сопр. отбрасыванию",
+                "durability" | "max_damage" => "прочность",
+                "max_stack_size" => "стопка",
+                k => k.rsplit([':', '.', '@']).next().unwrap_or(k),
+            };
+            let num = |x: f64| {
+                let r = (x * 100.0).round() / 100.0;
+                if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r}").replace('.', ",") }
+            };
+            let name = if e.kind == "entity" { names::entity(pack, &e.id) } else { pack.name(&e.id) };
+            write::Change {
+                area: "stat".into(),
+                id: format!("{} {}", e.id, e.param),
+                title: format!("{name}: {label}"),
+                was: e.from.map(|f| num(f + base)).unwrap_or_else(|| "—".into()),
+                now: num(e.to + base),
+                works: "1.20.1 Fabric".into(),
+                icon: (e.kind == "item").then(|| e.id.clone()),
+            }
+        })
+        .collect()
+}
+
+/// Числа предмета: из снимка агента, иначе ванильная таблица.
+fn stat_values(snap: Option<&balance::Snap>, id: &str) -> Vec<(String, f64, &'static str)> {
+    match snap.and_then(|s| s.items.get(id)) {
+        Some(s) => s.stats.iter().map(|(k, v)| (k.clone(), *v, "snapshot")).collect(),
+        None => stats::vanilla(id).into_iter().map(|(k, v)| (k.to_string(), v, "vanilla")).collect(),
+    }
+}
+
 fn query_with(layout: &Layout, slug: &str, q: &Query, live: bool) -> Res<Page> {
     let dir = library::instance_dir(layout, slug)?;
     let empty = |loading| Page { total: 0, rows: Vec::new(), names: BTreeMap::new(), titles: BTreeMap::new(), loading };
@@ -734,7 +941,23 @@ fn query_with(layout: &Layout, slug: &str, q: &Query, live: bool) -> Res<Page> {
         stop(&dir);
         return Ok(empty(None));
     }
-    let e = env(layout, &dir)?;
+    let e = if live {
+        match env_soon(layout, &dir)? {
+            Some(e) => e,
+            None => return Ok(empty(Some(Progress { stage: "list", ..Progress::default() }))),
+        }
+    } else {
+        env(layout, &dir)?
+    };
+    // «Характеристики»: состояние снимка агента (и запуск по text = "run") — без чтения рецептов
+    if q.what == "statsnap" {
+        if q.text == "run" {
+            balance::start(layout, &dir, &e.minecraft, &e.loader)?;
+        }
+        let draft: Spec = util::read_json(&dir.join(DRAFT), 4 << 20).ok().flatten().unwrap_or_default();
+        let row = balance::status(&dir, &e.minecraft, &e.loader, &draft.stats);
+        return Ok(Page { total: 1, rows: vec![row], names: BTreeMap::new(), titles: BTreeMap::new(), loading: None });
+    }
     let (pack, loading) = match if live { peek(&dir, &e)? } else { load(&dir, &e).map(|(p, _)| Got::Ready(p, ReadInfo::default()))? } {
         Got::Ready(p, _) => (p, None),
         Got::Loading(prog, Some(p)) => (p, Some(prog)),
@@ -840,6 +1063,96 @@ fn query_with(layout: &Layout, slug: &str, q: &Query, live: bool) -> Res<Page> {
                 let size = if tagged { p.tag(&id).len() } else { 0 };
                 json!({ "id": id, "tagSize": size, "items": if tagged { p.tag(&id).into_iter().take(6).collect::<Vec<_>>() } else { Vec::new() } })
             }).collect())
+        }
+        // «Характеристики»: моды, у которых есть что показать (оружие, броня, инструменты, магия, настройки)
+        "statmods" => {
+            let mods: Vec<(String, String)> = e.mods.iter().map(|m| (m.0.clone(), m.1.clone())).collect();
+            let files = stats::configs(&dir);
+            let cfg = stats::config_rows(&files, &mods, "");
+            let tagged = stats::tag_groups(p);
+            let snap = balance::load(&dir);
+            let hint = |id: &str| snap.as_ref().and_then(|s| s.items.get(id)).map_or("", balance::group_of);
+            let mut per: BTreeMap<String, (BTreeMap<&str, usize>, usize, usize)> = BTreeMap::new();
+            for id in &p.items {
+                let g = stats::group_with(p, id, &tagged, &hint);
+                if !g.is_empty() {
+                    *per.entry(namespace(id).to_string()).or_default().0.entry(g).or_default() += 1;
+                }
+            }
+            for r in &cfg {
+                let x = per.entry(r["mod"].as_str().unwrap_or("-").to_string()).or_default();
+                x.2 += 1;
+                if r["stat"].as_str().is_some_and(|s| !s.is_empty()) {
+                    x.1 += 1;
+                }
+            }
+            let mut rows: Vec<Value> = per
+                .into_iter()
+                .filter(|(ns, _)| n.as_ref().is_none_or(|_| ranked([ns.clone()].iter(), &n, |x| vec![mod_label(&e, x), x.clone()]).len() == 1))
+                .map(|(ns, (groups, stat, all))| json!({ "id": ns, "name": if ns == "-" { "Без мода".to_string() } else { mod_label(&e, &ns) }, "groups": groups, "statSettings": stat, "settings": all }))
+                .collect();
+            rows.sort_by_key(|r| (r["id"] == "minecraft", std::cmp::Reverse(r["statSettings"].as_u64().unwrap_or(0) * 10 + r["groups"].as_object().map_or(0, |g| g.values().filter_map(Value::as_u64).sum::<u64>())), r["name"].as_str().unwrap_or("").to_lowercase()));
+            (rows.len(), rows)
+        }
+        // «Характеристики»: все значения по группе и параметру во всей сборке — для «места в сборке» до и после правки
+        "statpool" => {
+            let snap = balance::load(&dir);
+            let tagged = stats::tag_groups(p);
+            let hint = |id: &str| snap.as_ref().and_then(|s| s.items.get(id)).map_or("", balance::group_of);
+            let mut pool: BTreeMap<(&str, String), Vec<f64>> = BTreeMap::new();
+            for id in &p.items {
+                let g = stats::group_with(p, id, &tagged, &hint);
+                if g.is_empty() {
+                    continue;
+                }
+                for (k, v, _) in stat_values(snap.as_deref(), id) {
+                    pool.entry((g, k)).or_default().push(v);
+                }
+            }
+            let rows: Vec<Value> = pool
+                .into_iter()
+                .map(|((g, k), mut v)| {
+                    v.sort_by(|a, b| b.total_cmp(a));
+                    json!({ "group": g, "stat": k, "values": v })
+                })
+                .collect();
+            (rows.len(), rows)
+        }
+        // предметы мода по группам (что известно о числах) и его настройки баланса из конфигов
+        "stats" => {
+            let mods: Vec<(String, String)> = e.mods.iter().map(|m| (m.0.clone(), m.1.clone())).collect();
+            let ns = q.filter.as_str();
+            let snap = balance::load(&dir);
+            let known = |id: &str| stat_values(snap.as_deref(), id);
+            let hint = |id: &str| snap.as_ref().and_then(|s| s.items.get(id)).map_or("", balance::group_of);
+            let mut rows: Vec<Value> = if ns == "-" { Vec::new() } else { stats::items(p, ns, &known, &hint) };
+            for r in &mut rows {
+                r["kind"] = json!("item");
+                if let Some(id) = r["id"].as_str() {
+                    ids.insert(id.to_string());
+                    if let Some(s) = snap.as_ref().and_then(|s| s.items.get(id)) {
+                        r["edit"] = json!(s.edit);
+                        r["was"] = json!(s.was);
+                    }
+                }
+            }
+            if !ns.is_empty() {
+                rows.extend(stats::config_rows(&stats::configs(&dir), &mods, ns).into_iter().map(|mut r| {
+                    r["kind"] = json!("config");
+                    r
+                }));
+            }
+            if n.is_some() {
+                let names: Vec<String> = rows.iter().map(|r| r["id"].as_str().map(|i| format!("{} {i}", p.name(i))).unwrap_or_else(|| format!("{} {}", r["key"].as_str().unwrap_or(""), r["file"].as_str().unwrap_or("")))).collect();
+                let keep: HashSet<&String> = ranked(names.iter(), &n, |s| vec![s.clone()]).into_iter().collect();
+                let mut i = 0;
+                rows.retain(|_| {
+                    let k = keep.contains(&names[i]);
+                    i += 1;
+                    k
+                });
+            }
+            (rows.len(), rows.into_iter().take(3000).collect())
         }
         _ => return Err("Неизвестный раздел.".into()),
     };
@@ -1033,6 +1346,9 @@ pub struct DraftReport {
     pub warnings: Vec<String>,
     /// Ошибка, из-за которой применить нельзя (понятным текстом)
     pub error: Option<String>,
+    /// Ошибка про «куда записать» (нет миров, нет KubeJS или глобального загрузчика) — решает хозяин; гостю «Студии
+    /// вдвоём» её не показываем
+    pub error_where: bool,
     pub target: String,
     pub files: Vec<PlannedFile>,
 }
@@ -1085,7 +1401,10 @@ fn plan(dir: &Path, e: &Env, pack: &Pack, spec: &Spec) -> Res<Plan> {
             files.insert(format!("{base}/{p}"), b.clone());
         }
     };
+    // только характеристики (или пустой черновик) — ни датапака, ни скрипта: прежние уберёт журнал Студии
+    let recipes = !spec.is_empty();
     match target.as_str() {
+        _ if !recipes => {}
         "worlds" => {
             if e.targets.worlds.is_empty() && !spec.is_empty() {
                 return Err("В сборке ещё нет миров. Создай мир (или выбери KubeJS / глобальный датапак) — датапак кладётся в папку мира.".into());
@@ -1123,9 +1442,20 @@ fn plan(dir: &Path, e: &Env, pack: &Pack, spec: &Spec) -> Res<Plan> {
         }
         files.insert(au.file.clone(), text.into_bytes());
     }
+    // «Характеристики»: патч агента VORDA Balance и сам агент (если его в mods нет или его поставила Студия)
     let old = ledger(dir);
+    let mut warnings = out.warnings;
+    if !spec.stats.is_empty() {
+        let agent = balance::agent_for(&e.minecraft, &e.loader).ok_or_else(|| balance::unsupported(&e.minecraft, &e.loader))?;
+        files.insert(balance::PATCH_FILE.into(), balance::patch_bytes(&e.minecraft, &e.loader, &spec.stats));
+        let jar = format!("mods/{}", agent.file);
+        if balance::agent_in(dir).is_none() || old.files.contains(&jar) {
+            files.insert(jar, agent.bytes.to_vec());
+            warnings.push(format!("В mods добавится служебный мод VORDA Balance ({} КБ): он ставит правки характеристик. Нужен и на сервере сборки — входит в экспорт.", agent.bytes.len() / 1024));
+        }
+    }
     let remove: Vec<String> = old.files.iter().filter(|f| !files.contains_key(*f) && Some(f.as_str()) != e.au.as_ref().map(|a| a.file.as_str())).cloned().collect();
-    Ok(Plan { target, files, remove, warnings: out.warnings })
+    Ok(Plan { target, files, remove, warnings })
 }
 
 fn file_status(dir: &Path, p: &str, bytes: &[u8]) -> &'static str {
@@ -1145,7 +1475,8 @@ pub fn save_draft(layout: &Layout, slug: &str, spec: Spec) -> Res<DraftReport> {
     util::write_json(&dir.join(DRAFT), &spec)?;
     // те же конфликты, что покажет обзор с этим черновиком (считаются один раз)
     let conflicts = analysis(&dir, &pack, &spec, &e).0.iter().filter(|c| c.recipes.iter().any(|r| r.starts_with("vorda_studio:"))).cloned().collect();
-    let changes = write::preview(&pack, &spec);
+    let mut changes = write::preview(&pack, &spec);
+    changes.extend(stat_changes(&dir, &pack, &spec.stats));
     let (error, warnings, files, target) = match plan(&dir, &e, &pack, &spec) {
         Ok(p) => {
             let mut files: Vec<PlannedFile> = p
@@ -1159,7 +1490,8 @@ pub fn save_draft(layout: &Layout, slug: &str, spec: Spec) -> Res<DraftReport> {
         }
         Err(err) => (Some(err), Vec::new(), Vec::new(), resolve_target(&spec, &e).unwrap_or_default()),
     };
-    Ok(DraftReport { changes, conflicts, warnings, error, target, files })
+    let error_where = error.is_some() && resolve_target(&spec, &e).map_or(true, |t| t == "worlds" && e.targets.worlds.is_empty() && !spec.is_empty());
+    Ok(DraftReport { changes, conflicts, warnings, error, error_where, target, files })
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -1446,6 +1778,162 @@ mod integration {
         assert!(undo(&layout, "test-pack").is_err(), "второй откат — нечего");
     }
 
+    /// Все файлы сборки (кроме служебной .vorda) → содержимое: откат должен вернуть их побайтно.
+    fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn go(root: &Path, cur: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in fs::read_dir(cur).unwrap().flatten() {
+                let p = e.path();
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+                if rel == ".vorda" {
+                    continue;
+                }
+                if p.is_dir() {
+                    go(root, &p, out);
+                } else {
+                    out.insert(rel, fs::read(&p).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        go(dir, dir, &mut out);
+        out
+    }
+
+    fn sword_edit(to: f64) -> StatEdit {
+        StatEdit { kind: "item".into(), id: "minecraft:diamond_sword".into(), param: "attr:minecraft:generic.attack_damage@mainhand".into(), from: Some(6.0), to }
+    }
+
+    #[test]
+    fn stats_apply_writes_patch_and_agent_and_undo_is_bytewise() {
+        let t = tempfile::tempdir().unwrap();
+        let layout = Layout::new(t.path());
+        let dir = layout.instances().join("stat-pack");
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        fs::write(dir.join("mods/other.jar"), b"PK-other").unwrap();
+        fs::create_dir_all(dir.join("config")).unwrap();
+        fs::write(dir.join("config/mod.toml"), "damage = 5\n").unwrap();
+        fs::write(dir.join(library::MANIFEST), r#"{"name":"Тест","minecraft":"1.20.1","loader":"fabric-0.16.10"}"#).unwrap();
+        fake_pack(&dir, false);
+        let before = tree(&dir);
+        let agent = balance::agent_for("1.20.1", "fabric").unwrap();
+        let jar = format!("mods/{}", agent.file);
+
+        let spec = Spec { stats: vec![sword_edit(8.0)], ..Spec::default() };
+        let p = plan(&dir, &env(&layout, &dir).unwrap(), &Pack::default(), &spec).unwrap();
+        assert!(p.warnings.iter().any(|w| w.contains("VORDA Balance")));
+        let r = apply(&layout, "stat-pack", spec, &Cancel::new()).unwrap();
+        assert!(r.written.contains(&balance::PATCH_FILE.to_string()) && r.written.contains(&jar), "{:?}", r.written);
+        assert_eq!(fs::read(dir.join(&jar)).unwrap(), agent.bytes);
+        let patch: Value = serde_json::from_slice(&fs::read(dir.join(balance::PATCH_FILE)).unwrap()).unwrap();
+        assert_eq!(patch["entries"][0]["to"], 8.0);
+        assert_eq!(patch["entries"][0]["from"], 6.0);
+
+        // вторая правка того же предмета: агент остаётся (его ставила Студия), патч новый
+        let r2 = apply(&layout, "stat-pack", Spec { stats: vec![sword_edit(10.0)], ..Spec::default() }, &Cancel::new()).unwrap();
+        assert!(r2.removed.is_empty(), "{:?}", r2.removed);
+        assert!(dir.join(&jar).is_file());
+        // убрать все правки — уходят и патч, и агент
+        let r3 = apply(&layout, "stat-pack", Spec::default(), &Cancel::new()).unwrap();
+        assert!(r3.removed.contains(&jar) && r3.removed.contains(&balance::PATCH_FILE.to_string()), "{:?}", r3.removed);
+        undo(&layout, "stat-pack").unwrap();
+        assert!(dir.join(&jar).is_file(), "откат последнего: правка 10 снова на месте");
+
+        // с чистого листа: применить и откатить — сборка побайтно как была
+        let t2 = tempfile::tempdir().unwrap();
+        let layout2 = Layout::new(t2.path());
+        let d2 = layout2.instances().join("p");
+        fs::create_dir_all(d2.join("mods")).unwrap();
+        for (rel, b) in &before {
+            let p = d2.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b).unwrap();
+        }
+        apply(&layout2, "p", Spec { stats: vec![sword_edit(8.0)], ..Spec::default() }, &Cancel::new()).unwrap();
+        assert_ne!(tree(&d2), before);
+        undo(&layout2, "p").unwrap();
+        assert_eq!(tree(&d2), before, "откат возвращает каждый файл побайтно, лишнего не остаётся");
+    }
+
+    #[test]
+    fn stats_on_unsupported_version_say_so() {
+        let t = tempfile::tempdir().unwrap();
+        let layout = Layout::new(t.path());
+        let dir = layout.instances().join("forge-pack");
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        fs::write(dir.join(library::MANIFEST), r#"{"name":"Тест","minecraft":"1.19.2","loader":"forge-43.3.0"}"#).unwrap();
+        fake_pack(&dir, false);
+        let err = apply(&layout, "forge-pack", Spec { stats: vec![sword_edit(8.0)], ..Spec::default() }, &Cancel::new()).unwrap_err();
+        assert!(err.contains("1.19.2"), "{err}");
+        assert!(!dir.join(balance::PATCH_FILE).exists());
+    }
+
+    /// Сквозной прогон на настоящей сборке (вручную, ≈1–2 мин):
+    /// `VORDA_STATS_E2E=C:/Users/Player/vorda-packtest/data VORDA_STATS_E2E_SLUG=melnitsa cargo test --lib real_snapshot -- --ignored --nocapture`.
+    /// Папка профиля только читается: сборка копируется во временную (моды — жёсткие ссылки), игра и Java — через
+    /// соединения каталогов.
+    #[test]
+    #[ignore]
+    fn real_snapshot_patch_verify_undo() {
+        let Ok(data) = std::env::var("VORDA_STATS_E2E") else { return };
+        let slug = std::env::var("VORDA_STATS_E2E_SLUG").unwrap_or_else(|_| "melnitsa".into());
+        let src = Path::new(&data).join("instances").join(&slug);
+        let t = tempfile::tempdir().unwrap();
+        let layout = Layout::new(t.path());
+        for d in ["minecraft", "java"] {
+            let ok = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(t.path().join(d).to_string_lossy().replace('/', "\\")).arg(Path::new(&data).join(d).to_string_lossy().replace('/', "\\")).output().unwrap().status.success();
+            assert!(ok, "соединение {d}");
+        }
+        let dir = layout.instances().join(&slug);
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        fs::create_dir_all(dir.join(".vorda")).unwrap();
+        fs::copy(src.join(library::MANIFEST), dir.join(library::MANIFEST)).unwrap();
+        fs::copy(src.join(".vorda/runtime.json"), dir.join(".vorda/runtime.json")).unwrap();
+        for e in fs::read_dir(src.join("mods")).unwrap().flatten() {
+            if e.path().is_file() {
+                fs::hard_link(e.path(), dir.join("mods").join(e.file_name())).unwrap();
+            }
+        }
+        balance::copy_tree_pub(&src.join("config"), &dir.join("config")).unwrap();
+        let e = env(&layout, &dir).unwrap();
+        let agent = balance::agent_for(&e.minecraft, &e.loader).unwrap();
+        let before = tree(&dir);
+        let v = |id: &str, k: &str| balance::load(&dir).unwrap().items[id].stats.iter().find(|(x, _)| x == k).map(|x| x.1);
+
+        let t0 = Instant::now();
+        balance::run(&layout, &dir, &agent, &e.minecraft, &e.loader).unwrap();
+        println!("снимок 1: {} мс", t0.elapsed().as_millis());
+        assert_eq!(v("minecraft:diamond_sword", "damage"), Some(7.0));
+        assert_eq!(v("minecraft:diamond_sword", "durability"), Some(1561.0));
+        let s1 = balance::load(&dir).unwrap();
+        let ed = &s1.items["minecraft:diamond_sword"].edit;
+        let from = ed["damage"]["from"].as_f64().unwrap();
+        let base = ed["damage"]["base"].as_f64().unwrap();
+
+        let spec = Spec {
+            stats: vec![
+                StatEdit { kind: "item".into(), id: "minecraft:diamond_sword".into(), param: ed["damage"]["param"].as_str().unwrap().into(), from: Some(from), to: 10.0 - base },
+                StatEdit { kind: "item".into(), id: "minecraft:diamond_sword".into(), param: "max_damage".into(), from: Some(1561.0), to: 2000.0 },
+            ],
+            ..Spec::default()
+        };
+        let r = apply(&layout, &slug, spec, &Cancel::new()).unwrap();
+        println!("применено: {:?}, снимок «Машины времени» {}", r.written, r.snapshot_id);
+        let t1 = Instant::now();
+        balance::run(&layout, &dir, &agent, &e.minecraft, &e.loader).unwrap();
+        println!("снимок 2 (проверка): {} мс", t1.elapsed().as_millis());
+        let s2 = balance::load(&dir).unwrap();
+        assert!(s2.patches.iter().all(|p| p["state"] == "applied"), "{:?}", s2.patches);
+        assert_eq!(v("minecraft:diamond_sword", "damage"), Some(10.0), "игра читает новый урон");
+        assert_eq!(v("minecraft:diamond_sword", "durability"), Some(2000.0));
+        assert_eq!(s2.items["minecraft:diamond_sword"].was.get("damage"), Some(&7.0));
+
+        undo(&layout, &slug).unwrap();
+        assert_eq!(tree(&dir), before, "откат — побайтно");
+        balance::run(&layout, &dir, &agent, &e.minecraft, &e.loader).unwrap();
+        assert_eq!(v("minecraft:diamond_sword", "damage"), Some(7.0), "после отката игра снова видит 7");
+        println!("готово за {} с", t0.elapsed().as_secs());
+    }
+
     /// Сборка с модами-JAR: в каждом рецепт и тег, у первого — перевод.
     fn pack_with_jars(n: usize) -> (tempfile::TempDir, PathBuf, Env) {
         use std::io::Write;
@@ -1587,6 +2075,149 @@ mod integration {
         assert_eq!(warm.cached, 120);
         eprintln!("СКОРОСТЬ: первое чтение {cold_wall:?} ({cold:?}), повторное {warm_wall:?} ({warm:?})");
         assert!(warm_wall < Duration::from_secs(1), "повторное открытие 120 модов: {warm_wall:?}");
+    }
+
+    /// Открытие «Рецептов», как его видит интерфейс: опрос обзора раз в 150 мс до конца чтения и анализа.
+    /// Возвращает строку отчёта: первый ответ, первые данные (частичный список), сборка, готово, конфликты.
+    fn open_like_ui(layout: &Layout, label: &str) -> (Overview, String) {
+        let ms = |t: Instant| t.elapsed().as_millis();
+        let t0 = Instant::now();
+        let (mut first, mut partial, mut build, mut ready, mut slowest, mut polls) = (None, None, None, None, 0, 0);
+        loop {
+            let tp = Instant::now();
+            let o = overview(layout, "p").unwrap();
+            slowest = slowest.max(ms(tp));
+            polls += 1;
+            first.get_or_insert(ms(t0));
+            match &o.loading {
+                Some(p) => {
+                    if p.partial && partial.is_none() {
+                        let tq = Instant::now();
+                        let page = query_with(layout, "p", &serde_json::from_value(json!({"what": "recipes", "limit": 60})).unwrap(), true).unwrap();
+                        partial = Some(format!("{} мс ({} рецептов, вкладка {} мс)", ms(t0), page.total, ms(tq)));
+                    }
+                    if p.stage == "build" && build.is_none() {
+                        build = Some(ms(t0));
+                    }
+                }
+                None => {
+                    ready.get_or_insert(ms(t0));
+                    if !o.analyzing {
+                        let line = format!(
+                            "{label}: первый ответ {} мс · первые данные {} · сборка данных с {} мс · рецепты готовы {} мс · конфликты {} мс · самый долгий опрос {slowest} мс из {polls} · чтение {:?}",
+                            first.unwrap_or(0),
+                            partial.unwrap_or_else(|| "сразу полные".into()),
+                            build.map_or("—".into(), |b| b.to_string()),
+                            ready.unwrap_or(0),
+                            ms(t0),
+                            o.read
+                        );
+                        return (o, line);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    }
+
+    /// Замер по этапам на настоящих модах (вручную, в общий прогон не входит):
+    /// `VORDA_RECIPES_BENCH=<папка с JAR>;<ещё папка>`, `VORDA_RECIPES_BENCH_GAME=<папка minecraft лаунчера>` (клиент
+    /// игры и русский язык), `VORDA_RECIPES_BENCH_N=300` (модов не хватает — повторяются под другими именами), затем
+    /// `cargo test --lib studio_recipes::integration::bench_real_mods -- --ignored --nocapture`.
+    /// JAR не копируются: жёсткие ссылки во временной папке (их только читают).
+    #[test]
+    #[ignore]
+    fn bench_real_mods() {
+        let ms = |t: Instant| t.elapsed().as_millis();
+        let src = std::env::var("VORDA_RECIPES_BENCH").expect("VORDA_RECIPES_BENCH — папки с модами через ;");
+        let n: usize = std::env::var("VORDA_RECIPES_BENCH_N").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+        let mut jars: Vec<PathBuf> = src
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .flat_map(|d| fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "jar"))
+            .collect();
+        jars.sort();
+        assert!(!jars.is_empty(), "в папках нет JAR");
+        let t = tempfile::tempdir().unwrap();
+        let mut layout = Layout::new(t.path());
+        if let Ok(g) = std::env::var("VORDA_RECIPES_BENCH_GAME") {
+            layout.minecraft = PathBuf::from(g);
+        }
+        let dir = t.path().join("instances/p");
+        fs::create_dir_all(dir.join("mods")).unwrap();
+        fs::write(dir.join(library::MANIFEST), r#"{"name":"Замер","minecraft":"1.20.1","loader":"forge-47.3.0"}"#).unwrap();
+        let mut bytes = 0;
+        for i in 0..n.max(1) {
+            let j = &jars[i % jars.len()];
+            let to = dir.join("mods").join(format!("{:02}-{}", i / jars.len(), j.file_name().unwrap().to_string_lossy()));
+            if fs::hard_link(j, &to).is_err() {
+                fs::copy(j, &to).unwrap();
+            }
+            bytes += fs::metadata(&to).map(|m| m.len()).unwrap_or(0);
+        }
+        let mut rep = vec![format!("сборка: {n} модов ({} разных JAR, {} МБ)", jars.len(), bytes >> 20)];
+
+        let t0 = Instant::now();
+        let e = env_read(&layout, &dir).unwrap();
+        rep.push(format!("список модов впервые (без content-cache.json, разбор каждого JAR): {} мс, модов {}", ms(t0), e.mods.len()));
+        let t0 = Instant::now();
+        env_read(&layout, &dir).unwrap();
+        rep.push(format!("список модов из content-cache.json — раньше так на КАЖДЫЙ опрос, вкладку и пачку иконок: {} мс", ms(t0)));
+        let t0 = Instant::now();
+        for _ in 0..100 {
+            env(&layout, &dir).unwrap();
+        }
+        rep.push(format!("список модов из памяти (теперь): {} мкс на вызов", t0.elapsed().as_micros() / 100));
+        let t0 = Instant::now();
+        let ru = vanilla_russian(&e);
+        rep.push(format!("русский язык ванили: {} мс ({})", ms(t0), if ru.is_some() { "есть" } else { "нет" }));
+
+        let (o, line) = open_like_ui(&layout, "первое открытие (без кэша)");
+        rep.push(line);
+        rep.push(format!("данные: {:?}", o.counts));
+        let (pack, _) = load(&dir, &e).unwrap();
+        let t0 = Instant::now();
+        let a = analysis(&dir, &pack, &Spec { removed: vec!["x:y".into()], ..Spec::default() }, &e);
+        rep.push(format!("конфликты и материалы — раньше первый обзор после чтения ждал их: {} мс ({} конфликтов, {} материалов)", ms(t0), a.0.len(), a.1.len()));
+        let t0 = Instant::now();
+        let _ = write::preview(&pack, &Spec::default());
+        rep.push(format!("предпросмотр изменений: {} мс", ms(t0)));
+        let ids: Vec<String> = pack.items.iter().take(120).cloned().collect();
+        let t0 = Instant::now();
+        let got = icons(&layout, "p", &ids).unwrap();
+        rep.push(format!("иконки, первый экран (120 предметов, параллельно с фоновым прогревом): {} мс, есть {}", ms(t0), got.len()));
+        let t0 = Instant::now();
+        icons(&layout, "p", &ids).unwrap();
+        rep.push(format!("те же иконки ещё раз: {} мс", ms(t0)));
+
+        let t0 = Instant::now();
+        let o = overview(&layout, "p").unwrap();
+        rep.push(format!("повторное открытие в том же запуске (сборка в памяти): {} мс, конфликты в фоне: {}", ms(t0), o.analyzing));
+        drop(pack);
+
+        // перезапуск лаунчера: память пуста, на диске — кэш разбора JAR и список модов
+        while lock(warming()).contains(&dir) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        lock(cache()).clear();
+        lock(envs()).clear();
+        lock(icon_mem()).clear();
+        let (_, line) = open_like_ui(&layout, "после перезапуска (кэш на диске)");
+        rep.push(line);
+        // первое открытие сборки, у которой ещё нет списка модов (`content-cache.json`) — раньше первый ответ ждал его
+        while lock(warming()).contains(&dir) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        lock(cache()).clear();
+        lock(envs()).clear();
+        fs::remove_file(dir.join(".vorda/content-cache.json")).unwrap();
+        let (o, line) = open_like_ui(&layout, "без списка модов (новая сборка)");
+        rep.push(line);
+        assert_eq!(o.counts["mods"], n);
+        let cache_mb = fs::read_dir(dir.join(jarcache::DIR)).unwrap().flatten().map(|e| e.metadata().map(|m| m.len()).unwrap_or(0)).sum::<u64>() >> 20;
+        rep.push(format!("кэш разбора на диске: {cache_mb} МБ"));
+        eprintln!("\nЗАМЕР «Рецептов»\n{}\n", rep.join("\n"));
     }
 
     #[test]

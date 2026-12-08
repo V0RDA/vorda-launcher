@@ -14,7 +14,7 @@
   const dirty = $derived(JSON.stringify(c.spec) !== JSON.stringify(c.o?.applied ?? emptySpec()));
   const targets = $derived(c.o?.targets);
   const chosen = $derived<Exclude<Target, 'auto'>>(c.spec.target === 'auto' ? (targets?.recommended ?? 'worlds') : c.spec.target);
-  const AREA: Record<string, string> = { recipe: 'Рецепт', remove: 'Убрать', unify: 'Материал', loot: 'Добыча', ore: 'Руда', spawn: 'Моб', trade: 'Торговля' };
+  const AREA: Record<string, string> = { recipe: 'Рецепт', remove: 'Убрать', unify: 'Материал', loot: 'Добыча', ore: 'Руда', spawn: 'Моб', trade: 'Торговля', stat: 'Характеристика' };
   let showFiles = $state(false);
   let openFile = $state<string | null>(null);
 
@@ -51,7 +51,7 @@
   {#if r?.warnings.length}
     <div class="warn small">{#each r.warnings as w (w)}<p>{w}</p>{/each}</div>
   {/if}
-  {#if r?.error}<div class="err small">{r.error}</div>{/if}
+  {#if r?.error && !(c.guest && r.errorWhere)}<div class="err small">{r.error}</div>{/if}
 
   {#if targets && !c.guest}
     <div class="where">
@@ -161,6 +161,13 @@
     gap: 4px;
     font-size: 12.5px;
     margin-top: 2px;
+    min-width: 0;
+    /* длинные id рецептов без пробелов переносятся, а не раздвигают корзину */
+    overflow-wrap: anywhere;
+  }
+  .wn s,
+  .wn em {
+    min-width: 0;
   }
   .wn s {
     color: var(--ink-3);
@@ -328,8 +335,20 @@
   }
   .acts {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     padding: 12px 16px 16px;
+  }
+  /* длинные подписи («Откатить применённое (8 декабря в 21:34)») переносятся, а не раздвигают корзину */
+  .acts .btn {
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+  }
+  .acts .btn.sm {
+    height: auto;
+    min-height: 32px;
+    padding-block: 6px;
   }
   .acts small {
     font-size: 11px;

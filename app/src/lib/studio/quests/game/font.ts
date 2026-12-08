@@ -174,7 +174,9 @@ export class McFont {
             this.glyphs.set(cp, { tex: t, x: rx * cw, y: ry * ch, w, h: ch, scale, up: 7 - ascent, adv: Math.floor(0.5 + w * scale) + 1 });
           }),
         );
-      } else if (p.type !== 'reference') {
+      } else if (p.type !== 'reference' && p.type !== 'unihex' && p.type !== 'legacy_unicode') {
+        // unifont (unihex / legacy_unicode) — запас игры для редких символов: буквы и значки рисуют bitmap-шрифты,
+        // а «нет в сборке» про него только пугает
         this.unsupported.push(p.type);
       }
     }
@@ -318,9 +320,10 @@ const sameStyle = (a: Style, b: Style) =>
 
 /**
  * Раскрыть `minecraft:font/default.json` всех слоёв (от слабого к сильному) в один список провайдеров.
- * Игра складывает провайдеры слоёв: сильный слой — первым. reference грузится через json(id).
+ * Игра складывает провайдеры слоёв: сильный слой — первым. reference — шрифт `ns:имя` целиком, тоже всех слоёв:
+ * json(id) отдаёт файл (один слой) или список слоёв от слабого к сильному.
  */
-export function expandProviders(layers: string[], json: (id: string) => string | null): Provider[] {
+export function expandProviders(layers: string[], json: (id: string) => string | string[] | null): Provider[] {
   const out: Provider[] = [];
   const seen = new Set<string>();
   const add = (list: Provider[]) => {
@@ -330,9 +333,9 @@ export function expandProviders(layers: string[], json: (id: string) => string |
         seen.add(p.id);
         const [ns, path] = p.id.includes(':') ? p.id.split(':') : ['minecraft', p.id];
         const t = json(`${ns}:font/${path}.json`);
-        if (t) {
+        for (const l of typeof t === 'string' ? [t] : [...(t ?? [])].reverse()) {
           try {
-            add(JSON.parse(t).providers ?? []);
+            add(JSON.parse(l).providers ?? []);
           } catch {
             /* битый файл — как будто нет */
           }

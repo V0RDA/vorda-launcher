@@ -2,6 +2,7 @@
   // Студия: recipes — конструктор рецепта: станция, сетка 3×3 или слоты станции, результат. Клик по слоту — выбор предмета,
   // правый клик — очистить. Машины модов — только простые Create (пресс, дробилка…) и только там, где их формат стабилен.
   import Icon from '$lib/icons/Icon.svelte';
+  import { Stepper } from '$lib/ui';
   import { useCtx } from './ctx.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
@@ -117,10 +118,12 @@
 
   <div class="opts">
     {#if !cooking}
-      <label>Сколько <input class="input" type="number" min="1" max="64" bind:value={r.count} /></label>
+      <div class="fld"><Stepper size="sm" label="Сколько получится" value={r.count} min={1} max={64} int onchange={(v) => (r.count = v)} /></div>
     {:else}
-      <label>Опыт <input class="input" type="number" min="0" max="100" step="0.05" bind:value={r.experience} /></label>
-      <label>Время, тиков <input class="input" type="number" min="0" max="32000" placeholder={String(timeHint)} bind:value={r.time} /></label>
+      <div class="fld"><Stepper size="sm" label="Опыт" value={r.experience} min={0} max={100} step={0.05} onchange={(v) => (r.experience = v)} /></div>
+      <div class="fld">
+        <Stepper size="sm" label="Время, тиков ({((r.time || timeHint) / 20).toLocaleString('ru-RU')} с)" value={r.time || timeHint} base={timeHint} min={1} max={32000} int step={20} quick onchange={(v) => (r.time = v === timeHint ? 0 : v)} />
+      </div>
     {/if}
     {#if r.kind === 'shapeless'}<span class="muted small">Порядок не важен — можно класть куда угодно.</span>{/if}
     {#if r.kind === 'shaped'}<span class="muted small">Форма сжимается к углу: «палка под углём» работает в любой клетке.</span>{/if}
@@ -228,15 +231,8 @@
     gap: 12px 16px;
     padding: 14px 16px 0;
   }
-  .opts label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: var(--ink-2);
-  }
-  .opts .input {
-    width: 84px;
+  .fld {
+    width: 180px;
   }
   .ft {
     display: flex;

@@ -25,6 +25,9 @@
   };
   const catLine = (fs: { sign: string }[]) => [count(fs, '~', 'изменено'), count(fs, '+', 'добавлено'), count(fs, '−', 'убрано')].filter(Boolean).join(', ');
   let openCat = $state<string | null>(null);
+  // список версий: последние 5 на виду, остальные — по кнопке
+  let allReleases = $state(false);
+  const releases = $derived([...o.state.releases].reverse());
   const unchanged = $derived(!!o.lastRelease && o.lastRelease.fingerprint === o.fingerprint);
 
   async function draft() {
@@ -84,7 +87,7 @@
           {#each ch.removed as m (m.name)}<div class="del">− {m.name}{m.from ? ` ${m.from}` : ''} <span class="muted">— убран</span></div>{/each}
           {#each ch.updated as m (m.name)}<div class="upd">↑ {m.name} {m.from ?? ''} → {m.to ?? ''} <span class="muted">— обновлён</span></div>{/each}
           {#each cats as [cat, fs] (cat)}
-            <button class="cat" aria-expanded={openCat === cat} onclick={() => (openCat = openCat === cat ? null : cat)}>{cat}: {catLine(fs)}</button>
+            <button class="cat" aria-expanded={openCat === cat} onclick={() => (openCat = openCat === cat ? null : cat)}><Icon name={openCat === cat ? 'up' : 'down'} size={13} />{cat}: {catLine(fs)}</button>
             {#if openCat === cat}
               {#each fs.slice(0, 40) as f (f.path)}<div class="path">{f.sign} {f.path}</div>{/each}
               {#if fs.length > 40}<div class="path">и ещё {fs.length - 40}</div>{/if}
@@ -116,8 +119,8 @@
 
   {#if o.state.releases.length}
     <section class="card">
-      <div class="hd"><h4>Версии</h4></div>
-      {#each [...o.state.releases].reverse() as r (r.version)}
+      <div class="hd"><h4>Версии</h4><span class="sum">{releases.length}</span></div>
+      {#each allReleases ? releases : releases.slice(0, 5) as r (r.version)}
         <div class="line">
           <span class="ico ok"><Icon name="check" size={13} /></span>
           <div><b>{r.version}</b><small>{dateRu(r.at)} · {r.mods} модов{r.fingerprint === o.fingerprint ? ' · это текущая сборка' : ''}</small></div>
@@ -126,6 +129,9 @@
           {:else}<span></span>{/if}
         </div>
       {/each}
+      {#if releases.length > 5}
+        <div class="pad more"><button class="link" aria-expanded={allReleases} onclick={() => (allReleases = !allReleases)}>{allReleases ? 'Свернуть' : `Показать все ${releases.length}`}</button></div>
+      {/if}
       <p class="pad small muted">Откат — через Машину времени: перед ним сохраняется снимок «как сейчас», так что откат тоже отменяется. Снимок весит как сборка без миров.</p>
     </section>
   {/if}
@@ -134,7 +140,10 @@
 <style>
   .cat {
     all: unset;
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-wrap: anywhere;
     cursor: pointer;
     color: var(--ink-2);
   }
@@ -145,13 +154,20 @@
     outline: 2px solid var(--gold-line);
     border-radius: 4px;
   }
+  /* длинный путь файла (config/…/…​.json5) переносится, а не уезжает за край */
   .path {
-    padding-left: 14px;
+    padding-left: 19px;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
     color: var(--ink-4);
     font-family: var(--f-mono);
     font-size: 11px;
   }
   .ver {
     width: 120px;
+  }
+  .more {
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
   }
 </style>

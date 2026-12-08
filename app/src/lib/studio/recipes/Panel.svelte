@@ -17,16 +17,19 @@
   import OresTab from './OresTab.svelte';
   import SpawnsTab from './SpawnsTab.svelte';
   import TradesTab from './TradesTab.svelte';
+  import StatsTab from './StatsTab.svelte';
   import './ui.css';
 
   let { slug, pack }: StudioPanelProps = $props();
 
   // svelte-ignore state_referenced_locally
   const c = provide(new RecipesCtx(slug));
-  type Tab = 'recipes' | 'conflicts' | 'materials' | 'loot' | 'ores' | 'spawns' | 'trades';
+  type Tab = 'recipes' | 'conflicts' | 'materials' | 'loot' | 'ores' | 'spawns' | 'trades' | 'stats';
   let tab = $state<Tab>('recipes');
   let loadError = $state('');
   let busy = $state<'' | 'apply' | 'undo'>('');
+  // ширина самой панели, а не окна: у Студии своя боковая колонка, и при 1366 px вкладкам остаётся ~1000
+  let width = $state(0);
 
   async function load() {
     try {
@@ -53,10 +56,11 @@
 
   const o = $derived(c.o);
   const openConflicts = $derived([...(c.report?.conflicts ?? []), ...(o?.conflicts ?? [])].filter((x) => !keptOf(c.spec, x)).length);
-  const tabs = $derived<{ id: Tab; title: string; icon: 'pickaxe' | 'alert' | 'layers' | 'chest' | 'cube' | 'skull' | 'coin'; badge?: string; warn?: boolean; off?: boolean }[]>([
+  const tabs = $derived<{ id: Tab; title: string; icon: 'pickaxe' | 'alert' | 'layers' | 'chest' | 'cube' | 'skull' | 'coin' | 'sword'; badge?: string; warn?: boolean; off?: boolean }[]>([
     { id: 'recipes', title: 'Рецепты', icon: 'pickaxe', badge: num(o?.counts.recipes) },
-    { id: 'conflicts', title: 'Конфликты', icon: 'alert', badge: openConflicts ? String(openConflicts) : '', warn: openConflicts > 0 },
-    { id: 'materials', title: 'Одинаковые материалы', icon: 'layers', badge: o?.materials.length ? String(o.materials.length) : '' },
+    { id: 'conflicts', title: 'Конфликты', icon: 'alert', badge: c.analyzing ? '…' : openConflicts ? String(openConflicts) : '', warn: openConflicts > 0 },
+    { id: 'materials', title: 'Одинаковые материалы', icon: 'layers', badge: c.analyzing ? '…' : o?.materials.length ? String(o.materials.length) : '' },
+    { id: 'stats', title: 'Характеристики', icon: 'sword' },
     { id: 'loot', title: 'Добыча', icon: 'chest', badge: num(o?.counts.loot) },
     { id: 'ores', title: 'Руды', icon: 'cube', badge: num(o?.counts.ores), off: !o?.fmt.ores },
     { id: 'spawns', title: 'Мобы', icon: 'skull', badge: num(o?.counts.spawns), off: !o?.fmt.spawns },
@@ -71,12 +75,18 @@
   async function apply() {
     if (c.guest) return;
     busy = 'apply';
+    // правки характеристик (новые или убранные) проверяем повторным снимком: игра должна прочитать новые числа
+    const stats = (c.spec.stats?.length ?? 0) > 0 || (c.o?.applied?.stats?.length ?? 0) > 0;
     try {
       const r = await api.apply(slug, $state.snapshot(c.spec));
       const n = r.written.length + r.removed.length;
       toasts.ok('Изменения записаны', `${n} ${plural(n, 'файл', 'файла', 'файлов')}. Зайди в мир (или /reload), чтобы проверить. Откатить можно здесь же.`);
       for (const w of r.warnings) toasts.error('Обрати внимание', w);
       await c.load();
+      if (stats) {
+        toasts.ok('Проверяю в игре', 'Снимаю числа заново (≈15 с): итог — во вкладке «Характеристики».');
+        void c.snapStatus(true);
+      }
     } catch (e) {
       toasts.error('Не записалось', (e as Error).message);
     } finally {
@@ -87,10 +97,12 @@
   async function undo() {
     if (c.guest) return;
     busy = 'undo';
+    const stats = (c.o?.applied?.stats?.length ?? 0) > 0;
     try {
       const files = await api.undo(slug);
       toasts.ok('Откатил', `Вернул как было: ${files.length} ${plural(files.length, 'файл', 'файла', 'файлов')}.`);
       await c.load();
+      if (stats) void c.snapStatus(true);
     } catch (e) {
       toasts.error('Откатить не вышло', (e as Error).message);
     } finally {
@@ -101,23 +113,38 @@
   const loaderName = (l: string) => ({ forge: 'Forge', neoforge: 'NeoForge', fabric: 'Fabric', quilt: 'Quilt', vanilla: 'Без модов' })[l.split('-')[0]] ?? l;
 </script>
 
-<div class="rcp">
+<div class="rcp" bind:clientWidth={width}>
   {#if loadError}
     <div class="card fail"><p>{loadError}</p><button class="btn sm" onclick={load}>Повторить</button></div>
   {:else if !o}
     <div class="loading">
       <Icon name="loader" size={18} />
-      <span>Читаю рецепты, добычу и генерацию мира из модов {pack.name}…</span>
+      <span>Открываю {pack.name}…</span>
     </div>
   {:else}
     {#if prog}
       <div class="reading" role="status" aria-live="polite">
+        <ol class="stages" aria-label="Этапы чтения">
+          <li class:now={prog.stage === 'list'} class:done={prog.stage !== 'list' && prog.total > 0}>Список модов</li>
+          <li class:now={prog.stage === 'mods'} class:done={prog.stage === 'build'}>Моды {prog.stage === 'list' ? '' : `${prog.done} из ${prog.total || '…'}`}</li>
+          <li class:now={prog.stage === 'build'}>Рецепты, добыча, генерация мира</li>
+          <li>Конфликты</li>
+        </ol>
         <div class="line">
-          <b>Читаю моды: {prog.done} из {prog.total}</b>
-          {#if prog.current}<span class="cur">{prog.current}</span>{/if}
-          <span class="muted">{prog.partial ? 'список и поиск — по уже прочитанным' : prog.cached ? `из кэша ${prog.cached}` : 'первое открытие — дальше быстрее'}</span>
+          {#if prog.stage === 'list'}
+            <b>Составляю список модов{prog.total ? `: ${prog.total} файлов` : ''}</b>
+            <span class="muted">первое открытие сборки — названия и версии из каждого JAR, дальше мгновенно</span>
+          {:else if prog.stage === 'build'}
+            <b>Собираю рецепты, теги, добычу и генерацию мира</b>
+          {:else if prog.total}
+            <b>Читаю моды: {prog.done} из {prog.total}</b>
+            {#if prog.current}<span class="cur">{prog.current}</span>{/if}
+          {:else}
+            <b>Готовлю список модов…</b>
+          {/if}
+          {#if prog.stage !== 'list'}<span class="muted">{prog.partial ? 'список и поиск — по уже прочитанным' : prog.cached ? `из кэша ${prog.cached}` : 'первое открытие — дальше быстрее'}</span>{/if}
         </div>
-        <div class="bar" aria-hidden="true"><i style:width="{pct}%"></i></div>
+        <div class="bar" class:busy={prog.stage === 'build' || prog.stage === 'list'} aria-hidden="true"><i style:width="{prog.stage === 'build' || prog.stage === 'list' ? 100 : pct}%"></i></div>
       </div>
     {/if}
     <div class="sum">
@@ -126,6 +153,7 @@
       <span>{num(o.counts.recipes)} рецептов</span>
       <span>{num(o.counts.items)} предметов</span>
       <span>{num(o.counts.tags)} тегов</span>
+      {#if c.analyzing}<span class="muted"><Icon name="loader" size={12} /> ищу конфликты и одинаковые материалы…</span>{/if}
       {#if !prog}<span class="muted">прочитано за {sec(o.readMs)} с{o.read?.cached ? ` · из кэша ${o.read.cached} из ${o.read.roots}` : ''}{o.skipped ? ` · ${o.skipped} файлов не прочитались` : ''}</span>{/if}
       {#if !o.fmt.datapacks}<span class="old">{o.minecraft}: датапаков нет — только посмотреть</span>{/if}
     </div>
@@ -140,11 +168,12 @@
         {/each}
     </nav>
 
-    <div class="grid">
+    <div class="grid" class:narrow={width > 0 && width < 960}>
       <main>
         {#if tab === 'recipes'}<RecipesTab />
         {:else if tab === 'conflicts'}<ConflictsTab />
         {:else if tab === 'materials'}<MaterialsTab />
+        {:else if tab === 'stats'}<StatsTab />
         {:else if tab === 'loot'}<LootTab />
         {:else if tab === 'ores'}<OresTab />
         {:else if tab === 'spawns'}<SpawnsTab />
@@ -207,9 +236,49 @@
     background: var(--ac);
     transition: width 0.3s ease;
   }
+  .bar.busy i {
+    opacity: 0.55;
+    animation: busy 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes busy {
+    to {
+      opacity: 1;
+    }
+  }
+  .stages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .stages li::before {
+    content: '○ ';
+  }
+  .stages li.now {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .stages li.now::before {
+    content: '● ';
+    color: var(--ac);
+  }
+  .stages li.done {
+    color: var(--ink-2);
+  }
+  .stages li.done::before {
+    content: '✓ ';
+    color: var(--ok, var(--ac));
+  }
   @media (prefers-reduced-motion: reduce) {
     .bar i {
       transition: none;
+    }
+    .bar.busy i {
+      animation: none;
     }
   }
   .fail {
@@ -238,9 +307,8 @@
   }
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
-    overflow-x: auto;
-    scrollbar-width: none;
     padding-bottom: 2px;
     border-bottom: 1px solid var(--line);
   }
@@ -286,6 +354,13 @@
   }
   main {
     min-width: 0;
+  }
+  .grid.narrow {
+    grid-template-columns: 1fr;
+  }
+  .grid.narrow > :global(.cart) {
+    position: static;
+    max-height: none;
   }
   @media (max-width: 1180px) {
     .grid {

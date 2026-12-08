@@ -5,7 +5,7 @@
   import { useCtx } from './ctx.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import Builder from './Builder.svelte';
-  import { fromRecipe, kindInfo, newRecipe, toggleRemoved, upsertRecipe } from './logic';
+  import { fromRecipe, kindInfo, newRecipe, ownCells, toggleRemoved, upsertRecipe } from './logic';
   import type { NewRecipe, Recipe } from './types';
 
   const c = useCtx();
@@ -54,7 +54,8 @@
   });
 
   const removed = $derived(new Set(c.spec.removed));
-  const replaced = $derived(new Map(c.spec.recipes.filter((r) => r.replaces).map((r) => [r.replaces as string, r.name])));
+  /** Рецепт сборки → рецепт автора, который его заменяет */
+  const replaced = $derived(new Map(c.spec.recipes.filter((r) => r.replaces).map((r) => [r.replaces as string, r])));
   const readOnly = $derived(!c.o?.fmt.datapacks && !c.o?.targets.kubejs);
 
   function save(r: NewRecipe) {
@@ -130,7 +131,63 @@
       {#each rows as r (r.id)}
         {@const gone = removed.has(r.id)}
         {@const swap = replaced.get(r.id)}
-        <div class="rec" class:gone={gone || !!swap}>
+        {#if swap}
+          {@const own = ownCells(swap)}
+          {@const info = kindInfo(swap.kind)}
+          <div class="rec swapped">
+            <div class="sh">
+              <div class="txt">
+                <b>{c.name(r.outputs[0]?.item ?? r.id)}</b>
+                <small><code>{r.id}</code> · {r.source}</small>
+              </div>
+              <span class="pill swap" title="Рецепт сборки уберётся, вместо него — твой">заменён</span>
+              <div class="acts">
+                <button class="btn sm ghost" onclick={() => (editing = structuredClone($state.snapshot(swap)) as NewRecipe)}><Icon name="wrench" size={13} />Изменить</button>
+                <button class="btn sm ghost" onclick={() => c.set(toggleRemoved(c.spec, `vorda_studio:${swap.name}`))}><Icon name="undo" size={13} />Вернуть как было</button>
+              </div>
+            </div>
+            <div class="pair">
+              <div class="side was">
+                <span class="lbl">Было</span>
+                <div class="craft">
+                  <div class="ins" class:g3={width(r) > 1 || (!r.pattern && r.inputs.length > 1)}>
+                    {#each firstOptions(r).slice(0, 9) as id, i (i)}
+                      <span class="cell">{#if id}<ItemIcon {id} size={20} />{/if}</span>
+                    {/each}
+                  </div>
+                  <span class="to">
+                    {#if r.station}<ItemIcon id={r.station} size={18} />{/if}
+                    <Icon name="next" size={14} />
+                  </span>
+                  <div class="outs">
+                    {#each r.outputs.slice(0, 3) as o, i (i)}
+                      <ItemIcon id={o.item} size={28} count={o.count} />
+                    {/each}
+                  </div>
+                </div>
+              </div>
+              <span class="arrow" aria-hidden="true"><Icon name="next" size={20} /></span>
+              <div class="side now">
+                <span class="lbl">Стало · {info.title}{swap.time ? ` · ${(swap.time / 20).toLocaleString('ru-RU')} с` : ''}</span>
+                <div class="craft">
+                  <div class="ins" class:g3={own.wide}>
+                    {#each own.cells as id, i (i)}
+                      <span class="cell">{#if id}<ItemIcon {id} size={20} />{/if}</span>
+                    {/each}
+                  </div>
+                  <span class="to">
+                    <ItemIcon id={info.station} size={18} />
+                    <Icon name="next" size={14} />
+                  </span>
+                  <div class="outs">
+                    {#if swap.result}<ItemIcon id={swap.result} size={28} count={swap.count} title={`${c.name(swap.result)} × ${swap.count}`} />{/if}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        {:else}
+        <div class="rec" class:gone>
           <div class="ins" class:g3={width(r) > 1 || (!r.pattern && r.inputs.length > 1)}>
             {#each firstOptions(r).slice(0, 9) as id, i (i)}
               <span class="cell">{#if id}<ItemIcon {id} size={20} />{/if}</span>
@@ -150,9 +207,7 @@
             <small><code>{r.id}</code> · {r.source}</small>
           </div>
           <div class="acts">
-            {#if swap}
-              <span class="pill ok">заменён</span>
-            {:else if gone}
+            {#if gone}
               <span class="pill bad">будет убран</span>
               <button class="btn sm ghost" onclick={() => c.set(toggleRemoved(c.spec, r.id))}><Icon name="undo" size={13} />Вернуть</button>
             {:else if r.group === 'machine' || r.group === 'special'}
@@ -164,6 +219,7 @@
             {/if}
           </div>
         </div>
+        {/if}
       {:else}
         <p class="empty">{busy ? 'Читаю рецепты…' : c.progress ? 'В прочитанных модах не нашлось — читаю остальные…' : 'Ничего не нашлось.'}</p>
       {/each}
@@ -230,6 +286,54 @@
     opacity: 0.45;
     text-decoration: line-through;
   }
+  /* заменённый рецепт: «было → стало», без зачёркивания */
+  .rec.swapped {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    background: color-mix(in srgb, var(--ac) 5%, transparent);
+  }
+  .sh {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+  }
+  .sh .txt {
+    flex: 1 1 220px;
+  }
+  .pill.swap {
+    background: var(--ac-soft);
+    color: var(--ac);
+  }
+  .pair {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+  }
+  .side {
+    display: grid;
+    gap: 4px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+  }
+  .side.now {
+    border-color: color-mix(in srgb, var(--ac) 45%, var(--line));
+  }
+  .side .lbl {
+    font-size: 10.5px;
+  }
+  .craft {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .arrow {
+    color: var(--ac);
+    display: grid;
+  }
   .ins {
     display: grid;
     grid-template-columns: 24px;
@@ -290,10 +394,6 @@
     background: var(--fill-2);
     color: var(--ink-3);
     white-space: nowrap;
-  }
-  .pill.ok {
-    background: var(--ok-soft);
-    color: var(--ok);
   }
   .pill.bad {
     background: var(--bad-soft);

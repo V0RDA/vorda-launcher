@@ -1,6 +1,7 @@
 <script lang="ts">
   // Студия: recipes — добыча: таблицы сундуков, мобов и блоков. Вес и количество каждого элемента, «было → стало» сразу.
   import Icon from '$lib/icons/Icon.svelte';
+  import { Stepper } from '$lib/ui';
   import { useCtx } from './ctx.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
@@ -86,10 +87,10 @@
   function reset() {
     if (sel) c.set(putLoot(c.spec, { table: sel.id, entries: [], add: [] }));
   }
-  const num = (e: Event) => Math.max(0, Math.round(+(e.currentTarget as HTMLInputElement).value || 0));
+  let width = $state(0);
 </script>
 
-<div class="split">
+<div class="split" class:narrow={width > 0 && width < 720} bind:clientWidth={width}>
   <div class="card side">
     <div class="hd"><h3>Добыча</h3><span class="muted small">{c.o?.counts.loot ?? 0}</span></div>
     <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Сундук, моб или предмет — можно с опечаткой" /></div>
@@ -132,35 +133,41 @@
             {@const w = was.get(k) ?? 0}
             {@const n = now.get(k) ?? 0}
             <div class="row" class:off={ed?.remove} class:changed={!!ed}>
-              {#if e.kind === 'item'}<ItemIcon id={e.name} size={26} />{:else if e.kind === 'tag'}<ItemIcon id={`#${e.name.replace(/^#/, '')}`} size={26} />{:else}<span class="blank">{e.kind === 'empty' ? '∅' : '↳'}</span>{/if}
-              <div class="nm">
-                <b>{e.kind === 'empty' ? 'Пусто' : e.kind === 'item' ? c.name(e.name) : e.kind === 'tag' ? c.name(`#${e.name.replace(/^#/, '')}`) : e.name ? `Таблица: ${c.title('loot', e.name)}` : 'Вложенный набор'}</b>
-                <small>{e.min === e.max ? e.max : `${ed?.min ?? e.min}–${ed?.max ?? e.max}`} шт.{e.player ? ' · только от игрока' : ''}</small>
-              </div>
-              <input class="range" type="range" min="0" max={Math.max(100, e.weight * 3)} value={weightNow(e)} disabled={ed?.remove || e.kind === 'nested'} oninput={(ev) => change(e, { weight: num(ev) })} aria-label="Вес" />
-              <input class="input w" type="number" min="0" value={weightNow(e)} disabled={ed?.remove || e.kind === 'nested'} onchange={(ev) => change(e, { weight: num(ev) })} aria-label="Вес" />
-              {#if e.kind === 'item'}
-                <span class="cnt">
-                  <input class="input n" type="number" min="0" max="64" value={ed?.min ?? e.min} onchange={(ev) => change(e, { min: num(ev) })} aria-label="Минимум" />–<input class="input n" type="number" min="0" max="64" value={ed?.max ?? e.max} onchange={(ev) => change(e, { max: num(ev) })} aria-label="Максимум" />
+              <div class="rh">
+                {#if e.kind === 'item'}<ItemIcon id={e.name} size={30} />{:else if e.kind === 'tag'}<ItemIcon id={`#${e.name.replace(/^#/, '')}`} size={30} />{:else}<span class="blank">{e.kind === 'empty' ? '∅' : '↳'}</span>{/if}
+                <div class="nm">
+                  <b>{e.kind === 'empty' ? 'Пусто' : e.kind === 'item' ? c.name(e.name) : e.kind === 'tag' ? c.name(`#${e.name.replace(/^#/, '')}`) : e.name ? `Таблица: ${c.title('loot', e.name)}` : 'Вложенный набор'}</b>
+                  <small>{e.min === e.max && !ed?.min && !ed?.max ? e.max : `${ed?.min ?? e.min}–${ed?.max ?? e.max}`} шт.{e.player ? ' · только от игрока' : ''}</small>
+                </div>
+                <span class="ch" title="Шанс выпасть хотя бы раз за открытие">
+                  {#if Math.abs(n - w) > 0.004 || ed?.remove}<s>{pct(w)}</s><i>→</i><b class:up={n > w} class:down={n < w}>{ed?.remove ? 'убрано' : pct(n)}</b>{:else}<b>{pct(w)}</b>{/if}
                 </span>
-              {:else}<span></span>{/if}
-              <span class="ch">
-                {#if Math.abs(n - w) > 0.004 || ed?.remove}<s>{pct(w)}</s> <b class:up={n > w} class:down={n < w}>{ed?.remove ? 'убрано' : pct(n)}</b>{:else}{pct(w)}{/if}
-              </span>
-              <button class="btn sm ghost" onclick={() => change(e, { remove: !ed?.remove })} aria-label={ed?.remove ? 'Вернуть' : 'Убрать'}><Icon name={ed?.remove ? 'undo' : 'trash'} size={13} /></button>
+                <button class="btn sm ghost" onclick={() => change(e, { remove: !ed?.remove })} aria-label={ed?.remove ? 'Вернуть' : 'Убрать'} title={ed?.remove ? 'Вернуть' : 'Убрать из добычи'}><Icon name={ed?.remove ? 'undo' : 'trash'} size={13} /></button>
+              </div>
+              {#if !ed?.remove && e.kind !== 'nested'}
+                <div class="ctl">
+                  <Stepper size="sm" label="Вес" value={weightNow(e)} base={e.weight} min={0} int quick onchange={(v) => change(e, { weight: v })} />
+                  {#if e.kind === 'item'}
+                    <Stepper size="sm" label="Сколько: от" value={ed?.min ?? e.min} base={e.min} min={0} max={ed?.max ?? e.max} int onchange={(v) => change(e, { min: v })} />
+                    <Stepper size="sm" label="до" value={ed?.max ?? e.max} base={e.max} min={Math.max(1, ed?.min ?? e.min)} max={64} int onchange={(v) => change(e, { max: v })} />
+                  {/if}
+                </div>
+              {/if}
             </div>
           {/each}
           {#each (edit?.add ?? []).filter((a) => a.pool === p) as a (a.item)}
             <div class="row changed added">
-              <ItemIcon id={a.item} size={26} />
-              <div class="nm"><b>{c.name(a.item)}</b><small>новое</small></div>
-              <input class="range" type="range" min="0" max="100" value={a.weight} oninput={(ev) => changeAdd(a, { weight: num(ev) })} aria-label="Вес" />
-              <input class="input w" type="number" min="0" value={a.weight} onchange={(ev) => changeAdd(a, { weight: num(ev) })} aria-label="Вес" />
-              <span class="cnt">
-                <input class="input n" type="number" min="1" max="64" value={a.min} onchange={(ev) => changeAdd(a, { min: num(ev) })} aria-label="Минимум" />–<input class="input n" type="number" min="1" max="64" value={a.max} onchange={(ev) => changeAdd(a, { max: num(ev) })} aria-label="Максимум" />
-              </span>
-              <span class="ch"><s>—</s> <b class="up">{pct(now.get(`add:${a.item}`) ?? 0)}</b></span>
-              <button class="btn sm ghost" onclick={() => changeAdd(a, null)} aria-label="Убрать"><Icon name="trash" size={13} /></button>
+              <div class="rh">
+                <ItemIcon id={a.item} size={30} />
+                <div class="nm"><b>{c.name(a.item)}</b><small>новое · {a.min === a.max ? a.min : `${a.min}–${a.max}`} шт.</small></div>
+                <span class="ch"><s>—</s><i>→</i><b class="up">{pct(now.get(`add:${a.item}`) ?? 0)}</b></span>
+                <button class="btn sm ghost" onclick={() => changeAdd(a, null)} aria-label="Убрать" title="Убрать"><Icon name="trash" size={13} /></button>
+              </div>
+              <div class="ctl">
+                <Stepper size="sm" label="Вес" value={a.weight} min={0} int quick onchange={(v) => changeAdd(a, { weight: v })} />
+                <Stepper size="sm" label="Сколько: от" value={a.min} min={1} max={a.max} int onchange={(v) => changeAdd(a, { min: v })} />
+                <Stepper size="sm" label="до" value={a.max} min={a.min} max={64} int onchange={(v) => changeAdd(a, { max: v })} />
+              </div>
             </div>
           {/each}
           <button class="btn sm ghost addbtn" onclick={() => (adding = p)}><Icon name="plus" size={13} />Добавить предмет</button>
@@ -263,10 +270,30 @@
   }
   .row {
     display: grid;
-    grid-template-columns: 26px minmax(110px, 1fr) minmax(70px, 150px) 58px 112px 96px 30px;
+    gap: 8px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .row:last-of-type {
+    border-bottom: 0;
+  }
+  .row.changed {
+    background: color-mix(in srgb, var(--ac) 5%, transparent);
+    margin: 0 -10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+  }
+  .rh {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) auto 30px;
     gap: 10px;
     align-items: center;
-    padding: 5px 0;
+  }
+  .rh .nm b {
+    font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .row.off .nm,
   .row.off :global(.item) {
@@ -276,39 +303,36 @@
     color: var(--ok);
   }
   .blank {
-    width: 26px;
-    height: 26px;
+    width: 30px;
+    height: 30px;
     display: grid;
     place-items: center;
     border-radius: 6px;
     background: var(--fill);
     color: var(--ink-3);
   }
-  .range {
-    width: 100%;
-    accent-color: var(--ac);
-  }
-  .input.w {
-    width: 58px;
-  }
-  .cnt {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    color: var(--ink-3);
-  }
-  .input.n {
-    width: 48px;
-    padding-left: 6px;
-    padding-right: 4px;
+  .ctl {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px 12px;
+    padding-left: 40px;
+    max-width: 640px;
   }
   .ch {
-    font-size: 13px;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
     font-variant-numeric: tabular-nums;
-    text-align: right;
     white-space: nowrap;
   }
-  .ch s {
+  .ch b {
+    font-size: 18px;
+    font-weight: 800;
+  }
+  .ch s,
+  .ch i {
+    font-size: 13px;
+    font-style: normal;
     color: var(--ink-3);
   }
   .ch .up {
@@ -327,12 +351,15 @@
   .more {
     margin: 6px 12px 10px;
   }
-  @media (max-width: 1100px) {
-    .split {
-      grid-template-columns: 1fr;
-    }
-    .tables {
-      max-height: 240px;
+  .split.narrow {
+    grid-template-columns: 1fr;
+  }
+  .split.narrow .tables {
+    max-height: 240px;
+  }
+  @media (max-width: 560px) {
+    .ctl {
+      padding-left: 0;
     }
   }
 </style>

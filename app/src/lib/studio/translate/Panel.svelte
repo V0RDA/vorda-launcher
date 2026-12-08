@@ -9,7 +9,7 @@
   import { duoRole, duoSaved, onDuoChanged } from '$lib/studio/duo/hook';
   import { api } from './api';
   import Editor from './Editor.svelte';
-  import { lines, minutesText, num, percent, quotaPlan, runText, segments } from './logic';
+  import { groupSources, lines, minutesText, num, percent, quotaPlan, runText, segments, stopText, stoppedByUser } from './logic';
   import type { Quota, Report, RunStatus } from './types';
 
   let { slug, pack }: StudioPanelProps = $props();
@@ -22,15 +22,18 @@
   let source = $state<string | null>(null);
   let busy = $state<'' | 'apply' | 'undo' | 'run'>('');
   let showAll = $state(false);
+  // свёрнутые группы источников (моды / квесты / книги)
+  let folded = $state<Record<string, boolean>>({});
+  const FIRST = 7;
   // Студия вдвоём: гость правит строки и может перевести своим лимитом, а ставит в сборку и откатывает — хозяин
   let guest = $state(false);
   let poll: ReturnType<typeof setInterval> | null = null;
 
   const running = $derived(!!status?.running);
   const plan = $derived(report ? quotaPlan(report.estimate.unique, quota) : null);
-  const visible = $derived(report ? (showAll ? report.sources : report.sources.slice(0, 7)) : []);
-  const rest = $derived(report ? report.sources.slice(7) : []);
-  const restTotals = $derived(rest.reduce((a, s) => ({ total: a.total + s.counts.total, none: a.none + s.counts.none }), { total: 0, none: 0 }));
+  const groups = $derived(report ? groupSources(report.sources) : []);
+  const restOf = (list: typeof groups[number]['sources']) => list.slice(FIRST).reduce((a, s) => ({ n: a.n + 1, total: a.total + s.counts.total, none: a.none + s.counts.none }), { n: 0, total: 0, none: 0 });
+  const fullName = (s: { title: string; version: string | null; note: string | null }) => [s.title, s.version, s.note].filter(Boolean).join(' · ');
   const newOnes = $derived(report ? report.counts.cache + report.counts.ai + report.counts.manual + report.counts.game : 0);
 
   async function load() {
@@ -52,7 +55,8 @@
       // итог прогона — другу (пакетами, studio_duo)
       if (status && (status.ai || status.cache)) duoSaved(slug, 'translate');
       quota = await api.quota().catch(() => quota);
-      if (status?.stopped) toasts.ok('Перевод остановлен', status.stopped);
+      // своя остановка — зелёная плашка; лимит, вход, ошибка сайта — красная, понятным текстом
+      if (status?.stopped) (stoppedByUser(status.stopped) ? toasts.ok : toasts.error)('Перевод остановлен', stopText(status.stopped));
     }
   }
 
@@ -150,28 +154,44 @@
             </div>
           </div>
           <table>
+            <colgroup><col /><col class="c-bar" /><col class="c-n" /><col class="c-n" /><col class="c-tag" /></colgroup>
             <thead><tr><th>Источник</th><th>На русском</th><th class="n">Строк</th><th class="n">Осталось</th><th></th></tr></thead>
-            <tbody>
-              {#each visible as s (s.id)}
-                <tr class="fx" tabindex="0" onclick={() => openEditor(s.id)} onkeydown={(e) => e.key === 'Enter' && openEditor(s.id)} title="Открыть строки в редакторе">
-                  <td><b>{s.title}</b>{#if s.version}<span class="muted ver">{s.version}</span>{/if}{#if s.note}<div class="note">{s.note}</div>{/if}</td>
-                  <td><div class="bar2">{#each segments(s.counts) as g (g.cls)}<i class={g.cls} style="width:{g.pct}%"></i>{/each}</div></td>
-                  <td class="n mono">{num(s.counts.total)}</td>
-                  <td class="n mono">{s.counts.none ? num(s.counts.none) : '—'}</td>
-                  <td>
-                    {#if s.counts.none === 0}<span class="tag ok">готово</span>
-                    {:else if s.kind === 'quest'}<span class="tag">автор</span>
-                    {:else if s.counts.none < s.counts.total}<span class="tag warn">частично</span>
-                    {:else}<span class="tag">английский</span>{/if}
+            {#each groups as g (g.kind)}
+              {@const open = !folded[g.kind]}
+              {@const more = restOf(g.sources)}
+              <tbody>
+                <tr class="grp">
+                  <td colspan="5">
+                    <button class="grp-b fx" aria-expanded={open} onclick={() => (folded[g.kind] = open)}>
+                      <span class={['chev', open && 'open']} aria-hidden="true"><Icon name="down" size={14} /></span>
+                      <b>{g.label}</b><span class="muted">{g.sources.length}</span>
+                      <span class="grp-n mono muted">{lines(g.total)}{#if g.none}{' · '}осталось {num(g.none)}{/if}</span>
+                    </button>
                   </td>
                 </tr>
-              {/each}
-              {#if rest.length && !showAll}
-                <tr class="fx more" tabindex="0" onclick={() => (showAll = true)} onkeydown={(e) => e.key === 'Enter' && (showAll = true)}>
-                  <td class="muted">ещё {rest.length} …</td><td></td><td class="n mono muted">{num(restTotals.total)}</td><td class="n mono muted">{num(restTotals.none)}</td><td></td>
-                </tr>
-              {/if}
-            </tbody>
+                {#if open}
+                  {#each showAll ? g.sources : g.sources.slice(0, FIRST) as s (s.id)}
+                    <tr class="fx src" tabindex="0" onclick={() => openEditor(s.id)} onkeydown={(e) => e.key === 'Enter' && openEditor(s.id)} title={`${fullName(s)} — открыть строки в редакторе`}>
+                      <td class="name"><b>{s.title}</b>{#if s.version}<span class="muted ver">{s.version}</span>{/if}{#if s.note}<div class="note">{s.note}</div>{/if}</td>
+                      <td><div class="bar2">{#each segments(s.counts) as seg (seg.cls)}<i class={seg.cls} style="width:{seg.pct}%"></i>{/each}</div></td>
+                      <td class="n mono">{num(s.counts.total)}</td>
+                      <td class="n mono">{s.counts.none ? num(s.counts.none) : '—'}</td>
+                      <td>
+                        {#if s.counts.none === 0}<span class="tag ok">готово</span>
+                        {:else if s.kind === 'quest'}<span class="tag">автор</span>
+                        {:else if s.counts.none < s.counts.total}<span class="tag warn">частично</span>
+                        {:else}<span class="tag">английский</span>{/if}
+                      </td>
+                    </tr>
+                  {/each}
+                  {#if more.n && !showAll}
+                    <tr class="fx more" tabindex="0" onclick={() => (showAll = true)} onkeydown={(e) => e.key === 'Enter' && (showAll = true)}>
+                      <td class="muted">Показать ещё {more.n}</td><td></td><td class="n mono muted">{num(more.total)}</td><td class="n mono muted">{num(more.none)}</td><td></td>
+                    </tr>
+                  {/if}
+                {/if}
+              </tbody>
+            {/each}
           </table>
         </section>
 
@@ -196,7 +216,7 @@
               <button class="btn primary fx wide" disabled={busy !== '' || !report.estimate.lines || (quota !== null && !quota.signedIn)} onclick={() => run(true)}>
                 <Icon name="translate" size={16} />{report.estimate.lines ? `Перевести ${lines(report.estimate.lines)}` : 'Всё уже на русском'}
               </button>
-              <button class="btn sm ghost fx wide" disabled={busy !== '' || !report.estimate.lines} onclick={() => run(false)}>Только готовое у VORDA — без лимита</button>
+              <button class="btn sm ghost fx wide" disabled={busy !== '' || !report.estimate.lines} onclick={() => run(false)} title="Взять только то, что VORDA уже перевела для других игроков, — лимит не тратится">Только готовое у VORDA</button>
               <p class="small muted">Словарь: официальные названия из русской версии игры и глоссарий VORDA. Коды §, %s, {'{0}'}, переносы проверяются в каждой строке.</p>
             {/if}
           </section>
@@ -205,7 +225,7 @@
             <div class="row"><h3 id="tr-pack">В сборке</h3>{#if report.applied}<span class="tag ok">включено</span>{:else}<span class="tag">не стоит</span>{/if}</div>
             {#if report.applied}
               <div class="kv"><span>Строк</span><b class="mono">{num(report.applied.lines)}</b></div>
-              <div class="kv"><span>Что поменяли</span><b class="mono files">{report.applied.changed.join(', ')}</b></div>
+              <div class="kv"><span>Что поменяли</span><b class="mono files" title={report.applied.changed.join('\n')}>{report.applied.changed.join(', ')}</b></div>
               <div class="kv"><span>Поставлено</span><b>{new Date(report.applied.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</b></div>
             {:else}
               <p class="small muted">Файлы модов не меняются: перевод — отдельный ресурспак <b class="mono">vorda_studio_ru</b>{#if report.quests !== 'none'} и файл квестов{/if}. Перед этим — снимок «Машины времени».</p>
@@ -315,6 +335,48 @@
   table {
     width: 100%;
     border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .c-bar {
+    width: 26%;
+  }
+  .c-n {
+    width: 78px;
+  }
+  .c-tag {
+    width: 104px;
+  }
+  .name b {
+    overflow-wrap: anywhere;
+  }
+  .grp td {
+    padding: 0;
+    border-top: 1px solid var(--line);
+  }
+  .grp-b {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 10px 8px;
+    font-size: 12.5px;
+    text-align: left;
+    color: var(--ink-2);
+  }
+  .grp-b:hover {
+    background: var(--fill);
+  }
+  .grp-n {
+    margin-left: auto;
+    font-size: 12px;
+  }
+  .chev {
+    display: inline-grid;
+    transform: rotate(-90deg);
+    transition: transform var(--t-el);
+  }
+  .chev.open {
+    transform: none;
   }
   th {
     text-align: left;
@@ -330,11 +392,13 @@
     font-size: 13px;
     vertical-align: middle;
   }
-  tbody tr {
+  tbody tr.src,
+  tbody tr.more {
     cursor: pointer;
     transition: background-color var(--t-el);
   }
-  tbody tr:hover {
+  tbody tr.src:hover,
+  tbody tr.more:hover {
     background: var(--fill);
   }
   .n {
@@ -350,7 +414,8 @@
   }
   .bar2 {
     display: flex;
-    width: 160px;
+    width: 100%;
+    max-width: 160px;
     height: 6px;
     border-radius: 99px;
     overflow: hidden;
@@ -367,7 +432,9 @@
   }
   .side {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
+    min-width: 0;
   }
   .ai,
   .inpack {
@@ -396,7 +463,7 @@
   }
   .files {
     font-size: 11.5px;
-    word-break: break-all;
+    overflow-wrap: anywhere;
   }
   .okc {
     color: var(--ok) !important;
@@ -409,6 +476,8 @@
   }
   .wide {
     width: 100%;
+    white-space: normal;
+    text-align: center;
   }
   .row {
     display: flex;

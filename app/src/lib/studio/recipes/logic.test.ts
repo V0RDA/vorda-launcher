@@ -1,32 +1,6 @@
 // Студия: recipes — тесты чистой логики панели.
 import { describe, expect, it } from 'vitest';
-import {
-  changeCount,
-  emptySpec,
-  fromRecipe,
-  gridToPattern,
-  keptOf,
-  nameFor,
-  normalize,
-  patternToGrid,
-  pickKeep,
-  poolChance,
-  recipeProblem,
-  resolveConflict,
-  setLootEntry,
-  setOre,
-  setSpawn,
-  targetInfo,
-  toggleRemoved,
-  unifyRule,
-  upsertRecipe,
-  newRecipe,
-  rebase,
-  silhouette,
-  plural,
-  freq,
-  pct,
-} from './logic';
+import { changeCount, emptySpec, fromRecipe, gridToPattern, keptOf, nameFor, normalize, patternToGrid, pickKeep, poolChance, recipeProblem, resolveConflict, setLootEntry, setOre, setSpawn, targetInfo, toggleRemoved, unifyRule, upsertRecipe, newRecipe, rebase, silhouette, plural, freq, pct, setStat, statDraft, placeOf, placeAfter, paramStat, statLabel, statInt } from './logic';
 import type { Conflict, Material, Recipe, Targets } from './types';
 
 describe('сетка верстака', () => {
@@ -40,6 +14,18 @@ describe('сетка верстака', () => {
 
   it('раскладка уже 3 — в сетку слева сверху', () => {
     expect(patternToGrid(['C', 'S'], { C: 'minecraft:coal', S: 'minecraft:stick' })).toEqual(['minecraft:coal', null, null, 'minecraft:stick', null, null, null, null, null]);
+  });
+});
+
+describe('клетки рецепта автора для списка', () => {
+  it('верстак по форме — сетка 3×3, узкий — столбиком; печь — ингредиенты', async () => {
+    const { ownCells } = await import('./logic');
+    const pick = { ...newRecipe('shaped'), ...gridToPattern(['a:i', 'a:i', 'a:i', null, 'a:s', null, null, 'a:s', null]), result: 'a:p' };
+    expect(ownCells(pick)).toEqual({ cells: ['a:i', 'a:i', 'a:i', '', 'a:s', '', '', 'a:s', ''], wide: true });
+    const stick = { ...newRecipe('shaped'), ...gridToPattern(['a:w', null, null, 'a:w', null, null, null, null, null]), result: 'a:s' };
+    expect(ownCells(stick)).toEqual({ cells: ['a:w', 'a:w'], wide: false });
+    expect(ownCells({ ...newRecipe('smelting'), ingredients: ['a:ore'], result: 'a:ingot' })).toEqual({ cells: ['a:ore'], wide: false });
+    expect(ownCells({ ...newRecipe('smelting'), ingredients: [], result: 'a:ingot' })).toEqual({ cells: [''], wide: false });
   });
 });
 
@@ -250,5 +236,38 @@ describe('заглушка иконки по виду предмета', () => {
     expect(silhouette('iceandfire:dragonbone_hanging_sign')).toBe('flag');
     expect(silhouette('minecraft:bread')).toBe('');
     expect(silhouette('minecraft:waxe')).toBe('');
+  });
+});
+
+describe('«Характеристики»: правка и место в сборке', () => {
+  const info = { param: 'attr:minecraft:generic.attack_damage@mainhand', from: 6, base: 1 };
+  it('в черновик уходит сырое значение, возврат к исходному убирает правку', () => {
+    const s = setStat(emptySpec(), 'minecraft:diamond_sword', info, 10);
+    expect(s.stats).toEqual([{ kind: 'item', id: 'minecraft:diamond_sword', param: info.param, from: 6, to: 9 }]);
+    expect(changeCount(s)).toBe(1);
+    const again = setStat(s, 'minecraft:diamond_sword', info, 12);
+    expect(again.stats).toHaveLength(1);
+    expect(again.stats[0].to).toBe(11);
+    expect(setStat(again, 'minecraft:diamond_sword', info, 7).stats).toEqual([]);
+    expect(setStat(s, 'minecraft:diamond_sword', info, NaN).stats).toEqual([]);
+    expect(statDraft(s, 'minecraft:diamond_sword', info.param)?.to).toBe(9);
+  });
+  it('место: своё прежнее значение не считается соперником', () => {
+    const pool = [26, 9, 8, 7, 7, 5, 4];
+    expect(placeOf(pool, 7)).toBe(4);
+    expect(placeAfter(pool, 7, 10)).toEqual({ place: 2, total: 7 });
+    expect(placeAfter(pool, 26, 1)).toEqual({ place: 7, total: 7 });
+    expect(placeAfter([], 3, 5)).toEqual({ place: 1, total: 1 });
+    // правка уже применена: в снимке 10, «было» считаем от исходных 7
+    expect(placeAfter([26, 10, 8, 7, 5, 4], 10, 7).place).toBe(3);
+  });
+  it('подписи параметров', () => {
+    expect(statLabel('damage')).toBe('Урон');
+    expect(statLabel('irons_spellbooks:max_mana')).toBe('Max mana');
+    expect(statInt('durability')).toBe(true);
+    expect(paramStat('attr:minecraft:generic.attack_damage@mainhand')).toEqual({ key: 'damage', base: 1 });
+    expect(paramStat('attr:minecraft:generic.attack_speed@mainhand')).toEqual({ key: 'speed', base: 4 });
+    expect(paramStat('max_damage')).toEqual({ key: 'durability', base: 0 });
+    expect(paramStat('attr:irons_spellbooks:max_mana@chest')).toEqual({ key: 'irons_spellbooks:max_mana', base: 0 });
   });
 });

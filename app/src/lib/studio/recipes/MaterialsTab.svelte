@@ -105,6 +105,8 @@
     {:else}
       {#if c.progress}
         <div class="none"><Icon name="loader" size={22} /><b>Посчитаю, когда дочитаю моды</b><span class="muted small">Чтобы найти один материал в разных модах, нужна вся сборка.</span></div>
+      {:else if c.analyzing}
+        <div class="none"><Icon name="loader" size={22} /><b>Считаю…</b><span class="muted small">Ищу один материал в разных модах — рецепты и поиск уже работают.</span></div>
       {:else}
         <div class="none"><Icon name="check" size={22} /><b>Повторов нет</b><span class="muted small">Каждый материал есть только в одном моде.</span></div>
       {/if}

@@ -79,6 +79,8 @@
   {:else}
     {#if c.progress}
       <div class="none"><Icon name="loader" size={22} /><b>Посчитаю, когда дочитаю моды</b><span class="muted small">Конфликт — это пара рецептов из разных модов, поэтому нужна вся сборка.</span></div>
+    {:else if c.analyzing}
+      <div class="none"><Icon name="loader" size={22} /><b>Считаю…</b><span class="muted small">Сравниваю раскладки всех модов — рецепты и поиск уже работают.</span></div>
     {:else}
       <div class="none"><Icon name="check" size={22} /><b>Конфликтов нет</b><span class="muted small">Ни одна раскладка не повторяется в разных модах.</span></div>
     {/if}

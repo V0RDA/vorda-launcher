@@ -1,6 +1,6 @@
 [package]
 name = "vorda-launcher"
-version = "2.0.23"
+version = "2.0.24"
 description = "VORDA Launcher — ядро на Rust"
 edition = "2021"
 rust-version = "1.85"

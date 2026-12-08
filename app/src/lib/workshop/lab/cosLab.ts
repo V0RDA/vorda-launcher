@@ -8,9 +8,11 @@ import Bench from './Bench.svelte';
 import SpLab from './SpLab.svelte';
 import PetCheck from './PetCheck.svelte';
 import ModAtlas from './ModAtlas.svelte';
+import BodyLab from './BodyLab.svelte';
 
 // ?row=bench — замер манекена (полный образ и танец), ?engine=gl — WebGL2-манекен
 // ?row=sp — Skin+ × вещи головы (SpLab), ?row=pets — карточка питомца = примерка (PetCheck)
+// ?row=body — вещи «Тело» спереди, сбоку, сзади (BodyLab)
 // ?row=atlas — атлас миниатюр для Мастерской в игре (ModAtlas, mod/tools/art/hd-thumbs.mjs)
 const row = new URLSearchParams(location.search).get('row');
-mount(row === 'bench' ? Bench : row === 'sp' ? SpLab : row === 'pets' ? PetCheck : row === 'atlas' ? ModAtlas : CosLab, { target: document.getElementById('app')! });
+mount(row === 'bench' ? Bench : row === 'sp' ? SpLab : row === 'pets' ? PetCheck : row === 'atlas' ? ModAtlas : row === 'body' ? BodyLab : CosLab, { target: document.getElementById('app')! });

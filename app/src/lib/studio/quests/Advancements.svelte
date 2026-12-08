@@ -2,6 +2,7 @@
      KubeJS → kubejs/data (во всех мирах), загрузчик глобальных датапаков, иначе — в каждый мир сборки. -->
 <script lang="ts">
   import Icon from '$lib/icons/Icon.svelte';
+  import { Segmented, Stepper, Toggle } from '$lib/ui';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api } from './api';
   import ItemIcon from './ItemIcon.svelte';
@@ -183,13 +184,13 @@
           <button class="btn sm ghost fx" onclick={() => (entry = { kind: 'advancements', title: 'После достижения игры или мода', initial: a.parent.includes(':') ? a.parent : '', done: (e) => (a.parent = e.id) })}><Icon name="trophy" size={14} />После достижения игры или мода…</button>
         </section>
         <section>
-          <div class="row"><span class="lbl">Условие</span>{#if a.criteria.length > 1}<select class="input sm mode" bind:value={a.mode}><option value="all">все сразу</option><option value="any">любое</option></select>{/if}</div>
+          <div class="row"><span class="lbl">Условие</span>{#if a.criteria.length > 1}<Segmented size="sm" value={a.mode ?? 'all'} options={[{ value: 'all' as const, label: 'все сразу' }, { value: 'any' as const, label: 'любое' }]} onchange={(v) => (a.mode = v)} />{/if}</div>
           {#each a.criteria as c, i (i)}
             <div class="it" class:bad={c.type === 'item' && !!c.item && !!namespaces && !namespaces.has(ns(c.item))}>
               {#if c.type === 'item'}
                 <button class="ic fx" onclick={() => (picker = { title: 'Предмет для условия', initial: { id: c.item ?? '', count: c.count ?? 1 }, count: true, tags: true, done: (it) => ((c.item = it.id), (c.count = it.count)) })}><ItemIcon {slug} id={c.item} size={22} /></button>
                 <div class="grow2"><b>В инвентаре: {itemName(c.item ?? '')}</b><small class="mono">{c.item}</small></div>
-                <input class="input num mono" type="number" min="1" bind:value={c.count} />
+                <div class="cnt" title="Сколько"><Stepper size="sm" int min={1} max={100000} value={c.count ?? 1} onchange={(v) => (c.count = v)} /></div>
               {:else if c.type === 'kill'}
                 {@const e = reg?.get('entities', c.entity ?? '')}
                 <button class="ic fx" onclick={() => (entry = { kind: 'entities', title: 'Кого убить', initial: c.entity ?? '', done: (x) => (c.entity = x.id) })}>{#if e?.icon}<ItemIcon {slug} id={e.icon} size={22} />{:else}<Icon name="sword" size={16} />{/if}</button>
@@ -212,14 +213,12 @@
         </section>
         <section>
           <span class="lbl">Награда</span>
-          <div class="it"><span class="ic"><Icon name="sparkles" size={16} /></span><div class="grow2"><b>Опыт</b><small>очки</small></div><input class="input num mono" type="number" min="0" value={a.rewards.xp ?? 0} oninput={(e) => (a.rewards.xp = +e.currentTarget.value || 0)} /></div>
+          <div class="it"><span class="ic"><Icon name="sparkles" size={16} /></span><div class="grow2"><b>Опыт</b><small>очки</small></div><div class="cnt" title="Очков опыта"><Stepper size="sm" int min={0} max={100000} value={a.rewards.xp ?? 0} onchange={(v) => (a.rewards.xp = v)} /></div></div>
           <input class="input sm mono" value={(a.rewards.loot ?? []).join(', ')} oninput={(e) => (a.rewards.loot = e.currentTarget.value.split(',').map((s) => s.trim()).filter(Boolean))} placeholder="Лут-таблица: minecraft:chests/simple_dungeon" />
           <input class="input sm mono" value={a.rewards.function ?? ''} oninput={(e) => (a.rewards.function = e.currentTarget.value.trim() || undefined)} placeholder="Функция: vorda_studio:приветствие" />
-          <div class="flags">
-            <label><input type="checkbox" checked={a.toast !== false} onchange={(e) => (a.toast = e.currentTarget.checked)} /> тост</label>
-            <label><input type="checkbox" checked={a.chat !== false} onchange={(e) => (a.chat = e.currentTarget.checked)} /> в чат</label>
-            <label><input type="checkbox" checked={!!a.hidden} onchange={(e) => (a.hidden = e.currentTarget.checked)} /> скрытое</label>
-          </div>
+          <Toggle checked={a.toast !== false} label="Всплывающее окно" hint="Тост в углу экрана" onchange={(v) => (a.toast = v)} />
+          <Toggle checked={a.chat !== false} label="Сообщение в чат" onchange={(v) => (a.chat = v)} />
+          <Toggle checked={!!a.hidden} label="Скрытое" hint="Не видно, пока не получено" onchange={(v) => (a.hidden = v)} />
         </section>
       {/if}
       <div class="foot"><span class="grow"></span><button class="btn sm danger fx" onclick={removeCur}><Icon name="trash" size={14} />{isRoot ? 'Удалить вкладку' : 'Удалить'}</button></div>
@@ -431,9 +430,6 @@
     height: 30px;
     font-size: 12px;
   }
-  .mode {
-    width: auto;
-  }
   .seg {
     display: grid;
     grid-auto-flow: column;
@@ -482,9 +478,9 @@
   button.ic {
     cursor: pointer;
   }
-  .num {
-    width: 70px;
-    text-align: right;
+  .cnt {
+    flex: none;
+    width: 108px;
   }
   .x {
     border: 0;
@@ -508,12 +504,6 @@
     color: var(--ink-3);
     box-shadow: inset 0 0 0 1px var(--line-2);
     cursor: pointer;
-  }
-  .flags {
-    display: flex;
-    gap: 14px;
-    font-size: 12.5px;
-    color: var(--ink-2);
   }
   .foot {
     display: flex;

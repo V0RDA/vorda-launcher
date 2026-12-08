@@ -1,8 +1,8 @@
 // Студия: recipes — чистая логика панели (без Svelte): сетка верстака ↔ раскладка, правки в черновике, конфликты.
-import type { Conflict, LootEdit, LootEntryEdit, Material, NewRecipe, OreEdit, Recipe, RecipeKind, Spec, SpawnEdit, Target, Targets, UnifyRule } from './types';
+import type { StatEdit, StatEditInfo, Conflict, LootEdit, LootEntryEdit, Material, NewRecipe, OreEdit, Recipe, RecipeKind, Spec, SpawnEdit, Target, Targets, UnifyRule } from './types';
 
 export function emptySpec(): Spec {
-  return { schema: 1, target: 'auto', recipes: [], removed: [], unify: [], loot: [], ores: [], spawns: [], trades: [], auPriorities: [] };
+  return { schema: 1, target: 'auto', recipes: [], removed: [], unify: [], loot: [], ores: [], spawns: [], trades: [], auPriorities: [], stats: [] };
 }
 
 /** Черновик из ядра может быть старым или неполным — дополняем значения по умолчанию. */
@@ -11,7 +11,7 @@ export function normalize(s: Partial<Spec> | null | undefined): Spec {
 }
 
 export function changeCount(s: Spec): number {
-  return s.recipes.length + s.removed.length + s.unify.length + s.loot.length + s.ores.length + s.spawns.length + s.trades.length + (s.auPriorities.length ? 1 : 0);
+  return s.recipes.length + s.removed.length + s.unify.length + s.loot.length + s.ores.length + s.spawns.length + s.trades.length + (s.auPriorities.length ? 1 : 0) + (s.stats?.length ?? 0);
 }
 
 /** Иконки у предмета правда нет — силуэт по его виду (кирка, меч, броня, блок…); '' — тогда буква. */
@@ -141,6 +141,23 @@ export function patternToGrid(pattern: string[], key: Record<string, string>): (
     });
   });
   return g;
+}
+
+/**
+ * Клетки рецепта автора для показа в списке, как у рецептов сборки: верстак по форме — сетка 3×3 (пустые — ''),
+ * остальное — ингредиенты по порядку. `wide` — рисовать сеткой в три колонки.
+ */
+export function ownCells(r: NewRecipe): { cells: string[]; wide: boolean } {
+  if (r.kind === 'shaped') {
+    const g = patternToGrid(r.pattern, r.key).map((x) => x ?? '');
+    const w = Math.max(0, ...r.pattern.slice(0, 3).map((p) => p.trimEnd().length));
+    const h = r.pattern.slice(0, 3).filter((p) => p.trim()).length;
+    // 1×1 и 1×N рисуем столбиком, как сборка рисует узкие рецепты
+    if (w <= 1) return { cells: g.filter((_, i) => i % 3 === 0).slice(0, Math.max(1, h)), wide: false };
+    return { cells: g, wide: true };
+  }
+  const cells = r.ingredients.filter(Boolean).slice(0, 9);
+  return { cells: cells.length ? cells : [''], wide: cells.length > 1 };
 }
 
 /** Имя файла рецепта из результата: `minecraft:iron_pickaxe` → `iron_pickaxe`, без повторов. */
@@ -375,4 +392,120 @@ export function keptOf(s: Spec, c: Conflict): string | null {
   const ownNames = new Set(s.recipes.map((r) => `vorda_studio:${r.name}`));
   const alive = c.recipes.filter((id) => (id.startsWith('vorda_studio:') ? ownNames.has(id) : !s.removed.includes(id) && !replaced.has(id)));
   return alive.length === 1 ? alive[0] : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// «Характеристики»
+// ---------------------------------------------------------------------------------------------
+
+export const STAT_GROUPS: Record<string, string> = { weapon: 'Оружие', armor: 'Броня', tool: 'Инструменты', magic: 'Магия и украшения' };
+
+export const STAT_LABELS: Record<string, string> = {
+  damage: 'Урон',
+  speed: 'Скорость атаки',
+  durability: 'Прочность',
+  armor: 'Защита',
+  toughness: 'Твёрдость',
+  knockback: 'Сопр. отбрасыванию',
+  mining: 'Скорость копания',
+  mana: 'Мана',
+  cooldown: 'Перезарядка',
+  health: 'Здоровье',
+  power: 'Сила / множитель',
+  chance: 'Шанс',
+  range: 'Дальность',
+  enchant: 'Зачаровываемость',
+};
+
+/** Ключ конфига по-человечески: `dragonsteel.dragonsteelBaseDamage` → «dragonsteel base damage» */
+export function humanKey(key: string): string {
+  const last = key.split('.').pop() ?? key;
+  return last
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** Раздел конфига (всё до последней точки) */
+export function keySection(key: string): string {
+  const i = key.lastIndexOf('.');
+  return i > 0 ? key.slice(0, i) : '';
+}
+
+/** «в 3 раза сильнее среднего» — только заметные отличия (меньше 0,67 или больше 1,5 медианы группы) */
+export function vsText(ratio: number | undefined): string {
+  if (!ratio || !isFinite(ratio)) return '';
+  const r = (x: number) => x.toLocaleString('ru-RU', { maximumFractionDigits: 1 });
+  if (ratio >= 1.5) return `в ${r(ratio)} раза выше среднего`;
+  if (ratio <= 0.67) return `в ${r(1 / ratio)} раза ниже среднего`;
+  return '';
+}
+
+export function fmtNum(n: number): string {
+  return n.toLocaleString('ru-RU', { maximumFractionDigits: 3 });
+}
+
+// ── «Характеристики»: правка чисел и место в сборке ──────────────────────────────────────────────────────
+
+/** Место значения среди всех предметов группы по сборке (1 — самое большое). */
+export function placeOf(values: number[], v: number): number {
+  return 1 + values.filter((x) => x > v + 1e-9).length;
+}
+
+/** Место после правки: своё прежнее значение убираем из списка, новое ставим. */
+export function placeAfter(values: number[], old: number, next: number): { place: number; total: number } {
+  const rest = [...values];
+  const i = rest.findIndex((x) => Math.abs(x - old) < 1e-9);
+  if (i >= 0) rest.splice(i, 1);
+  return { place: placeOf(rest, next), total: rest.length + 1 };
+}
+
+/** Правка из черновика для предмета и параметра (по param агента). */
+export function statDraft(s: Spec, id: string, param: string): StatEdit | undefined {
+  return (s.stats ?? []).find((e) => e.kind === 'item' && e.id === id && e.param === param);
+}
+
+/**
+ * Поставить в черновик значение «для показа» (как в подсказке игры): агенту уходит сырое (минус база игрока).
+ * Вернули исходное — правка убирается.
+ */
+export function setStat(s: Spec, id: string, info: StatEditInfo, shown: number): Spec {
+  const rest = (s.stats ?? []).filter((e) => !(e.kind === 'item' && e.id === id && e.param === info.param));
+  const raw = Math.round((shown - info.base) * 1000) / 1000;
+  if (!Number.isFinite(shown) || Math.abs(raw - info.from) < 1e-9) return { ...s, stats: rest };
+  return { ...s, stats: [...rest, { kind: 'item', id, param: info.param, from: info.from, to: raw }] };
+}
+
+/** Подпись параметра: известные — по-русски, атрибуты модов — по последнему слову id. */
+export function statLabel(k: string): string {
+  if (STAT_LABELS[k]) return STAT_LABELS[k];
+  const tail = k.split(/[:.]/).pop() ?? k;
+  const t = tail.replace(/_/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+const ATTR_STAT: Record<string, [string, number]> = {
+  'minecraft:generic.attack_damage': ['damage', 1],
+  'minecraft:generic.attack_speed': ['speed', 4],
+  'minecraft:generic.armor': ['armor', 0],
+  'minecraft:generic.armor_toughness': ['toughness', 0],
+  'minecraft:generic.knockback_resistance': ['knockback', 0],
+};
+
+/**
+ * Параметр агента («attr:minecraft:generic.attack_damage@mainhand», «max_damage») → ключ характеристики
+ * и база игрока: агент хранит сырое число, а показываем как в подсказке игры (урон +1, скорость +4).
+ */
+export function paramStat(param: string): { key: string; base: number } {
+  if (param === 'max_damage') return { key: 'durability', base: 0 };
+  if (param === 'max_stack_size') return { key: 'stack', base: 0 };
+  const attr = param.replace(/^attr:/, '').replace(/@.*$/, '');
+  const [key, base] = ATTR_STAT[attr] ?? [attr, 0];
+  return { key, base };
+}
+
+/** Целое ли это число по смыслу (прочность, стопка). */
+export function statInt(k: string): boolean {
+  return k === 'durability';
 }

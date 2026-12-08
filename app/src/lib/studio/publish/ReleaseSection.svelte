@@ -31,6 +31,15 @@
       .map((g) => ({ ...g, files: searchList(g.files, query, (f) => [f.name, f.file, f.license, licenseText(f), foundText(f), f.reason]) }))
       .filter((g) => g.files.length || !query.trim()),
   );
+  // Группы плана сворачиваются: «Мешают» и «Внутри» раскрыты, длинная «Ссылкой» и «Не входят» — свёрнуты.
+  // При поиске раскрыто всё, иначе найденное не видно.
+  let shut = $state<Record<string, boolean>>({});
+  const isShut = (g: { decision: string; files: unknown[] }) =>
+    !query.trim() && (shut[g.decision] ?? (g.decision === 'skip' || (g.decision === 'link' && g.files.length > 30)));
+  // в раскрытой группе — первые 40 строк, остальное по кнопке
+  let full = $state<Record<string, boolean>>({});
+  const TONE = { blocked: 'bad', embed: '', link: 'ok', skip: '' } as const;
+  const SIGN = { blocked: '!', embed: '▣', link: '↗', skip: '–' } as const;
 
   async function check(t: Target) {
     target = t;
@@ -117,17 +126,31 @@
       </div>
       {#if query.trim() && groups.length === 0}<p class="pad small muted">Ничего не нашлось.</p>{/if}
       {#each groups as g (g.decision)}
-        {#if g.decision !== 'link' || g.files.length <= 30 || query.trim()}
-          <table class="t">
-            <thead><tr><th>{g.title} · {g.files.length}</th><th>Где есть</th><th>Лицензия</th><th>Почему</th></tr></thead>
-            <tbody>
-              {#each g.files as f (f.file)}
-                <tr><td>{f.name}{f.version ? ` ${f.version}` : ''}<small class="id">{f.file}</small></td><td>{foundText(f)}</td><td>{licenseText(f)}</td><td class="muted">{f.reason}</td></tr>
-              {/each}
-            </tbody>
-          </table>
-        {:else}
-          <p class="pad small muted">{g.title}: {g.files.length} модов — с ними всё в порядке.</p>
+        {@const closed = isShut(g)}
+        {@const list = full[g.decision] || query.trim() ? g.files : g.files.slice(0, 40)}
+        <button class="fold-hd" aria-expanded={!closed} onclick={() => (shut[g.decision] = !closed)}>
+          <span class="ico {TONE[g.decision]}">{SIGN[g.decision]}</span>
+          <b>{g.title} · {g.files.length}</b>
+          {#if closed && g.decision === 'link'}<span class="small muted">с ними всё в порядке</span>{/if}
+          <span class="grow"></span>
+          <Icon name={closed ? 'down' : 'up'} size={16} />
+        </button>
+        {#if !closed}
+          <ul class="mods">
+            {#each list as f (f.file)}
+              <li>
+                <div class="nm"><b>{f.name}{f.version ? ` ${f.version}` : ''}</b><small class="id">{f.file}</small></div>
+                <div class="chips">
+                  <span class="tag" title="Где есть">{foundText(f)}</span>
+                  <span class="tag" class:ok={f.licenseClass === 'open'} class:warn={f.licenseClass === 'unknown'} class:bad={f.licenseClass === 'closed'} title="Лицензия">{licenseText(f)}</span>
+                </div>
+                {#if f.reason}<small class="why">{f.reason}</small>{/if}
+              </li>
+            {/each}
+          </ul>
+          {#if list.length < g.files.length}
+            <div class="pad"><button class="link" onclick={() => (full[g.decision] = true)}>Показать ещё {g.files.length - list.length}</button></div>
+          {/if}
         {/if}
       {/each}
       <div class="pad row">
@@ -172,11 +195,61 @@
   .find {
     width: min(280px, 100%);
   }
+  /* план выпуска — списком: название и файл слева, «где есть» и лицензия — метками, причина — строкой ниже.
+     Узко — метки уходят под название; длинные имена файлов переносятся, а не раздвигают карточку. */
+  .mods {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .mods li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    align-items: start;
+    padding: 8px 16px 8px 50px;
+    border-top: 1px solid var(--line);
+  }
+  .nm b {
+    font-size: 13px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    max-width: 260px;
+  }
+  .why {
+    grid-column: 1 / -1;
+    color: var(--ink-3);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  /* широкая Студия — метки в одну строку */
+  @container pub (min-width: 1300px) {
+    .chips {
+      max-width: 440px;
+    }
+  }
+  @container pub (max-width: 760px) {
+    .mods li {
+      grid-template-columns: minmax(0, 1fr);
+      padding-left: 16px;
+    }
+    .chips {
+      justify-content: flex-start;
+      max-width: none;
+    }
+  }
   small.id {
     display: block;
     color: var(--ink-4);
     font-family: var(--f-mono);
     font-size: 11px;
+    overflow-wrap: anywhere;
   }
   .md {
     margin: 0;

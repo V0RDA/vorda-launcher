@@ -1,6 +1,6 @@
 // Студия: translate — чистая логика панели: доли перевода, подписи, цена и лимит, проверка кодов в редакторе.
 // Коды — тот же набор, что в ядре (studio_translate/fmt.rs) и на сайте (lib/studio-translate.mjs `tokensOf`).
-import type { Counts, LineKind, Origin, Quota, RowFilter, RunStatus, Summary } from './types';
+import type { Counts, LineKind, Origin, Quota, RowFilter, RunStatus, SourceRow, Summary } from './types';
 
 export const ORIGIN: Record<Origin, { label: string; tone: string }> = {
   mod: { label: 'в моде', tone: 'ok' },
@@ -21,6 +21,29 @@ export const FILTERS: { id: RowFilter; label: string }[] = [
   { id: 'unreviewed', label: 'Не проверено' },
   { id: 'problems', label: 'Ошибки кодов' },
 ];
+
+/** Группы источников в сводке и в редакторе (сворачиваются): моды со скриптами KubeJS, квесты, книги. */
+export const GROUPS: { kind: LineKind; label: string }[] = [
+  { kind: 'lang', label: 'Моды' },
+  { kind: 'quest', label: 'Квесты' },
+  { kind: 'book', label: 'Книги' },
+];
+
+export interface SourceGroup {
+  kind: LineKind;
+  label: string;
+  sources: SourceRow[];
+  total: number;
+  none: number;
+}
+
+/** Источники по группам в порядке GROUPS; порядок внутри группы — как пришёл из ядра; пустые группы не показываем. */
+export function groupSources(sources: SourceRow[]): SourceGroup[] {
+  return GROUPS.map((g) => {
+    const list = sources.filter((s) => s.kind === g.kind);
+    return { ...g, sources: list, total: list.reduce((a, s) => a + s.counts.total, 0), none: list.reduce((a, s) => a + s.counts.none, 0) };
+  }).filter((g) => g.sources.length > 0);
+}
 
 /** Доли полосы: в моде (+ пак + игра + без букв), VORDA, VORDA AI, вручную — в процентах от всех строк. */
 export function segments(c: Counts): { cls: string; pct: number; n: number; label: string }[] {
@@ -64,16 +87,26 @@ export function offerTranslate(s: Summary | null): boolean {
 
 /** Хватит ли лимита: сколько новых строк уйдёт VORDA AI сегодня и что останется на завтра. */
 export function quotaPlan(newLines: number, q: Quota | null): { today: number; later: number; text: string } {
-  if (!q) return { today: newLines, later: 0, text: '' };
+  // daily 0 — лимит неизвестен (сайт без маршрута или нет связи, QUOTA_FALLBACK), а не «0 в сутки»
+  if (!q || !(q.daily > 0)) return { today: newLines, later: 0, text: '' };
   const today = Math.min(newLines, Math.max(0, q.remaining));
   const later = newLines - today;
   const text = later > 0 ? `Сегодня — ${lines(today)}, остальное (${num(later)}) — завтра: лимит ${num(q.daily)} в сутки.` : `В пределах лимита: ${num(q.daily)} новых строк в сутки.`;
   return { today, later, text };
 }
 
+/** Остановлено самим игроком (ядро: «Остановлено. Уже переведённое сохранено.») — не ошибка. */
+export const stoppedByUser = (text: string | null | undefined) => !!text && text.startsWith('Остановлено.');
+
+/** Текст остановки для игрока: общий 404 сайта («Раздел не найден») значит, что на сайте ещё нет перевода Студии. */
+export function stopText(text: string): string {
+  if (/Раздел не найден/i.test(text)) return 'Перевод через VORDA AI ещё не включён на сайте — скоро заработает. Уже переведённое сохранено.';
+  return text;
+}
+
 export function runText(s: RunStatus): string {
   if (s.error) return s.error;
-  if (s.stopped) return s.stopped;
+  if (s.stopped) return stopText(s.stopped);
   if (s.running && s.phase === 'lookup') return 'Беру готовый перевод у VORDA…';
   if (s.running) return `VORDA AI переводит: ${num(s.done)} из ${num(s.total)}`;
   if (s.phase === 'done') return s.total ? `Готово: ${num(s.cache)} — готовое у VORDA, ${num(s.ai)} — VORDA AI${s.failed ? `, ${num(s.failed)} не прошли проверку` : ''}.` : 'Переводить нечего — всё уже на русском.';

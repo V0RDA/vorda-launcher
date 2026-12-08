@@ -7,6 +7,8 @@
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
   import RichText from './RichText.svelte';
+  import ShapeGlyph from './ShapeGlyph.svelte';
+  import { Segmented, Slider, Stepper, Toggle } from '$lib/ui';
   import { isTemp, ns, plain, prettyId, questName, tempId } from './logic';
   import { nameIn, questIcon, rewardTypeName, statUnit, taskTypeName, type Reg } from './registry';
   import { REWARD_NAMES, SHAPE_NAMES, SHAPES, TASK_KINDS, type Book, type ItemRef, type ModInfo, type Quest, type RegEntry, type RegKind, type Reward, type Task } from './types';
@@ -14,6 +16,7 @@
   let {
     slug,
     quest = $bindable(),
+    spot = null,
     book,
     chapterTitle,
     names,
@@ -28,6 +31,8 @@
   }: {
     slug: string;
     quest: Quest;
+    /** задача или награда, к которой перешли из проверки: прокрутить к ней и подсветить */
+    spot?: string | null;
     book: Book;
     chapterTitle: string;
     names: Record<string, string>;
@@ -45,6 +50,14 @@
   let picker = $state<{ title: string; initial: ItemRef | null; withCount: boolean; tags: boolean; picture: string | null; done: (it: ItemRef) => void } | null>(null);
   let entry = $state<{ kind: RegKind; title: string; initial: string; done: (e: RegEntry) => void } | null>(null);
   let adding = $state(false);
+  let root = $state<HTMLDivElement | null>(null);
+  // из проверки: карточка сразу на нужной задаче или награде
+  $effect(() => {
+    const id = spot;
+    void quest.id;
+    if (!id || !root) return;
+    requestAnimationFrame(() => root?.querySelector(`[data-part="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' }));
+  });
 
   const all = $derived(new Map(book.chapters.flatMap((c) => c.quests.map((q) => [q.id, [c, q]] as const))));
   const itemName = (id: string) => reg?.itemNames.get(id) ?? names[id] ?? prettyId(id);
@@ -128,7 +141,7 @@
   const criteriaOf = (t: Task) => reg?.get('advancements', t.target)?.criteria ?? [];
 </script>
 
-<div class="ins">
+<div class="ins" bind:this={root}>
   <div class="hd">
     <button class="big fx" disabled={readOnly} title="Иконка квеста (без неё — предмет первой задачи)" onclick={() => pick('Иконка квеста', quest.icon, (it) => (quest.icon = it.texture ? it : { id: it.id, count: 1 }), false, false, canPicture ? questName(quest, names) : null)}>
       <ItemIcon {slug} id={questIcon(quest, reg)} size={30} fallback="quest" />
@@ -148,18 +161,19 @@
   </section>
 
   <section>
-    <div class="row"><span class="lbl">Форма и размер</span><span class="mono small">× {quest.size.toFixed(2).replace('.', ',')}</span></div>
-    <div class="shapes">
-      <button class="shp fx" class:on={!quest.shape} disabled={readOnly} onclick={() => (quest.shape = '')} title={SHAPE_NAMES['']}>авто</button>
-      {#each SHAPES as s (s)}
-        <button class="shp fx" class:on={quest.shape === s} disabled={readOnly} onclick={() => (quest.shape = s)} title={SHAPE_NAMES[s]}><i class={s}></i></button>
-      {/each}
-    </div>
-    <input type="range" min="0.5" max="3" step="0.05" disabled={readOnly} bind:value={quest.size} />
-    <div class="flags">
-      <label><input type="checkbox" disabled={readOnly} bind:checked={quest.optional} /> необязательный</label>
-      <label><input type="checkbox" disabled={readOnly} bind:checked={quest.hideLines} /> без линий связей</label>
-    </div>
+    <span class="lbl">Форма и размер</span>
+    <Segmented
+      size="sm"
+      disabled={readOnly}
+      value={quest.shape}
+      options={[{ value: '', label: 'авто', title: SHAPE_NAMES[''] }, ...SHAPES.map((s) => ({ value: s as string, title: SHAPE_NAMES[s] }))]}
+      onchange={(v) => (quest.shape = v)}
+    >
+      {#snippet item(o)}{#if o.value}<ShapeGlyph shape={o.value} />{:else}<span class="auto">{o.label}</span>{/if}{/snippet}
+    </Segmented>
+    <Slider label="Размер" unit="×" min={0.5} max={3} step={0.05} disabled={readOnly} value={quest.size} onchange={(v) => (quest.size = v)} />
+    <Toggle checked={quest.optional} label="Необязательный" hint="Не мешает открыть следующие квесты" disabled={readOnly} onchange={(v) => (quest.optional = v)} />
+    <Toggle checked={quest.hideLines} label="Без линий связей" disabled={readOnly} onchange={(v) => (quest.hideLines = v)} />
   </section>
 
   <section>
@@ -167,15 +181,15 @@
     {#each quest.tasks as t, i (t.id)}
       {@const k = KIND_OF[t.type]}
       {@const e = entryOf(t)}
-      <div class="it" class:bad={(!!t.item && missing(t.item.id)) || (t.type === 'observation' && !!t.target && missing(t.target))}>
+      <div class="it" data-part={t.id} class:spot={spot === t.id} class:bad={(!!t.item && missing(t.item.id)) || (t.type === 'observation' && !!t.target && missing(t.target))}>
         {#if t.type === 'item' && t.item}
           <button class="ic fx" disabled={readOnly} title="Сменить предмет" onclick={() => pick('Предмет для задачи', { id: t.item!.id, count: t.count }, (it) => ((t.item = { id: it.id, count: 1 }), (t.count = it.count)), true, true)}><ItemIcon {slug} id={t.item.id} size={22} missing={missing(t.item.id)} /></button>
           <div class="grow">
             <b>{itemName(t.item.id)}</b>
             <small class="mono">{t.item.id}{missing(t.item.id) ? ` · мода «${ns(t.item.id)}» нет` : ''}{t.item.nbt ? ' · с NBT' : ''}{t.more ? ` · и ещё ${t.more} (их Студия не меняет)` : ''}</small>
-            <label class="chk"><input type="checkbox" disabled={readOnly} checked={!!t.consume} onchange={(e) => (t.consume = e.currentTarget.checked)} /> забрать предметы у игрока</label>
+            <label class="chk"><span class="sw" class:y={!!t.consume}><input type="checkbox" role="switch" disabled={readOnly} checked={!!t.consume} onchange={(e) => (t.consume = e.currentTarget.checked)} /><i></i></span>забрать предметы у игрока</label>
           </div>
-          <input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={t.count} title="Сколько" />
+          <div class="cnt" title="Сколько"><Stepper size="sm" int min={1} max={100000} value={t.count} disabled={readOnly} onchange={(v) => (t.count = v)} /></div>
         {:else if t.known === false}
           <span class="ic"><Icon name="puzzle" size={16} /></span>
           <div class="grow"><b>{taskTypeName(t.type, reg)}</b><small>задача мода — сохранится как есть · <span class="mono">{t.type}</span></small></div>
@@ -194,7 +208,7 @@
             {:else if t.type === 'observation'}
               <button class="pickb fx" disabled={readOnly} onclick={() => retarget(t)}>{t.target ? itemName(t.target) : 'выбрать блок…'}</button>
               {#if t.target}<small class="mono">{t.target}{t.observe ? ` · вид ${t.observe}` : ''}</small>{/if}
-              <label class="chk">смотреть <input class="input xs mono" type="number" min="0" max="3600" disabled={readOnly} value={(t.timer ?? 0) / 20} oninput={(ev) => (t.timer = Math.max(0, Math.round(+ev.currentTarget.value * 20)))} /> сек</label>
+              <div class="xyz"><Stepper size="sm" label="Смотреть" unit=" сек" min={0} max={3600} step={0.5} disabled={readOnly} value={(t.timer ?? 0) / 20} onchange={(v) => (t.timer = Math.round(v * 20))} /></div>
             {:else if t.type === 'checkmark'}
               <small>игрок сам ставит галочку</small>
             {/if}
@@ -205,15 +219,17 @@
               </select>
             {/if}
             {#if t.type === 'location'}
-              <div class="xyz"><span class="small muted">угол</span>{#each [0, 1, 2] as n (n)}<input class="input xs mono" type="number" disabled={readOnly} value={t.pos?.[n] ?? 0} oninput={(ev) => coord(t, 'pos', n, +ev.currentTarget.value)} title={'XYZ'[n]} />{/each}</div>
-              <div class="xyz"><span class="small muted">размер</span>{#each [0, 1, 2] as n (n)}<input class="input xs mono" type="number" min="1" disabled={readOnly} value={t.size?.[n] ?? 1} oninput={(ev) => coord(t, 'size', n, +ev.currentTarget.value)} title={['ширина', 'высота', 'глубина'][n]} />{/each}</div>
-              <label class="chk"><input type="checkbox" disabled={readOnly} checked={!!t.ignoreDim} onchange={(e) => (t.ignoreDim = e.currentTarget.checked)} /> в любом измерении</label>
+              <span class="small muted">Угол</span>
+              <div class="xyz">{#each [0, 1, 2] as n (n)}<Stepper size="sm" int label={'XYZ'[n]} disabled={readOnly} value={t.pos?.[n] ?? 0} onchange={(v) => coord(t, 'pos', n, v)} />{/each}</div>
+              <span class="small muted">Размер</span>
+              <div class="xyz">{#each [0, 1, 2] as n (n)}<Stepper size="sm" int min={1} label={['Ширина', 'Высота', 'Глубина'][n]} disabled={readOnly} value={t.size?.[n] ?? 1} onchange={(v) => coord(t, 'size', n, v)} />{/each}</div>
+              <label class="chk"><span class="sw" class:y={!!t.ignoreDim}><input type="checkbox" role="switch" disabled={readOnly} checked={!!t.ignoreDim} onchange={(e) => (t.ignoreDim = e.currentTarget.checked)} /><i></i></span>в любом измерении</label>
             {/if}
           </div>
           {#if t.type === 'kill' || t.type === 'xp'}
-            <input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={t.count} title={t.type === 'kill' ? 'Сколько' : 'Очков опыта'} />
+            <div class="cnt" title={t.type === 'kill' ? 'Сколько' : 'Очков опыта'}><Stepper size="sm" int min={1} max={100000} value={t.count} disabled={readOnly} onchange={(v) => (t.count = v)} /></div>
           {:else if t.type === 'stat'}
-            <label class="unit"><input class="input num mono" type="number" min="0" disabled={readOnly} value={+(t.count / statOf(t).factor).toFixed(2)} oninput={(ev) => setStat(t, +ev.currentTarget.value)} /><span class="small muted">{statOf(t).label}</span></label>
+            <div class="cnt wide"><Stepper size="sm" min={0} unit={' ' + statOf(t).label} value={+(t.count / statOf(t).factor).toFixed(2)} disabled={readOnly} onchange={(v) => setStat(t, v)} /></div>
           {/if}
         {/if}
         {#if !readOnly}<button class="x fx" aria-label="Убрать задачу" onclick={() => quest.tasks.splice(i, 1)}><Icon name="x" size={14} /></button>{/if}
@@ -239,15 +255,15 @@
   <section>
     <div class="row"><span class="lbl">Награды</span></div>
     {#each quest.rewards as r, i (r.id)}
-      <div class="it" class:bad={!!r.item && missing(r.item.id)}>
+      <div class="it" data-part={r.id} class:spot={spot === r.id} class:bad={!!r.item && missing(r.item.id)}>
         {#if r.type === 'item' && r.item}
           <button class="ic fx" disabled={readOnly} onclick={() => pick('Предмет в награду', { id: r.item!.id, count: r.count }, (it) => ((r.item = { id: it.id, count: 1 }), (r.count = it.count)))}><ItemIcon {slug} id={r.item.id} size={22} missing={missing(r.item.id)} /></button>
           <div class="grow"><b>{itemName(r.item.id)}</b><small class="mono">{r.item.id}</small></div>
-          <input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={r.count} />
+          <div class="cnt" title="Сколько"><Stepper size="sm" int min={1} max={100000} value={r.count} disabled={readOnly} onchange={(v) => (r.count = v)} /></div>
         {:else if r.type === 'xp' || r.type === 'xp_levels'}
           <span class="ic"><Icon name="sparkles" size={16} /></span>
           <div class="grow"><b>{REWARD_NAMES[r.type]}</b><small>{r.type === 'xp' ? 'очки опыта' : 'уровни'}</small></div>
-          <input class="input num mono" type="number" min="0" disabled={readOnly} bind:value={r.count} />
+          <div class="cnt" title="Сколько"><Stepper size="sm" int min={0} max={100000} value={r.count} disabled={readOnly} onchange={(v) => (r.count = v)} /></div>
         {:else if r.type === 'command'}
           <span class="ic"><Icon name="terminal" size={16} /></span>
           <div class="grow"><b>{REWARD_NAMES.command}</b><input class="input sm mono" disabled={readOnly} bind:value={r.command} placeholder="/give @p minecraft:diamond" /></div>
@@ -378,77 +394,6 @@
   .hintc {
     color: var(--ink-4);
   }
-  .area {
-    min-height: 74px;
-    resize: vertical;
-    font: inherit;
-    font-size: 13px;
-    line-height: 1.4;
-  }
-  .shapes {
-    display: flex;
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-  .shp {
-    width: 32px;
-    height: 32px;
-    border: 0;
-    border-radius: 9px;
-    background: var(--fill-2);
-    display: grid;
-    place-items: center;
-    color: var(--ink-3);
-    font-size: 10px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .shp.on {
-    box-shadow: inset 0 0 0 1.5px #ffc44d;
-    color: #ffc44d;
-  }
-  .shp i {
-    width: 15px;
-    height: 15px;
-    background: currentColor;
-    border-radius: 50%;
-  }
-  .shp i.square {
-    border-radius: 2px;
-  }
-  .shp i.rsquare,
-  .shp i.heart {
-    border-radius: 4px;
-  }
-  .shp i.hexagon {
-    border-radius: 0;
-    clip-path: polygon(25% 4%, 75% 4%, 100% 50%, 75% 96%, 25% 96%, 0 50%);
-  }
-  .shp i.diamond {
-    border-radius: 0;
-    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
-  }
-  .shp i.pentagon {
-    border-radius: 0;
-    clip-path: polygon(50% 0, 100% 38%, 82% 100%, 18% 100%, 0 38%);
-  }
-  .shp i.octagon {
-    border-radius: 0;
-    clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
-  }
-  .shp i.gear {
-    box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3px currentColor;
-    transform: scale(0.8);
-  }
-  input[type='range'] {
-    accent-color: #ffc44d;
-  }
-  .flags {
-    display: flex;
-    gap: 14px;
-    font-size: 12.5px;
-    color: var(--ink-2);
-  }
   .it {
     display: flex;
     align-items: center;
@@ -456,6 +401,9 @@
     padding: 8px 10px;
     border-radius: 12px;
     background: var(--fill-2);
+  }
+  .it.spot {
+    box-shadow: inset 0 0 0 2px var(--warn);
   }
   .it.bad {
     box-shadow: inset 0 0 0 1px rgba(255, 107, 107, 0.5);
@@ -488,10 +436,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .num {
-    width: 70px;
-    text-align: right;
   }
   .input.sm {
     height: 28px;
@@ -533,24 +477,61 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .input.xs {
-    width: 64px;
-    height: 26px;
-    font-size: 12px;
-    padding: 0 6px;
-  }
   .xyz {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .xyz span {
-    width: 52px;
-  }
-  .unit {
-    display: flex;
-    align-items: center;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
     gap: 6px;
+    min-width: 0;
+  }
+  /* количество в строке задачи/награды: степпер фиксированной ширины, текст слева сокращается */
+  .cnt {
+    flex: none;
+    width: 108px;
+  }
+  .cnt.wide {
+    width: 150px;
+  }
+  .auto {
+    font-size: 11.5px;
+  }
+  /* маленький переключатель внутри строки задачи (полный Toggle там слишком крупный) */
+  .sw {
+    position: relative;
+    flex: none;
+    width: 28px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--fill-3);
+    transition: background 0.15s;
+  }
+  .sw input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .sw i {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--ink-2);
+    pointer-events: none;
+    transition: transform 0.15s;
+  }
+  .sw.y {
+    background: var(--ac);
+  }
+  .sw.y i {
+    transform: translateX(12px);
+    background: var(--ac-ink);
+  }
+  .sw:has(input:focus-visible) {
+    outline: 2px solid var(--ac-line);
+    outline-offset: 2px;
   }
   .kinds {
     display: grid;

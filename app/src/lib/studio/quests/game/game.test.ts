@@ -165,3 +165,33 @@ describe('экран книги', () => {
     expect([...f.px.slice(0, 3)]).toEqual([255, 0, 0]);
   });
 });
+
+describe('шрифт сборки, как в игре', () => {
+  // мод (vminus) кладёт свой minecraft:font/default.json только со значками — ванильный слой client.jar остаётся
+  it('default.json мода со значками + client.jar: буквы из ванили, значки из мода, нет значка — шрифт жив', () => {
+    const px = (w: number, h: number) => ({ w, h, px: new Uint8Array(w * h * 4).fill(255) });
+    const tex: Record<string, Tex> = {
+      'minecraft:textures/font/ascii.png': px(128, 128),
+      'minecraft:textures/font/nonlatin_european.png': px(128, 128),
+      'vminus:textures/customunicode/sword.png': px(9, 9),
+    };
+    const files: Record<string, string[]> = {
+      // слои от слабого к сильному: client.jar, мод
+      'minecraft:font/include/default.json': [JSON.stringify({ providers: [{ type: 'bitmap', file: 'minecraft:font/ascii.png', ascent: 7, chars: ['AB'] }, { type: 'bitmap', file: 'minecraft:font/nonlatin_european.png', ascent: 7, chars: ['ЖЯ'] }] })],
+      'minecraft:font/include/unifont.json': [JSON.stringify({ providers: [{ type: 'unihex', hex_file: 'minecraft:font/unifont.zip' }] })],
+    };
+    const layers = [
+      JSON.stringify({ providers: [{ type: 'reference', id: 'minecraft:include/space' }, { type: 'reference', id: 'minecraft:include/default', filter: { uniform: false } }, { type: 'reference', id: 'minecraft:include/unifont' }] }),
+      JSON.stringify({ providers: [{ type: 'bitmap', file: 'vminus:customunicode/sword.png', ascent: 8, height: 9, chars: ['￴'] }, { type: 'bitmap', file: 'vminus:customunicode/missing.png', ascent: 8, height: 9, chars: ['￵'] }] }),
+    ];
+    const ps = expandProviders(layers, (id) => files[id] ?? null);
+    expect(ps.map((p) => p.file ?? p.type)).toEqual(['vminus:customunicode/sword.png', 'vminus:customunicode/missing.png', 'minecraft:font/ascii.png', 'minecraft:font/nonlatin_european.png', 'unihex']);
+    const f = new McFont(ps, (id) => tex[id] ?? null);
+    // кириллица и латиница — глифы ванили (клетка 64×128 при высоте 8 → 5), а не «пустая» ширина 6
+    expect(f.advance('Ж'.codePointAt(0)!)).toBe(5);
+    expect(f.advance('A'.codePointAt(0)!)).toBe(5);
+    expect(f.advance(0xfff4)).toBe(10);
+    // нет только значка мода; запас unifont не пугает «нет в сборке»
+    expect(f.unsupported).toEqual(['vminus:customunicode/missing.png']);
+  });
+});

@@ -334,12 +334,15 @@
   .mono {
     font-family: var(--f-mono, ui-monospace, monospace);
   }
-  @media (max-width: 1100px) {
-    .grid {
-      grid-template-columns: 1fr;
-    }
+  /* у шага убираем отступ под номер, когда Студия уже ~1366 окна: тексту и спискам нужна ширина */
+  @container pub (max-width: 1080px) {
     .sb {
       padding-left: 16px;
+    }
+  }
+  @container pub (max-width: 860px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoLayout, canLink, changeCount, checkBook, cloneQuest, count, newQuest, questMarks, questName, removeQuest } from './logic';
+import { autoLayout, canLink, changeCount, checkBook, cloneQuest, count, itemVerdict, itemsToConfirm, newQuest, questMarks, questName, removeQuest, plain } from './logic';
 import { createMock } from './mock';
 import type { Book, Chapter, Quest } from './types';
 
@@ -171,5 +171,57 @@ describe('быстрые исправления', () => {
     expect(dropMissingDeps(b)).toBe(1);
     giveXp(b, ['D'], 50);
     expect(b.chapters[0].quests[3].rewards[0].count).toBe(50);
+  });
+});
+
+describe('plain', () => {
+  it('снимает и &-коды, и цвет &#RRGGBB (FTB 1.16+)', () => {
+    expect(plain('&#D9F7C41.1: Оз&lер')).toBe('1.1: Озер');
+    expect(plain('§6Золото')).toBe('Золото');
+  });
+});
+
+// Жалоба владельца: книга на 526 квестов, «Предметы не найдены в сборке» на семенах Brewery, Farmer's Respite и печи
+// My Nether's Delight, хотя моды стоят. Справочник брал предметы из строк item.* в lang, а у этих их нет.
+describe('проверка: предметы, которых нет в справочнике', () => {
+  // как в JAR: letsdo-brewery-forge 1.1.9, farmersrespite 1.20.1-2.1.2, MyNethersDelight 1.20.1-1.10.4
+  const files: Record<string, { model: boolean; blockstate: boolean; lang: Record<string, string> }> = {
+    'brewery:barley_seeds': { model: true, blockstate: false, lang: { 'block.brewery.barley_crop': 'Barley Seeds', 'item.brewery.barley': 'Barley' } },
+    'brewery:hops_seeds': { model: true, blockstate: false, lang: { 'block.brewery.hops_crop': 'Hops Seeds' } },
+    'farmersrespite:tea_seeds': { model: true, blockstate: false, lang: { 'farmersrespite.advancement.get_tea_seeds': 'Handle With Care' } },
+    'mynethersdelight:nether_bricks_stove': { model: true, blockstate: true, lang: { 'block.mynethersdelight.nether_stove': 'Nether Stove' } },
+    // навес Another Furniture 3.0.2: модель и строка block.* есть, состояние блока — в blockstates/unused/
+    'another_furniture:light_blue_awning': { model: true, blockstate: false, lang: { 'block.another_furniture.light_blue_awning': 'Light Blue Awning' } },
+    'brewery:old_thing': { model: false, blockstate: false, lang: {} },
+  };
+  const ids = Object.keys(files);
+  const b = book(ids.map((id, i) => quest(`Q${i}`, [], id)));
+  const ns = ['minecraft', 'brewery', 'farmersrespite', 'mynethersdelight', 'another_furniture'];
+  // справочник знает моды по другим их предметам
+  const known = new Set(['minecraft:stone', 'brewery:barley', 'farmersrespite:green_tea', 'mynethersdelight:hoglin_loin', 'another_furniture:oak_chair']);
+  const confirm = (id: string) => itemVerdict(id, files[id]);
+
+  it('четыре id из жалобы — 0 замечаний', () => {
+    const four = book(ids.slice(0, 4).map((id, i) => quest(`Q${i}`, [], id)));
+    expect(checkBook(four, ns, {}, known, confirm).filter((i) => i.kind.endsWith('item'))).toEqual([]);
+  });
+
+  it('незарегистрированный блок — «не найден», без следов — мягкое «не удалось подтвердить» не в счёт', () => {
+    expect(itemsToConfirm(b, ns, known)).toEqual([...ids].sort());
+    const issues = checkBook(b, ns, {}, known, confirm);
+    const lost = issues.find((i) => i.kind === 'missing-item')!;
+    expect(lost.items).toEqual(['another_furniture:light_blue_awning']);
+    expect(lost.hits).toEqual([{ quest: 'Q4', chapter: 'C1', item: 'another_furniture:light_blue_awning', part: 'task', partId: 'Q4T' }]);
+    const soft = issues.find((i) => i.kind === 'unsure-item')!;
+    expect(soft.level).toBe('info');
+    expect(soft.items).toEqual(['brewery:old_thing']);
+    expect(questMarks(issues).has('Q5')).toBe(false);
+  });
+
+  it('пока файлы мода не пришли — молчим, без мода — ошибка', () => {
+    expect(checkBook(b, ns, {}, known, () => undefined).some((i) => i.kind.endsWith('item'))).toBe(false);
+    const mm = checkBook(b, ['minecraft'], {}, known, confirm).find((i) => i.kind === 'missing-mod')!;
+    expect(mm.level).toBe('error');
+    expect(mm.hits!.length).toBe(ids.length);
   });
 });

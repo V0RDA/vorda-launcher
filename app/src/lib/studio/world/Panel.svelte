@@ -4,6 +4,7 @@
      Стартовая книга — одна на сборку, в «Проверке и выпуске». -->
 <script lang="ts">
   import Icon from '$lib/icons/Icon.svelte';
+  import { Field, Group, Segmented, Slider, Stepper, Toggle } from '$lib/ui';
   import { app } from '$lib/state/app.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import type { StudioPanelProps } from '../modules';
@@ -271,7 +272,6 @@
     kitPick = null;
   }
 
-  const num = (v: string, d: number) => (Number.isFinite(Number(v)) && v.trim() !== '' ? Math.round(Number(v)) : d);
   const sizeText = (s: [number, number, number]) => `${s[0]} × ${s[1]} × ${s[2]}`;
   // Блоки модов, которых нет в сборке, и прочее, что игрок увидит сломанным, — жёлтым
   const isWarn = (n: string) => /воздух|пропасть/.test(n);
@@ -451,108 +451,133 @@
 
       <aside class="side">
         {#if !guest}
-        <div class="seg" role="radiogroup" aria-label="Как отдать карту">
-          <button role="radio" aria-checked={cfg.mode === 'template'} class:on={cfg.mode === 'template'} disabled={cfg.source.kind !== 'world'} title={cfg.source.kind !== 'world' ? 'Шаблоном идёт только свой мир' : ''} onclick={() => (cfg.mode = 'template')}>Мир-шаблон</button>
-          <button role="radio" aria-checked={cfg.mode === 'structure'} class:on={cfg.mode === 'structure'} disabled={cfg.source.kind === 'world'} onclick={() => (cfg.mode = 'structure')}>Постройка в новом мире</button>
-        </div>
+          <Segmented
+            full
+            label="Как отдать карту"
+            value={cfg.mode}
+            options={[
+              { value: 'template', label: 'Мир-шаблон', title: cfg.source.kind !== 'world' ? 'Шаблоном идёт только свой мир' : 'Игрок получит копию твоего мира' },
+              { value: 'structure', label: 'Постройка', title: 'Постройка встанет в новый мир по сиду' },
+            ]}
+            onchange={(v) => {
+              if (v === 'template' ? cfg.source.kind === 'world' : cfg.source.kind !== 'world') cfg.mode = v as typeof cfg.mode;
+            }}
+          />
         {/if}
 
-        <section class="card">
-          <div class="row"><span class="lbl">Точка появления</span><span class="grow"></span><span class="tag">взгляд: {facing(cfg.yaw)}</span></div>
+        <Group id="studio.world.spawn" title="Точка появления" hint="взгляд: {facing(cfg.yaw)}">
           <div class="xyz">
             {#each ['X', 'Y', 'Z'] as a, i (a)}
-              <label><i>{a}</i><input class="mono" inputmode="numeric" value={cfg.spawn[i]} onchange={(e) => (cfg.spawn[i] = num(e.currentTarget.value, cfg.spawn[i]))} /></label>
+              <Stepper size="sm" int label={a} value={cfg.spawn[i]} min={a === 'Y' ? -64 : -30000000} max={a === 'Y' ? 320 : 30000000} onchange={(v) => (cfg.spawn[i] = v)} />
             {/each}
           </div>
-          <div class="xyz two">
-            <label><i>Поворот</i><input class="mono" inputmode="numeric" value={Math.round(cfg.yaw)} onchange={(e) => (cfg.yaw = norm(num(e.currentTarget.value, cfg.yaw)))} />°</label>
-            <label><i>Наклон</i><input class="mono" inputmode="numeric" value={Math.round(cfg.pitch)} onchange={(e) => (cfg.pitch = Math.max(-90, Math.min(90, num(e.currentTarget.value, cfg.pitch))))} />°</label>
-          </div>
+          <Slider label="Поворот" unit="°" min={-180} max={180} value={Math.round(cfg.yaw)} onchange={(v) => (cfg.yaw = norm(v))} />
+          <Slider label="Наклон" unit="°" min={-90} max={90} value={Math.round(cfg.pitch)} onchange={(v) => (cfg.pitch = Math.max(-90, Math.min(90, v)))} />
           {#if isStructure && cfg.surface}<p class="muted tiny">Высота спавна считается от основания постройки: в игре она встанет на землю.</p>{/if}
-        </section>
+        </Group>
 
         {#if isStructure}
-          <section class="card">
-            <div class="row"><span class="lbl">Постройка</span></div>
+          <Group id="studio.world.place" title="Постройка">
             <div class="xyz">
-              <label><i>X</i><input class="mono" inputmode="numeric" value={cfg.place[0]} onchange={(e) => (cfg = moveStructure(cfg, num(e.currentTarget.value, cfg.place[0]), cfg.place[2]))} /></label>
-              <label class:dim={cfg.surface}><i>Y</i><input class="mono" inputmode="numeric" value={cfg.place[1]} onchange={(e) => (cfg = liftStructure(cfg, num(e.currentTarget.value, cfg.place[1])))} /></label>
-              <label><i>Z</i><input class="mono" inputmode="numeric" value={cfg.place[2]} onchange={(e) => (cfg = moveStructure(cfg, cfg.place[0], num(e.currentTarget.value, cfg.place[2])))} /></label>
+              <Stepper size="sm" int label="X" value={cfg.place[0]} onchange={(v) => (cfg = moveStructure(cfg, v, cfg.place[2]))} />
+              <Stepper size="sm" int label="Y" value={cfg.place[1]} min={-64} max={320} disabled={cfg.surface} onchange={(v) => (cfg = liftStructure(cfg, v))} />
+              <Stepper size="sm" int label="Z" value={cfg.place[2]} onchange={(v) => (cfg = moveStructure(cfg, cfg.place[0], v))} />
             </div>
-            <div class="row"><span class="muted small">Поворот</span><span class="grow"></span>
-              <div class="seg mini">
-                {#each [0, 90, 180, 270] as r (r)}
-                  <button class:on={cfg.rotation === r} onclick={() => (cfg = rotateStructure(cfg, r as 0 | 90 | 180 | 270))}>{r}°</button>
-                {/each}
-              </div>
-            </div>
+            <Segmented
+              size="sm"
+              label="Поворот"
+              value={cfg.rotation}
+              options={[0, 90, 180, 270].map((r) => ({ value: r as 0 | 90 | 180 | 270, label: `${r}°` }))}
+              onchange={(r) => (cfg = rotateStructure(cfg, r))}
+            />
             <div class="row">
               <span class="muted small">Правки в 3D</span><span class="grow"></span>
               {#if cfg.edits.length}<span class="tag" class:warn={!cfg.editsOn}>{cfg.editsOn ? cfg.edits.length + ' · ' + opsCount(cfg.edits) + ' оп.' : 'выключены'}</span>{/if}
               <button class="btn sm ghost" disabled={!preview} onclick={() => (editing = true)}>{cfg.edits.length ? 'Открыть' : 'Править'}</button>
             </div>
-            <label class="tg"><input type="checkbox" bind:checked={cfg.clearAir} /><span>Расчистить место <small>в объёме постройки всё, кроме её блоков, станет воздухом</small></span></label>
-            <label class="tg" class:dim={!st.supportsSurface}><input type="checkbox" bind:checked={cfg.surface} disabled={!st.supportsSurface} /><span>На поверхности <small>высоту найдёт игра в центре постройки</small></span></label>
+            <Toggle label="Расчистить место" hint="В объёме постройки всё, кроме её блоков, станет воздухом" checked={cfg.clearAir} onchange={(b) => (cfg.clearAir = b)} />
+            <Toggle label="На поверхности" hint={st.supportsSurface ? 'Высоту найдёт игра в центре постройки' : `В Minecraft ${st.mc} не поддерживается`} checked={cfg.surface} disabled={!st.supportsSurface} onchange={(b) => (cfg.surface = b)} />
             {#if !cfg.surface && cfg.generator === 'normal'}
               <p class="muted tiny">Высота задана числом, а рельеф обычного мира заранее неизвестен: вокруг постройки могут остаться склоны и обрывы. Ровнее — «На поверхности» или плоский мир.</p>
             {/if}
             {#if cfg.surface}
-              <label class="inl"><span class="muted small">Заглубить на</span><input class="mono" inputmode="numeric" value={cfg.sink} onchange={(e) => (cfg.sink = Math.max(0, Math.min(128, num(e.currentTarget.value, 0))))} /><span class="muted small">блоков</span></label>
+              <Stepper size="sm" int label="Заглубить на" unit="блоков" min={0} max={128} value={cfg.sink} onchange={(v) => (cfg.sink = v)} />
             {/if}
-          </section>
+          </Group>
         {/if}
 
-        <section class="card">
-          <span class="lbl">Мир</span>
-          <label class="fl"><span class="muted small">Название у игрока</span><input class="input sm" maxlength="48" bind:value={cfg.name} /></label>
+        <Group id="studio.world.world" title="Мир">
+          <Field label="Название у игрока"><input class="input sm" maxlength="48" bind:value={cfg.name} /></Field>
           {#if isStructure}
-            <label class="fl"><span class="muted small">Сид</span><input class="input sm mono" maxlength="32" placeholder="случайный — запомним при сохранении" bind:value={cfg.seed} /></label>
-            <div class="row"><span class="muted small">Генерация</span><span class="grow"></span>
-              <div class="seg mini">
-                <button class:on={cfg.generator === 'normal'} onclick={() => (cfg.generator = 'normal')}>Обычная</button>
-                <button class:on={cfg.generator === 'flat'} onclick={() => (cfg.generator = 'flat')}>Плоская</button>
-                <button class:on={cfg.generator === 'void'} onclick={() => (cfg.generator = 'void')}>Пустота</button>
-              </div>
-            </div>
-            {#if cfg.generator === 'normal'}<label class="tg"><input type="checkbox" bind:checked={cfg.structures} /><span>Деревни и храмы</span></label>{/if}
+            <Field label="Сид" hint="Пусто — случайный, запомним при сохранении"><input class="input sm mono" maxlength="32" bind:value={cfg.seed} /></Field>
+            <Segmented
+              size="sm"
+              label="Генерация"
+              value={cfg.generator}
+              options={[
+                { value: 'normal', label: 'Обычная' },
+                { value: 'flat', label: 'Плоская' },
+                { value: 'void', label: 'Пустота' },
+              ]}
+              onchange={(v) => (cfg.generator = v as typeof cfg.generator)}
+            />
+            {#if cfg.generator === 'normal'}<Toggle label="Деревни и храмы" checked={cfg.structures} onchange={(b) => (cfg.structures = b)} />{/if}
           {/if}
-          <div class="row two">
-            <select class="input sm" bind:value={cfg.difficulty} aria-label="Сложность">
-              <option value="peaceful">Мирная</option><option value="easy">Лёгкая</option><option value="normal">Нормальная</option><option value="hard">Сложная</option>
-            </select>
-            <select class="input sm" bind:value={cfg.gamemode} aria-label="Режим игры">
-              <option value="survival">Выживание</option><option value="adventure">Приключение</option><option value="creative">Творчество</option><option value="spectator">Наблюдатель</option>
-            </select>
-          </div>
+          <Segmented
+            size="sm"
+            label="Сложность"
+            value={cfg.difficulty}
+            options={[
+              { value: 'peaceful', label: 'Мирная' },
+              { value: 'easy', label: 'Лёгкая' },
+              { value: 'normal', label: 'Нормальная' },
+              { value: 'hard', label: 'Сложная' },
+            ]}
+            onchange={(v) => (cfg.difficulty = v as typeof cfg.difficulty)}
+          />
+          <Segmented
+            size="sm"
+            label="Режим игры"
+            value={cfg.gamemode}
+            options={[
+              { value: 'survival', label: 'Выживание' },
+              { value: 'adventure', label: 'Приключение' },
+              { value: 'creative', label: 'Творчество' },
+              { value: 'spectator', label: 'Наблюдатель' },
+            ]}
+            onchange={(v) => (cfg.gamemode = v as typeof cfg.gamemode)}
+          />
           {#if isStructure}
-            <div class="row"><span class="muted small">Время при старте</span><span class="grow"></span>
-              <div class="seg mini">
-                <button class:on={cfg.dayTime === 1000} onclick={() => (cfg.dayTime = 1000)}>Утро</button>
-                <button class:on={cfg.dayTime === 6000} onclick={() => (cfg.dayTime = 6000)}>День</button>
-                <button class:on={cfg.dayTime === 13000} onclick={() => (cfg.dayTime = 13000)}>Ночь</button>
-              </div>
-            </div>
+            <Segmented
+              size="sm"
+              label="Время при старте"
+              value={cfg.dayTime}
+              options={[
+                { value: 1000, label: 'Утро' },
+                { value: 6000, label: 'День' },
+                { value: 13000, label: 'Ночь' },
+              ]}
+              onchange={(v) => (cfg.dayTime = v)}
+            />
           {/if}
-          <label class="tg"><input type="checkbox" bind:checked={cfg.hardcore} /><span>Хардкор</span></label>
-          <label class="tg"><input type="checkbox" bind:checked={cfg.cheats} /><span>Разрешить команды</span></label>
-        </section>
+          <Toggle label="Хардкор" hint="Одна жизнь" checked={cfg.hardcore} onchange={(b) => (cfg.hardcore = b)} />
+          <Toggle label="Разрешить команды" checked={cfg.cheats} onchange={(b) => (cfg.cheats = b)} />
+        </Group>
 
-        <section class="card">
-          <div class="row"><span class="lbl">Правила</span><span class="grow"></span><button class="btn sm ghost" onclick={() => (allRules = !allRules)}>{allRules ? 'Короче' : 'Все'}</button></div>
+        <Group id="studio.world.rules" title="Правила" count={RULES.length}>
+          {#snippet actions()}<button class="btn sm ghost" onclick={() => (allRules = !allRules)}>{allRules ? 'Короче' : 'Все'}</button>{/snippet}
           {#if !st.supportsRules}<p class="muted tiny">В Minecraft {st.mc} правила переименованы — их пока ставим только в level.dat нового мира.</p>{/if}
           {#each RULES.slice(0, allRules ? RULES.length : 3) as r (r.key)}
             {#if typeof r.def === 'boolean'}
-              <label class="tg"><input type="checkbox" checked={rule(r.key, r.def) as boolean} onchange={(e) => setRule(r.key, r.def, e.currentTarget.checked)} /><span class="nm2">{ruleName(r)}<small class="id">{r.key}</small></span></label>
+              <Toggle label={ruleName(r)} hint={r.key} checked={rule(r.key, r.def) as boolean} onchange={(b) => setRule(r.key, r.def, b)} />
             {:else}
-              <label class="inl"><span class="nm2 small">{ruleName(r)}<small class="id">{r.key}</small></span><span class="grow"></span><input class="mono" inputmode="numeric" value={rule(r.key, r.def)} onchange={(e) => setRule(r.key, r.def, Math.max(0, Math.min(4096, num(e.currentTarget.value, r.def as number))))} /></label>
+              <Stepper size="sm" int label={ruleName(r)} hint={r.key} min={0} max={4096} base={r.def as number} value={rule(r.key, r.def) as number} onchange={(v) => setRule(r.key, r.def, v)} />
             {/if}
           {/each}
-        </section>
+        </Group>
 
-        <section class="card">
-          <div class="row"><span class="lbl">Стартовый набор</span><span class="grow"></span>
-            <button class="btn sm ghost" disabled={cfg.kit.length >= 36} onclick={() => (kitPick = kitPick === -1 ? null : -1)}><Icon name="plus" size={14} />Предмет</button>
-          </div>
+        <Group id="studio.world.kit" title="Стартовый набор" count={cfg.kit.length}>
+          {#snippet actions()}<button class="btn sm ghost" disabled={cfg.kit.length >= 36} onclick={() => (kitPick = kitPick === -1 ? null : -1)}><Icon name="plus" size={14} />Предмет</button>{/snippet}
           {#if kitPick === -1}<KitPicker {slug} onpick={(id) => pickKit(id, -1)} onclose={() => (kitPick = null)} />{/if}
           {#each cfg.kit as k, i (i)}
             <div class="kit">
@@ -560,17 +585,17 @@
                 <Slot {slug} id={fullId(k.id)} size={32} ontick={() => namesTick++} />
                 <span class="nm2"><b>{itemName(k.id)}</b><small class="id">{fullId(k.id)}</small></span>
               </button>
-              <input class="input sm mono n" aria-label="Сколько" inputmode="numeric" value={k.count} onchange={(e) => (k.count = Math.max(1, Math.min(6400, num(e.currentTarget.value, 1))))} />
               <button class="ibtn" aria-label="Убрать" onclick={() => (cfg.kit = cfg.kit.filter((_, j) => j !== i))}><Icon name="x" size={14} /></button>
+              <div class="cnt"><Stepper size="sm" int min={1} max={6400} value={k.count} onchange={(v) => (k.count = v)} /></div>
             </div>
             {#if kitPick === i}<KitPicker {slug} onpick={(id) => pickKit(id, i)} onclose={() => (kitPick = null)} />{/if}
           {:else}
             <p class="muted tiny">Пусто — игрок начнёт с пустыми руками.</p>
           {/each}
           <p class="muted tiny">Стартовая книга — одна на всю сборку, её пишут в «Проверке и выпуске».</p>
-        </section>
+        </Group>
 
-        <label class="tg card"><input type="checkbox" bind:checked={cfg.autostart} /><span>«Играть» в карточке — сразу в этот мир <small>иначе мир появится в списке миров</small></span></label>
+        <div class="card pad"><Toggle label="«Играть» в карточке — сразу в этот мир" hint="Иначе мир появится в списке миров" checked={cfg.autostart} onchange={(b) => (cfg.autostart = b)} /></div>
         <button class="btn sm ghost danger-t" disabled={busy !== '' || !st.config} onclick={async () => { busy = 'remove'; try { await api.remove(slug); toasts.ok('Карту убрали', 'Вернуть можно откатом.'); await load(); } catch (e) { error = (e as Error).message; } finally { busy = ''; } }}>Убрать карту из сборки</button>
       </aside>
     </div>
@@ -822,7 +847,8 @@
   }
   .body {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 300px;
+    /* правая колонка растёт с окном: 320 на 1366, до 420 на широких */
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 420px);
     gap: 12px;
     height: min(640px, calc(100vh - 300px));
     min-height: 460px;
@@ -862,17 +888,16 @@
     display: grid;
     gap: 8px;
     align-content: start;
-    overflow: auto;
+    overflow: hidden auto;
+    scrollbar-gutter: stable;
     padding-right: 2px;
+    min-width: 0;
   }
   .row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .row.two > * {
-    flex: 1;
+    gap: 6px 8px;
     min-width: 0;
   }
   .seg {
@@ -897,72 +922,19 @@
   .seg button:disabled {
     opacity: 0.4;
   }
-  .seg.mini button {
-    padding: 4px 7px;
-    font-size: 12px;
-  }
+  /* X/Y/Z — три степпера в ряд, на узкой колонке переносятся */
   .xyz {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
-  .xyz.two {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .xyz label,
-  .inl {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 9px;
-    border-radius: 9px;
-    background: var(--fill);
+  .xyz > :global(*) {
+    flex: 1 1 92px;
     min-width: 0;
-    font-size: 13px;
   }
-  .xyz i {
-    font-style: normal;
-    color: var(--ink-4);
-    font-size: 11px;
-  }
-  .xyz input,
-  .inl input {
-    width: 100%;
-    min-width: 0;
-    background: none;
-    border: 0;
-    color: var(--ink);
-    font-size: 13px;
-    padding: 0;
-  }
-  .inl input {
-    width: 56px;
-    text-align: right;
-  }
-  .dim {
-    opacity: 0.5;
-  }
-  .tg {
-    display: flex;
-    gap: 9px;
-    align-items: flex-start;
-    font-size: 13px;
-    color: var(--ink-2);
-    cursor: pointer;
-  }
-  .tg input {
-    accent-color: var(--ac);
-    margin-top: 2px;
-  }
-  .tg small {
-    display: block;
-    color: var(--ink-4);
-    font-size: 11.5px;
-  }
-  .fl {
-    display: grid;
-    gap: 4px;
+  .side :global(.card),
+  .card.pad {
+    padding: 10px 12px;
   }
   .input.sm {
     height: 32px;
@@ -970,13 +942,21 @@
     font-size: 13px;
   }
   .kit {
-    display: flex;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'item x' 'cnt cnt';
+    gap: 4px 6px;
     align-items: center;
   }
-  .kit .n {
-    width: 64px;
-    flex: none;
+  .kit .kitem {
+    grid-area: item;
+  }
+  .kit .ibtn {
+    grid-area: x;
+  }
+  .kit .cnt {
+    grid-area: cnt;
+    padding-left: 40px;
   }
   .kitem {
     display: flex;
@@ -1003,18 +983,15 @@
   .nm2 b {
     font-weight: 600;
     font-size: 13px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
+  /* длинные id и пути — переносом, а не обрезкой */
   .id {
     font-family: var(--f-mono);
     font-size: 10.5px;
     font-weight: 400;
     color: var(--ink-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .danger-t {
     color: var(--ink-3);

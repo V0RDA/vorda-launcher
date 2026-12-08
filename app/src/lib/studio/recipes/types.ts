@@ -229,10 +229,21 @@ export interface Spec {
   spawns: SpawnEdit[];
   trades: TradeEdit[];
   auPriorities: string[];
+  /** «Характеристики»: правки чисел → патч агента VORDA Balance */
+  stats: StatEdit[];
+}
+
+/** Правка одного числа предмета (или моба) — как у агента: param `attr:<атрибут>@<слот>` / `max_damage`; from/to — сырые значения (без базы игрока). */
+export interface StatEdit {
+  kind: 'item' | 'entity';
+  id: string;
+  param: string;
+  from: number | null;
+  to: number;
 }
 
 export interface Change {
-  area: 'recipe' | 'remove' | 'unify' | 'loot' | 'ore' | 'spawn' | 'trade';
+  area: 'recipe' | 'remove' | 'unify' | 'loot' | 'ore' | 'spawn' | 'trade' | 'stat';
   id: string;
   title: string;
   was: string;
@@ -262,6 +273,8 @@ export interface Overview {
   read: ReadInfo;
   /** Сборка ещё читается (данные — по уже прочитанным модам или пустые) */
   loading?: Progress;
+  /** Конфликты и одинаковые материалы ещё считаются в фоне (списки пустые) */
+  analyzing?: boolean;
   skipped: number;
   targets: Targets;
   au: AuInfo | null;
@@ -297,9 +310,12 @@ export interface Progress {
   ms: number;
   /** Уже есть список по прочитанным модам */
   partial: boolean;
+  /** Этап: list — список модов (total — JAR в папке), mods — разбор модов (done из total), build — сборка тегов,
+   *  рецептов, добычи, генерации мира */
+  stage?: 'list' | 'mods' | 'build' | '';
 }
 
-export type QueryWhat = 'recipes' | 'loot' | 'ores' | 'spawns' | 'trades' | 'items' | 'stop';
+export type QueryWhat = 'recipes' | 'loot' | 'ores' | 'spawns' | 'trades' | 'items' | 'statmods' | 'stats' | 'statsnap' | 'statpool' | 'stop';
 export interface Query {
   what: QueryWhat;
   text?: string;
@@ -334,6 +350,8 @@ export interface DraftReport {
   conflicts: Conflict[];
   warnings: string[];
   error: string | null;
+  /** Ошибка про «куда записать» (нет миров, нет KubeJS…) — это решает хозяин, гостю «Студии вдвоём» не показываем */
+  errorWhere?: boolean;
   target: string;
   files: PlannedFile[];
 }
@@ -343,4 +361,90 @@ export interface ApplyReport {
   removed: string[];
   snapshotId: string;
   warnings: string[];
+}
+
+// «Характеристики»: оружие, броня, инструменты, магия модов и их настройки баланса в конфигах
+export type StatGroup = 'weapon' | 'armor' | 'tool' | 'magic';
+export interface StatMod {
+  id: string;
+  name: string;
+  groups: Partial<Record<StatGroup, number>>;
+  /** Настроек, похожих на характеристики (урон, прочность, мана…) */
+  statSettings: number;
+  settings: number;
+}
+export interface StatItem {
+  kind: 'item';
+  id: string;
+  group: StatGroup;
+  /** damage, speed, durability, armor, toughness, knockback, mining */
+  stats: Record<string, number>;
+  /** Во сколько раз больше медианы группы по сборке */
+  vs: Record<string, number>;
+  /** Откуда числа: snapshot — снимок из игры, vanilla — таблица ванили; пусто — не удалось прочитать */
+  src: 'vanilla' | 'snapshot' | '';
+  /** Как править (только из снимка): параметр → {param агента, from — сырое без патча, base — прибавка для показа} */
+  edit?: Record<string, StatEditInfo>;
+  /** Предмет уже под патчем: значения до него (для показа) */
+  was?: Record<string, number>;
+}
+export interface StatEditInfo {
+  param: string;
+  from: number;
+  base: number;
+}
+/** Снимок агента: можно ли, идёт ли, свежий ли, итог патча из игры */
+export interface StatSnap {
+  state: 'unsupported' | 'none' | 'running' | 'ready' | 'stale' | 'error';
+  reason?: string;
+  elapsedMs?: number | null;
+  error?: string | null;
+  at?: string | null;
+  ms?: number | null;
+  items?: number | null;
+  agentInPack?: string | null;
+  patches?: StatPatchState[];
+  /** строк в применённом патче */
+  applied?: number;
+  draft?: number;
+}
+export interface StatPatchState {
+  file: string;
+  index: number;
+  kind: string;
+  id: string;
+  param: string;
+  from?: number;
+  to?: number;
+  now?: number;
+  state: 'applied' | 'stale' | 'missing' | 'unsupported' | 'invalid';
+  reason?: string;
+}
+/** Все значения параметра по группе во всей сборке (по убыванию) — «место в сборке» */
+export interface StatPool {
+  group: StatGroup;
+  stat: string;
+  values: number[];
+}
+export interface StatPlace {
+  /** config — config/, defaults — defaultconfigs/ (для новых миров), world — serverconfig мира */
+  scope: 'config' | 'defaults' | 'world';
+  world: string;
+  rel: string;
+  raw: string;
+}
+export interface StatSetting {
+  kind: 'config';
+  mod: string;
+  file: string;
+  key: string;
+  value: number | boolean;
+  int: boolean;
+  range: [number | null, number | null] | null;
+  comment: string;
+  /** Что за параметр по словам ключа: damage, durability, mana, cooldown… или пусто */
+  stat: string;
+  places: StatPlace[];
+  /** Копии в config, defaultconfigs и мирах расходятся */
+  differs: boolean;
 }

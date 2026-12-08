@@ -367,9 +367,12 @@
     gap: var(--gap);
     padding-bottom: var(--gap);
     box-sizing: border-box;
+    /* ряд строго высотой r.h: если карточка вырастет, она обрежется внутри, а не наедет на следующий блок */
+    grid-template-rows: minmax(0, 1fr);
   }
   .cell {
     min-width: 0;
+    min-height: 0;
     height: 100%;
   }
   .empty {

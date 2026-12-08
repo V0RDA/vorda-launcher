@@ -24,6 +24,8 @@
   import { mergeBooks, mergeTheme, type BookConflict } from './duomerge';
   import GamePreview from './GamePreview.svelte';
   import Inspector from './Inspector.svelte';
+  import ShapeGlyph from './ShapeGlyph.svelte';
+  import { Segmented } from '$lib/ui';
   import ItemIcon from './ItemIcon.svelte';
   import ItemPicker from './ItemPicker.svelte';
   import { chapterIcon, loadRegistry, Reg } from './registry';
@@ -39,6 +41,11 @@
     dropMissingDeps,
     giveXp,
     isTemp,
+    itemVerdict,
+    itemsToConfirm,
+    verdictFiles,
+    type IssueHit,
+    type ItemVerdict,
     newChapter,
     newQuest,
     questMarks,
@@ -47,7 +54,7 @@
     removeQuest,
     type Issue,
   } from './logic';
-  import { SHAPE_NAMES, SHAPES, type AdvState, type Book, type Chapter, type LoadResult } from './types';
+  import { SHAPE_NAMES, SHAPES, type AdvState, type Book, type Chapter, type ItemRef, type LoadResult } from './types';
 
   let { slug, pack }: StudioPanelProps = $props();
 
@@ -93,7 +100,7 @@
   const allNames = $derived(reg ? { ...reg.names(), ...names } : names);
   /** своя картинка PNG: FTB Quests до 1.20.4 (предмет ftbquests:custom_icon с текстурой) */
   const canPicture = $derived(!!book && !book.readOnly && book.format !== 'legacy112' && book.itemStyle !== 'modern');
-  let canvas = $state<{ fit: () => void; focus: (id: string) => void }>();
+  let canvas = $state<{ fit: () => void; focus: (id: string, blink?: boolean) => void }>();
 
   const namespaces = $derived(res ? new Set(res.namespaces) : null);
   const ro = $derived(!!book?.readOnly);
@@ -103,9 +110,81 @@
   const qIndex = $derived(chapter && selected ? chapter.quests.findIndex((q) => q.id === selected) : -1);
   // предметы, которые правда есть в сборке (модель и состояние блока в JAR включённых модов)
   const known = $derived(reg && reg.items.length ? new Set(reg.items.map((e) => e.id)) : null);
-  const issues = $derived<Issue[]>(book ? checkBook(book, res?.namespaces ?? null, allNames, known) : []);
+  // Предметы, которых нет в справочнике, хотя мод стоит: дочитываем файлы мода (модель, состояние блока, lang) —
+  // семена Brewery и Farmer's Respite без строки item.* в lang иначе считались «нет в сборке».
+  let verdictTick = $state(0);
+  const toConfirm = $derived(book ? itemsToConfirm(book, res?.namespaces ?? null, known) : []);
+  $effect(() => {
+    const ids = [...new Set(toConfirm.flatMap((id) => Object.values(verdictFiles(id))))];
+    if (ids.length) wantIcons(slug, ids, () => verdictTick++);
+  });
+  const langs = new Map<string, Record<string, unknown> | null>();
+  function langOf(url: string | null): Record<string, unknown> | null {
+    if (!url) return null;
+    if (!langs.has(url)) {
+      let v: Record<string, unknown> | null = null;
+      try {
+        const b = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), (c) => c.charCodeAt(0));
+        v = JSON.parse(new TextDecoder().decode(b));
+      } catch {
+        /* битый lang — как нет */
+      }
+      langs.set(url, v);
+    }
+    return langs.get(url)!;
+  }
+  const confirm = $derived.by(() => {
+    void verdictTick;
+    return (id: string): ItemVerdict | undefined => {
+      const f = verdictFiles(id);
+      const [m, s, l] = [iconOf(f.model), iconOf(f.blockstate), iconOf(f.lang)];
+      if (m === undefined || s === undefined || l === undefined) return undefined;
+      return itemVerdict(id, { model: !!m, blockstate: !!s, lang: langOf(l) });
+    };
+  });
+  /** «Пропустить» в проверке: квест|предмет — до перезагрузки книги */
+  let skipped = $state<string[]>([]);
+  const issues = $derived<Issue[]>(book ? checkBook(book, res?.namespaces ?? null, allNames, known, confirm, new Set(skipped)) : []);
+  /** в счёт — без мягких «не удалось подтвердить» */
+  const counted = $derived(issues.filter((i) => i.level !== 'info'));
   const marks = $derived(questMarks(issues));
   const errors = $derived(issues.filter((i) => i.level === 'error').length);
+  /** раскрытые списки квестов в проверке (по kind) */
+  let openIss = $state<Record<string, boolean>>({});
+  /** задача или награда, на которой открыть карточку квеста */
+  let spot = $state<string | null>(null);
+  let replaceHit = $state<IssueHit | null>(null);
+  // Правая панель: ширину тянут за левый край (340–560, запоминается), «Развернуть» — широким листом поверх холста
+  const SIDE_MIN = 340;
+  const SIDE_MAX = 560;
+  const clampSide = (w: number) => Math.round(Math.max(SIDE_MIN, Math.min(SIDE_MAX, w)));
+  let sideW = $state(clampSide(Number(localStorage.getItem('studio.quests.sideW')) || 360));
+  let sheet = $state(false);
+  let sideDrag: { x: number; w: number } | null = null;
+  function gripDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    sideDrag = { x: e.clientX, w: sideW };
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      /* указатель уже отпущен */
+    }
+  }
+  function gripMove(e: PointerEvent) {
+    if (sideDrag) sideW = clampSide(sideDrag.w + sideDrag.x - e.clientX);
+  }
+  function gripUp() {
+    if (!sideDrag) return;
+    sideDrag = null;
+    localStorage.setItem('studio.quests.sideW', String(sideW));
+  }
+  function gripKey(e: KeyboardEvent) {
+    const d = e.key === 'ArrowLeft' ? 20 : e.key === 'ArrowRight' ? -20 : 0;
+    if (!d) return;
+    e.preventDefault();
+    sideW = clampSide(sideW + d);
+    localStorage.setItem('studio.quests.sideW', String(sideW));
+  }
   const edits = $derived((book && base ? changeCount(base, { ...book, chapters: book.chapters.filter((c) => !isAiDraft(c.id)) }) : 0) + (themeEdited ? 1 : 0));
   const aiCount = $derived(book ? book.chapters.filter((c) => isAiDraft(c.id)).length : 0);
   const groups = $derived.by(() => {
@@ -395,15 +474,48 @@
     selected = null;
   }
 
-  function show(i: Issue) {
-    if (!book || !i.quests.length) return;
-    const id = i.quests[0];
-    const c = book.chapters.find((x) => x.quests.some((q) => q.id === id));
-    if (!c) return;
+  /** Квесты замечания: у предметных — с местом в квесте, у остальных — просто квест */
+  function rowsOf(i: Issue): IssueHit[] {
+    if (i.hits) return i.hits;
+    if (!book) return [];
+    return i.quests.flatMap((q) => {
+      const c = book!.chapters.find((x) => x.quests.some((y) => y.id === q));
+      return c ? [{ quest: q, chapter: c.id, item: '', part: 'icon' as const, partId: null }] : [];
+    });
+  }
+  const questOf = (h: IssueHit) => book?.chapters.find((c) => c.id === h.chapter)?.quests.find((q) => q.id === h.quest) ?? null;
+
+  /** К самому квесту: его глава, квест в центре холста, выделен и мигает, карточка — на нужной задаче/награде */
+  function goHit(h: IssueHit) {
+    if (!book) return;
     checksOpen = false;
-    chId = c.id;
-    selected = id;
-    void tick().then(() => canvas?.focus(id));
+    tab = 'quests';
+    if (view !== 'quests') view = 'quests';
+    imageSel = null;
+    chId = h.chapter;
+    selected = h.quest;
+    spot = h.partId;
+    void tick().then(() => canvas?.focus(h.quest, true));
+  }
+
+  function show(i: Issue) {
+    const rows = rowsOf(i);
+    if (rows.length) goHit(rows[0]);
+  }
+
+  /** «Заменить предмет…» в проверке: в задаче, награде или значке квеста */
+  function replaceItem(h: IssueHit, it: ItemRef) {
+    const q = questOf(h);
+    if (!q) return;
+    if (h.part === 'task') {
+      const t = q.tasks.find((x) => x.id === h.partId);
+      if (t?.item) t.item = { id: it.id, count: 1 };
+    } else if (h.part === 'reward') {
+      const r = q.rewards.find((x) => x.id === h.partId);
+      if (r?.item) r.item = { id: it.id, count: 1 };
+    } else q.icon = it.texture ? it : { id: it.id, count: 1 };
+    replaceHit = null;
+    toasts.ok('Предмет заменён', `«${questName(q, allNames)}»: ${it.id}. Проверка обновилась.`);
   }
 
   function fix(i: Issue) {
@@ -515,7 +627,7 @@
     {#if tab === 'quests' && book}
       <div class="seg">
         <button class:on={view === 'quests'} onclick={() => ((view = 'quests'), (imageSel = null))}>Квесты</button>
-        {#if decorOk}<button class:on={view === 'decor'} onclick={() => ((view = 'decor'), (selected = null))}><Icon name="sparkles" size={13} />Оформление</button>{/if}
+        {#if decorOk}<button class:on={view === 'decor'} onclick={() => ((view = 'decor'), (selected = null))}>Оформление</button>{/if}
         <button class:on={view === 'game'} onclick={() => ((view = 'game'), (imageSel = null))} title="Книга глазами игрока: шрифт, рамки и значки из сборки">Как в игре</button>
       </div>
     {/if}
@@ -529,8 +641,8 @@
     {/if}
     <span class="grow"></span>
     {#if tab === 'quests' && book}
-      <button class="tag fx chk" class:bad={errors > 0} class:warn={!errors && issues.length > 0} class:ok={!issues.length} onclick={() => (checksOpen = true)}>
-        {issues.length ? `Проверка: ${issues.length}` : 'Проверка: всё хорошо'}
+      <button class="tag fx chk" class:bad={errors > 0} class:warn={!errors && counted.length > 0} class:ok={!counted.length} onclick={() => (checksOpen = true)}>
+        {counted.length ? `Проверка: ${counted.length}` : 'Проверка: всё хорошо'}
       </button>
     {/if}
     {#if res?.canUndo}
@@ -578,7 +690,7 @@
       </details>
     {/if}
     {#if book.problems.length}<div class="note warn" title={book.problems.map((p) => `${p.file}: ${p.error}`).join('\n')}><Icon name="alert" size={16} /><span>Студия не трогает: {book.problems.length === 1 ? `${book.problems[0].file.split('/').pop()} — ${book.problems[0].error}` : `${book.problems.map((p) => p.file.split('/').pop()).join(', ')} (почему — при наведении)`}</span></div>{/if}
-    <div class="cols" class:wide={!!chapter && (qIndex >= 0 || (view === 'decor' && decorOk))}>
+    <div class="cols" class:wide={!!chapter && (qIndex >= 0 || (view === 'decor' && decorOk))} style:--side-w="{sideW}px">
       <aside class="chap scroll">
         {#each groups as g (g.id)}
           {#if g.title}<div class="lbl grp">{g.title}</div>{/if}
@@ -656,12 +768,29 @@
         <div class="center">Глав пока нет. Добавь главу или собери черновик по моду.</div>
       {/if}
 
-      <aside class="side">
+      <aside class="side" class:sheet={sheet && !!chapter && (qIndex >= 0 || (view === 'decor' && decorOk))}>
+        {#if chapter && (qIndex >= 0 || (view === 'decor' && decorOk))}
+          <button
+            type="button"
+            class="grip"
+            aria-label="Ширина панели: {sideW} точек, стрелки — шире или уже"
+            title="Потяни, чтобы сделать панель шире или уже"
+            onpointerdown={gripDown}
+            onpointermove={gripMove}
+            onpointerup={gripUp}
+            onpointercancel={gripUp}
+            onkeydown={gripKey}
+          ></button>
+          <div class="stools">
+            <button class="btn sm ghost fx" onclick={() => (sheet = !sheet)} title={sheet ? 'Вернуть панель на место справа' : 'Открыть настройки широким листом поверх холста'}><Icon name={sheet ? 'windowed' : 'fullscreen'} size={13} />{sheet ? 'Свернуть' : 'Развернуть'}</button>
+          </div>
+        {/if}
         {#if chapter && view === 'decor' && decorOk}
           <DecorPanel {slug} bind:book {chIndex} bind:theme bind:imageSel place={res?.theme?.place ?? 'kubejs/assets'} names={allNames} {reg} mods={res?.mods ?? []} readOnly={ro} />
         {:else if chapter && qIndex >= 0}
           <Inspector
             {slug}
+            {spot}
             bind:quest={book.chapters[chIndex].quests[qIndex]}
             {book}
             chapterTitle={chapterName(chapter)}
@@ -700,11 +829,16 @@
                 <option value="">без группы</option>
                 {#each book.groups as g (g.id)}<option value={g.id}>{g.shown ?? g.title}</option>{/each}
               </select>
-              <span class="lbl">Форма квестов по умолчанию</span>
-              <select class="input" disabled={ro} bind:value={book.chapters[chIndex].defaultShape}>
-                <option value="">как в книге ({SHAPE_NAMES[book.defaultShape] ?? book.defaultShape})</option>
-                {#each SHAPES as s (s)}<option value={s}>{SHAPE_NAMES[s]}</option>{/each}
-              </select>
+              <Segmented
+                label="Форма квестов по умолчанию"
+                size="sm"
+                disabled={ro}
+                value={book.chapters[chIndex].defaultShape}
+                options={[{ value: '', label: 'как в книге', title: `Как в книге: ${SHAPE_NAMES[book.defaultShape] ?? book.defaultShape}` }, ...SHAPES.map((s) => ({ value: s as string, title: SHAPE_NAMES[s] }))]}
+                onchange={(v) => (book!.chapters[chIndex].defaultShape = v)}
+              >
+                {#snippet item(o)}{#if o.value}<ShapeGlyph shape={o.value} />{:else}<span class="small">{o.label}</span>{/if}{/snippet}
+              </Segmented>
             </section>
             <section>
               <span class="lbl">Название книги</span>
@@ -732,27 +866,68 @@
         <span class="tag">{count(book?.chapters.length ?? 0, 'глава', 'главы', 'глав')} · {count(book?.chapters.reduce((a, c) => a + c.quests.length, 0) ?? 0, 'квест', 'квеста', 'квестов')}</span>
         <span class="grow"></span>
         {#if errors}<span class="tag bad">{count(errors, 'ошибка', 'ошибки', 'ошибок')}</span>{/if}
-        {#if issues.length - errors}<span class="tag warn">{count(issues.length - errors, 'замечание', 'замечания', 'замечаний')}</span>{/if}
+        {#if counted.length - errors}<span class="tag warn">{count(counted.length - errors, 'замечание', 'замечания', 'замечаний')}</span>{/if}
         <button class="btn sm ghost fx" onclick={() => (checksOpen = false)}>Esc</button>
       </header>
       <div class="list scroll">
         {#each issues as i, n (n)}
+          {@const rows = rowsOf(i)}
+          {@const open = !!openIss[i.kind]}
           <div class="iss {i.level}">
             <span class="mk"><Icon name={i.level === 'error' ? 'alert' : 'info'} size={15} /></span>
             <div class="txt">{i.text}</div>
             <div class="btns">
-              {#if i.quests.length}<button class="btn sm ghost fx" onclick={() => show(i)}>Показать</button>{/if}
+              {#if rows.length === 1}<button class="btn sm ghost fx" onclick={() => show(i)}>Показать</button>
+              {:else if rows.length > 1}<button class="btn sm ghost fx" aria-expanded={open} onclick={() => (openIss[i.kind] = !open)}>{open ? 'Свернуть' : `Квесты · ${rows.length}`}<Icon name={open ? 'up' : 'down'} size={13} /></button>{/if}
               {#if !ro && i.kind === 'cycle'}<button class="btn sm primary fx" onclick={() => fix(i)}>Убрать связь</button>{/if}
               {#if !ro && i.kind === 'missing-dep'}<button class="btn sm fx" onclick={() => fix(i)}>Убрать связи</button>{/if}
               {#if !ro && i.kind === 'no-rewards'}<button class="btn sm fx" onclick={() => fix(i)}>+100 опыта всем</button>{/if}
             </div>
           </div>
+          {#if (open || rows.length === 1) && rows.length && i.hits}
+            <ul class="hits" class:one={rows.length === 1}>
+              {#each rows.slice(0, 60) as h (h.quest + '|' + h.item + '|' + (h.partId ?? 'icon'))}
+                {@const q = questOf(h)}
+                {@const c = book?.chapters.find((x) => x.id === h.chapter)}
+                <li>
+                  <button class="hit fx" onclick={() => goHit(h)} title="Открыть квест на холсте">
+                    <ItemIcon {slug} id={h.item || (q?.icon?.id ?? '')} size={22} />
+                    <span class="hq"><b>{q ? questName(q, allNames) : h.quest}</b><small>{c ? chapterName(c) : ''} · {h.part === 'task' ? 'задача' : h.part === 'reward' ? 'награда' : 'значок'} · <span class="mono">{h.item}</span></small></span>
+                  </button>
+                  {#if !ro && h.item}
+                    <button class="btn sm fx" onclick={() => (replaceHit = h)}>Заменить предмет…</button>
+                    <button class="btn sm ghost fx" title="Не показывать это замечание до перезагрузки книги" onclick={() => (skipped = [...skipped, `${h.quest}|${h.item}`])}>Пропустить</button>
+                  {/if}
+                </li>
+              {/each}
+              {#if rows.length > 60}<li class="muted small">и ещё {rows.length - 60}</li>{/if}
+            </ul>
+          {:else if open && rows.length}
+            <ul class="hits">
+              {#each rows.slice(0, 60) as h (h.quest)}
+                {@const q = questOf(h)}
+                {@const c = book?.chapters.find((x) => x.id === h.chapter)}
+                <li>
+                  <button class="hit fx" onclick={() => goHit(h)} title="Открыть квест на холсте">
+                    <ItemIcon {slug} id={q?.icon?.id ?? q?.tasks.find((t) => t.item)?.item?.id ?? ''} size={22} />
+                    <span class="hq"><b>{q ? questName(q, allNames) : h.quest}</b><small>{c ? chapterName(c) : ''}</small></span>
+                  </button>
+                </li>
+              {/each}
+              {#if rows.length > 60}<li class="muted small">и ещё {rows.length - 60}</li>{/if}
+            </ul>
+          {/if}
         {:else}
           <p class="muted">Всё хорошо: циклов нет, все предметы из модов сборки, у квестов есть награды.</p>
         {/each}
       </div>
     </div>
   </div>
+{/if}
+
+{#if replaceHit && book}
+  {@const h = replaceHit}
+  <ItemPicker {slug} {reg} mods={res?.mods ?? []} title="Заменить предмет" withCount={false} initial={{ id: h.item, count: 1 }} picture={null} onclose={() => (replaceHit = null)} onpick={(it) => replaceItem(h, it)} />
 {/if}
 
 {#if confirmUndo}
@@ -819,12 +994,14 @@
   .grow {
     flex: 1;
   }
+  /* переключатели: подложка и обводка видны на тёмной панели; выбранное — мягкий акцент темы и полоска снизу */
   .seg {
     display: flex;
     gap: 3px;
     padding: 3px;
     border-radius: 11px;
-    background: var(--fill-2);
+    background: var(--fill);
+    box-shadow: inset 0 0 0 1px var(--line-2);
   }
   .seg button {
     height: 28px;
@@ -832,14 +1009,26 @@
     border: 0;
     border-radius: 8px;
     background: none;
-    color: var(--ink-3);
+    color: var(--ink-2);
     font-weight: 650;
     font-size: 12.5px;
     cursor: pointer;
+    transition:
+      background 0.15s,
+      color 0.15s;
+  }
+  .seg button:hover:not(.on) {
+    background: var(--fill);
+    color: var(--ink);
   }
   .seg button.on {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--ac-soft);
     color: var(--ink);
+    box-shadow: inset 0 -2px 0 var(--ac);
+  }
+  .seg button:focus-visible {
+    outline: 2px solid var(--ac-line);
+    outline-offset: 1px;
   }
   .lang {
     width: auto;
@@ -908,8 +1097,11 @@
     min-height: 0;
     display: grid;
   }
+  .cols {
+    position: relative;
+  }
   .cols.wide {
-    grid-template-columns: 232px minmax(0, 1fr) 340px;
+    grid-template-columns: 232px minmax(0, 1fr) var(--side-w, 360px);
   }
   .chap {
     display: flex;
@@ -972,10 +1164,57 @@
     color: #ffc44d;
   }
   .side {
+    position: relative;
     border-left: 1px solid var(--line);
+    min-width: 0;
     min-height: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     overflow: hidden;
+  }
+  .side.sheet {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(920px, calc(100% - 232px - 24px));
+    z-index: 6;
+    background: var(--bg-2);
+    box-shadow: -24px 0 48px rgba(0, 0, 0, 0.5);
+  }
+  .grip {
+    padding: 0;
+    border: 0;
+    background: none;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -4px;
+    width: 8px;
+    z-index: 3;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .grip:hover,
+  .grip:focus-visible {
+    outline: none;
+    background: linear-gradient(90deg, transparent 3px, var(--ac-line) 3px, var(--ac-line) 5px, transparent 5px);
+  }
+  .sheet .grip {
+    display: none;
+  }
+  .side:has(.stools) {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .stools {
+    display: flex;
+    justify-content: flex-end;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .stools :global(.btn) {
+    height: 26px;
+    font-size: 12px;
   }
   .chform {
     overflow: auto;
@@ -1087,6 +1326,54 @@
     flex: 1;
     font-size: 13px;
     line-height: 1.4;
+  }
+  .iss.info {
+    color: var(--ink-3);
+  }
+  .iss.info .mk {
+    background: var(--fill);
+    color: var(--ink-3);
+  }
+  .hits {
+    list-style: none;
+    margin: -2px 0 4px 40px;
+    padding: 0;
+    display: grid;
+    gap: 4px;
+  }
+  .hits li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .hit {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: var(--fill);
+    text-align: left;
+  }
+  .hit:hover {
+    background: var(--fill-2);
+  }
+  .hq {
+    display: grid;
+    min-width: 0;
+  }
+  .hq b,
+  .hq small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .hq small {
+    color: var(--ink-3);
+    font-size: 11.5px;
   }
   .btns {
     display: flex;

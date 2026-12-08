@@ -249,6 +249,13 @@ pub fn route_allowed(method: &str, route: &str) -> bool {
         // Студия: translate (site/lib/studio-translate.mjs): готовое из общего кэша по хешам, пачка для VORDA AI, лимит дня
         ["studio", "translate"] | ["studio", "translate", "lookup"] => method == "POST",
         ["studio", "translate", "quota"] => read,
+        // 08.12 ИИ-строитель (site/lib/ai-builder.mjs) и ИИ-агент квестов (site/lib/ai-quests.mjs); заголовок «на компьютер» —
+        // account/hw.rs. Машина рендера (builder/worker) и файлы по подписанной ссылке (builder/files) лаунчеру не нужны.
+        ["builder", "status"] | ["ai-quests", "status"] => read,
+        ["builder", "scenes"] => read || method == "POST",
+        ["builder", "scenes", id] => matches!(method, "GET" | "DELETE") && seg_ok(id, 64),
+        ["builder", "scenes", id, "file"] => read && seg_ok(id, 64),
+        ["ai-quests", "generate"] => method == "POST",
         _ => false,
     }
 }
@@ -345,6 +352,10 @@ fn body_limit(route: &str) -> usize {
         // Студия вдвоём: зашифрованный кусок ретранслятора — до 256 КБ base64url; приглашение — рецепт сборки до 64 КБ
         r if r.starts_with("studio-duo/sessions/") && r.ends_with("/signal") => 290 * 1024,
         "studio-duo/sessions" => 96 * 1024,
+        // ИИ-строитель: описание + палитра сборки (палитра до 560 000 Б, сайт принимает до 600 000);
+        // агент квестов: скелет глав по рецептам (сайт принимает до 200 000).
+        "builder/scenes" => 580 * 1024,
+        "ai-quests/generate" => 190 * 1024,
         _ => 24 * 1024,
     }
 }
@@ -860,6 +871,8 @@ mod tests {
             ("GET", "duo"), ("POST", "duo/invite"), ("POST", "duo/answer"), ("POST", "duo/claim"), ("GET", "trials"),
             ("GET", "creators"), ("POST", "creators"), ("GET", "creators/terms"), ("POST", "creators/videos"), ("DELETE", "creators/videos/v_abc123"),
             ("POST", "creators/payouts"), ("DELETE", "creators/payouts/p_abc123"),
+            ("GET", "builder/status"), ("GET", "builder/scenes"), ("POST", "builder/scenes"), ("GET", "builder/scenes/bs_Xk3abc"),
+            ("DELETE", "builder/scenes/bs_Xk3abc"), ("GET", "builder/scenes/bs_Xk3abc/file"), ("GET", "ai-quests/status"), ("POST", "ai-quests/generate"),
         ] {
             assert!(route_allowed(m, r), "{m} {r}");
         }
@@ -872,6 +885,8 @@ mod tests {
             ("POST", "payments/abc"), ("GET", "assistant/fix-plan"), ("GET", "pass/claim"), ("GET", "support/refund"), ("POST", "gifts/x"), ("POST", "perks"),
             ("POST", "trials/attempt"), ("POST", "trials/finish"), ("POST", "duo/signal"), ("POST", "trials/settle"), ("GET", "duo/invite"),
             ("PUT", "growth/creators/u1"), ("GET", "growth/creators"), ("POST", "creators/terms"), ("GET", "creators/videos"), ("PUT", "creators/payouts/p1"),
+            ("GET", "builder/worker/claim"), ("POST", "builder/worker/finish"), ("GET", "builder/files/x"), ("GET", "builder/admin"),
+            ("POST", "builder/status"), ("POST", "builder/scenes/x/file"), ("GET", "ai-quests/generate"), ("POST", "ai-quests/status"),
         ] {
             assert!(!route_allowed(m, r), "{m} {r}");
         }

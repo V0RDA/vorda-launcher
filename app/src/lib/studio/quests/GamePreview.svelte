@@ -53,6 +53,10 @@
   const saved = (k: string, d: number) => Number(localStorage.getItem(`studio.quests.game.${k}`) ?? d) || d;
   let scale = $state(saved('scale', 3));
   let win = $state(Math.min(saved('win', 0), WINDOWS.length - 1));
+  /** 1:1 — пиксель окна игры = пиксель экрана: книга того же размера, что в игре (иначе окно 1920 вписано в панель и всё мельче) */
+  let real = $state(localStorage.getItem('studio.quests.game.real') === '1');
+  let dpr = $state(window.devicePixelRatio || 1);
+  let stage = $state<HTMLDivElement | null>(null);
   let done = $state(false);
   let quest = $state<string | null>(null);
   let chapters = $state(false);
@@ -75,6 +79,18 @@
   $effect(() => {
     localStorage.setItem('studio.quests.game.scale', String(scale));
     localStorage.setItem('studio.quests.game.win', String(win));
+    localStorage.setItem('studio.quests.game.real', real ? '1' : '0');
+  });
+
+  // в 1:1 окно больше панели — показываем середину, где FTB открывает книгу и квест
+  $effect(() => {
+    void [real, win, dpr];
+    const el = stage;
+    if (!el || !real) return;
+    requestAnimationFrame(() => {
+      el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2;
+      el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+    });
   });
 
   untrack(() => store.base(lang))
@@ -219,7 +235,7 @@
   function gui(e: PointerEvent | WheelEvent): [number, number] {
     const r = canvas!.getBoundingClientRect();
     const [W, H] = WINDOWS[win];
-    // canvas вписан с сохранением пропорций (object-fit: contain)
+    // canvas вписан с сохранением пропорций (object-fit: contain); в 1:1 он ровно W×H пикселей и ox = oy = 0
     const k = Math.min(r.width / W, r.height / H);
     const ox = (r.width - W * k) / 2, oy = (r.height - H * k) / 2;
     return [Math.floor((e.clientX - r.left - ox) / k / scale), Math.floor((e.clientY - r.top - oy) / k / scale)];
@@ -289,6 +305,8 @@
   const other = $derived(!/^1\.20(\.1)?$/.test(minecraft));
 </script>
 
+<svelte:window onresize={() => (dpr = window.devicePixelRatio || 1)} />
+
 <div class="gp">
   <div class="bar">
     <span class="lbl">Интерфейс</span>
@@ -298,6 +316,7 @@
     <select class="input sm" bind:value={win} title="Размер окна игры">
       {#each WINDOWS as [w, h], i (i)}<option value={i}>{w}×{h}</option>{/each}
     </select>
+    <button class="btn sm ghost" class:on={real} onclick={() => (real = !real)} title={real ? 'Вписать окно игры в панель целиком' : 'Пиксель в пиксель: книга того же размера, что в игре на таком мониторе. Окно сдвигается полосами прокрутки'}>{real ? 'Окно целиком' : '1:1 как в игре'}</button>
     <div class="seg">
       <button class:on={!done} onclick={() => (done = false)}>Новый игрок</button>
       <button class:on={done} onclick={() => (done = true)}>Всё пройдено</button>
@@ -305,9 +324,11 @@
     <span class="grow"></span>
     {#if zoom !== 16 || pan[0] || pan[1]}<button class="btn sm ghost fx" onclick={() => ((zoom = 16), (pan = [0, 0]))}>К центру</button>{/if}
   </div>
-  <div class="stage">
+  <div class="stage" class:real bind:this={stage}>
     <canvas
       bind:this={canvas}
+      style:width={real ? `${WINDOWS[win][0] / dpr}px` : null}
+      style:height={real ? `${WINDOWS[win][1] / dpr}px` : null}
       class:busy={loading}
       onpointermove={move}
       onpointerdown={down}
@@ -336,6 +357,11 @@
     background: #07080c;
   }
   .bar {
+    /* глобальный .bar (design/base.css) — полоска прогресса: серый фон, height 4px, overflow hidden — сбрасываем */
+    height: auto;
+    overflow: visible;
+    background: none;
+    border-radius: 0;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -391,6 +417,15 @@
     image-rendering: pixelated;
     cursor: default;
     touch-action: none;
+  }
+  .stage.real {
+    overflow: auto;
+    display: grid;
+    place-items: safe center;
+  }
+  .stage.real canvas {
+    position: static;
+    object-fit: fill;
   }
   canvas.busy {
     opacity: 0.35;

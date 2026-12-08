@@ -51,6 +51,9 @@ const waiters = new Map<() => void, Set<string>>();
 /** Тег (`#c:ingots`) — с решёткой: ядро рисует иконку его предмета; без неё это был бы предмет `c:ingots`. */
 const ID = /^(#|tex:|assets?:)?[a-z0-9_.-]+:[a-z0-9_./-]+$/;
 
+/** id ещё в пути (в очереди или в запросе к ядру) */
+export const iconPending = (id: string) => pending.has(id);
+
 export function iconOf(id: string): string | null | undefined {
   return pending.has(id) ? undefined : cache.get(id);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { codesProblem, lines, minutesText, offerTranslate, percent, pieces, quotaPlan, runText, segments, tokens } from './logic';
-import type { Counts, Quota, RunStatus } from './types';
+import { codesProblem, groupSources, lines, minutesText, offerTranslate, percent, pieces, quotaPlan, runText, segments, stoppedByUser, stopText, tokens } from './logic';
+import type { Counts, Quota, RunStatus, SourceRow } from './types';
 
 const counts = (o: Partial<Counts>): Counts => ({ total: 0, mod: 0, pack: 0, game: 0, same: 0, cache: 0, ai: 0, manual: 0, none: 0, reviewed: 0, problems: 0, ...o });
 
@@ -62,12 +62,30 @@ describe('лимит и ход перевода', () => {
     expect(p).toMatchObject({ today: 5000, later: 7000 });
     expect(p.text).toContain('завтра');
     expect(quotaPlan(10, null)).toMatchObject({ today: 10, later: 0 });
+    // лимит неизвестен (сайт без маршрута) — не «лимит 0 в сутки»
+    expect(quotaPlan(6756, { ...q, daily: 0, remaining: 0 })).toEqual({ today: 6756, later: 0, text: '' });
   });
   it('текст хода', () => {
     const base: RunStatus = { running: true, phase: 'ai', done: 120, total: 1000, cache: 0, ai: 0, failed: 0, stopped: null, error: null, remaining: null, finishedAt: null };
     expect(runText(base)).toBe('VORDA AI переводит: 120 из 1\u00a0000');
     expect(runText({ ...base, running: false, phase: 'done', cache: 300, ai: 690, failed: 10 })).toContain('10 не прошли проверку');
     expect(runText({ ...base, stopped: 'Лимит' })).toBe('Лимит');
+    // общий 404 сайта — понятным текстом, а не «Раздел не найден»
+    expect(runText({ ...base, running: false, stopped: 'Раздел не найден.' })).toContain('ещё не включён на сайте');
+    expect(stopText('Войди в аккаунт VORDA.')).toBe('Войди в аккаунт VORDA.');
+    expect(stoppedByUser('Остановлено. Уже переведённое сохранено.')).toBe(true);
+    expect(stoppedByUser('Раздел не найден.')).toBe(false);
     expect(runText({ ...base, running: false, phase: 'done', total: 0 })).toContain('нечего');
+  });
+});
+
+describe('группы источников', () => {
+  const src = (id: string, kind: SourceRow['kind'], total: number, none: number): SourceRow => ({ id, title: id, kind, version: null, note: null, counts: counts({ total, none }) });
+  it('моды, квесты, книги — по порядку, с суммами; пустые группы не показываем', () => {
+    const g = groupSources([src('book:a', 'book', 3, 1), src('mod:a', 'lang', 10, 4), src('kubejs', 'lang', 2, 2), src('mod:b', 'lang', 5, 0)]);
+    expect(g.map((x) => x.kind)).toEqual(['lang', 'book']);
+    expect(g[0].sources.map((s) => s.id)).toEqual(['mod:a', 'kubejs', 'mod:b']);
+    expect([g[0].total, g[0].none]).toEqual([17, 6]);
+    expect([g[1].total, g[1].none]).toEqual([3, 1]);
   });
 });

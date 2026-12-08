@@ -1,6 +1,7 @@
 <script lang="ts">
   // Студия: recipes — мобы: вес появления (чем больше, тем чаще среди своей группы) и размер стаи во всех биомах сразу.
   import Icon from '$lib/icons/Icon.svelte';
+  import { Stepper, Segmented } from '$lib/ui';
   import { useCtx } from './ctx.svelte';
   import ItemIcon from './ItemIcon.svelte';
   import { SPAWN_CATEGORIES, setSpawn } from './logic';
@@ -45,7 +46,6 @@
     if (e.max === s.groupMax) e.max = null;
     c.set(setSpawn(c.spec, e));
   }
-  const val = (e: Event) => Math.max(0, Math.round(+(e.currentTarget as HTMLInputElement).value || 0));
   const share = (w: number, t: number) => (t > 0 ? `${Math.round((w / t) * 100)} %` : '—');
 </script>
 
@@ -59,36 +59,35 @@
       <div class="search"><Icon name="search" size={15} /><input class="input" bind:value={text} placeholder="Зомби, cow, мод…" /></div>
     </div>
     <div class="cats">
-      {#each Object.entries(SPAWN_CATEGORIES) as [k, t] (k)}
-        <button class="chip" class:on={cat === k} onclick={() => (cat = k)}>{t}</button>
-      {/each}
+      <Segmented label="Группа мобов" size="sm" value={cat} onchange={(v) => (cat = v)} options={Object.entries(SPAWN_CATEGORIES).map(([k, t]) => ({ value: k, label: t }))} />
     </div>
     <p class="small muted pad">
       Вес — как часто моб выбирается среди своей группы в биоме. Доля — примерно, по всем биомам. Меняется сразу во всех биомах сборки; работает с 1.19.
     </p>
-    <div class="head small muted"><span></span><span>Моб</span><span>Вес</span><span>Доля</span><span>Стая</span><span></span></div>
     {#each rows as s (s.entity)}
       {@const n = now(s)}
       <div class="row" class:off={n.off} class:edited={n.edited}>
-        <ItemIcon id={`${s.entity}_spawn_egg`} size={28} />
-        <div class="nm">
-          <b>{c.title('entity', s.entity)}</b>
-          <small>{s.biomes} {s.biomes === 1 ? 'биом' : 'биомов'}{s.weightMin !== s.weightMax ? ` · вес от ${s.weightMin} до ${s.weightMax}` : ''}{s.rules.some((r) => r.fileKind === 'modifier') ? ' · есть правила модов' : ''}</small>
+        <div class="rh">
+          <ItemIcon id={`${s.entity}_spawn_egg`} size={30} />
+          <div class="nm">
+            <b>{c.title('entity', s.entity)}</b>
+            <small>{s.biomes} {s.biomes === 1 ? 'биом' : 'биомов'}{s.weightMin !== s.weightMax ? ` · вес от ${s.weightMin} до ${s.weightMax}` : ''}{s.rules.some((r) => r.fileKind === 'modifier') ? ' · есть правила модов' : ''}</small>
+          </div>
+          <span class="sh" title="Доля среди своей группы, по всем биомам примерно">
+            {#if n.off}<b class="down">не появляется</b>{:else if n.edited}<s>{share(s.weightMax, groupWas)}</s><i>→</i><b>{share(n.weight, groupTotal)}</b>{:else}<b>{share(n.weight, groupTotal)}</b>{/if}
+          </span>
+          <div class="acts">
+            {#if n.edited}<button class="btn sm ghost" onclick={() => c.set(setSpawn(c.spec, { entity: s.entity, weight: null, min: null, max: null, off: false }))} aria-label="Как было" title="Как было"><Icon name="undo" size={13} /></button>{/if}
+            <button class="btn sm ghost" onclick={() => change(s, { off: !n.off })} title={n.off ? 'Вернуть' : 'Не появляется сам'}><Icon name={n.off ? 'eye' : 'x'} size={13} /></button>
+          </div>
         </div>
-        <div class="w">
-          <input class="range" type="range" min="0" max={Math.max(200, s.weightMax * 2)} value={n.weight} disabled={n.off} oninput={(e) => change(s, { weight: val(e) })} aria-label="Вес" />
-          <input class="input n" type="number" min="0" max="10000" value={n.weight} disabled={n.off} onchange={(e) => change(s, { weight: val(e) })} aria-label="Вес" />
-        </div>
-        <span class="sh">
-          {#if n.edited}<s>{share(s.weightMax, groupWas)}</s> {/if}<b>{n.off ? 'нет' : share(n.weight, groupTotal)}</b>
-        </span>
-        <span class="grp">
-          <input class="input n" type="number" min="1" max="64" value={n.min} disabled={n.off} onchange={(e) => change(s, { min: val(e) })} aria-label="Стая от" />–<input class="input n" type="number" min="1" max="64" value={n.max} disabled={n.off} onchange={(e) => change(s, { max: val(e) })} aria-label="Стая до" />
-        </span>
-        <div class="acts">
-          {#if n.edited}<button class="btn sm ghost" onclick={() => c.set(setSpawn(c.spec, { entity: s.entity, weight: null, min: null, max: null, off: false }))} aria-label="Как было"><Icon name="undo" size={13} /></button>{/if}
-          <button class="btn sm ghost" onclick={() => change(s, { off: !n.off })} title={n.off ? 'Вернуть' : 'Не появляется сам'}><Icon name={n.off ? 'eye' : 'x'} size={13} /></button>
-        </div>
+        {#if !n.off}
+          <div class="ctl">
+            <Stepper size="sm" label="Вес" value={n.weight} base={s.weightMax} min={0} max={10000} int quick onchange={(v) => change(s, { weight: v })} />
+            <Stepper size="sm" label="Стая: от" value={n.min} base={s.groupMin} min={1} max={n.max} int onchange={(v) => change(s, { min: v })} />
+            <Stepper size="sm" label="до" value={n.max} base={s.groupMax} min={n.min} max={64} int onchange={(v) => change(s, { max: v })} />
+          </div>
+        {/if}
       </div>
     {:else}
       <p class="pad muted">В этой группе мобов нет.</p>
@@ -108,7 +107,7 @@
     color: var(--ink-3);
   }
   .search .input {
-    width: 200px;
+    width: min(200px, 40vw);
   }
   .cats {
     display: flex;
@@ -116,20 +115,10 @@
     gap: 4px;
     padding: 0 16px 10px;
   }
-  .head,
   .row {
     display: grid;
-    grid-template-columns: 28px minmax(150px, 1fr) minmax(170px, 240px) 92px 128px 64px;
-    gap: 10px;
-    align-items: center;
-    padding: 6px 16px;
-  }
-  .head {
-    border-top: 1px solid var(--line);
-    padding-top: 8px;
-    font-weight: 700;
-  }
-  .row {
+    gap: 8px;
+    padding: 10px 16px;
     border-top: 1px solid var(--line);
   }
   .row.edited {
@@ -139,46 +128,59 @@
   .row.off :global(.item) {
     opacity: 0.4;
   }
+  .rh {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) auto auto;
+    gap: 10px;
+    align-items: center;
+  }
   .nm {
     min-width: 0;
   }
   .nm b {
     display: block;
     font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .nm small {
     display: block;
     font-size: 11px;
     color: var(--ink-3);
   }
-  .w {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-  }
-  .range {
-    flex: 1;
-    min-width: 0;
-    accent-color: var(--ac);
-  }
-  .input.n {
-    width: 56px;
-    padding-left: 6px;
-    padding-right: 4px;
-  }
   .sh {
-    font-size: 13px;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .sh s {
+  .sh b {
+    font-size: 16px;
+    font-weight: 800;
+  }
+  .sh s,
+  .sh i {
+    font-size: 12px;
+    font-style: normal;
     color: var(--ink-3);
   }
-  .grp {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    color: var(--ink-3);
+  .sh .down {
+    color: var(--warn);
+    font-size: 13px;
+  }
+  .ctl {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px 12px;
+    padding-left: 40px;
+    max-width: 640px;
+  }
+  @media (max-width: 560px) {
+    .ctl {
+      padding-left: 0;
+    }
   }
   .acts {
     display: flex;

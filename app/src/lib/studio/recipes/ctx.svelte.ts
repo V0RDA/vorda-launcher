@@ -3,7 +3,7 @@ import { getContext, setContext } from 'svelte';
 import { duoLock, duoRev, duoRole, duoSaved } from '$lib/studio/duo/hook';
 import { api } from './api';
 import { normalize, rebase } from './logic';
-import type { DraftReport, Overview, Page, Progress, Query, Spec } from './types';
+import type { DraftReport, Overview, Page, Progress, Query, Spec, StatSnap } from './types';
 
 /** Как часто спрашивать ядро о ходе чтения сборки: первые 2 с чаще (повторное открытие — доли секунды) */
 export const POLL_MS = 350;
@@ -25,10 +25,15 @@ export class RecipesCtx {
   saving = $state(false);
   /** Сборка ещё читается — ход чтения (null — прочитана) */
   progress = $state<Progress | null>(null);
+  /** Сборка прочитана и уже на экране, а конфликты и одинаковые материалы ещё считаются в фоне */
+  analyzing = $state(false);
   /** Меняется, когда данных стало больше (частичный список пополнился, сборка дочитана): вкладки спрашивают заново */
   rev = $state(0);
   /** «Студия вдвоём»: я гость — «Применить в игре», откат и «куда писать» у хозяина */
   guest = $state(false);
+  /** «Характеристики»: снимок чисел из игры (агент VORDA Balance) — состояние; null — ещё не спрашивали */
+  snap = $state<StatSnap | null>(null);
+  private snapT: ReturnType<typeof setTimeout> | null = null;
   private alive = true;
   /** Черновик, каким он на диске (после загрузки или своего сохранения) — база для слияния с правкой друга */
   private base = '';
@@ -59,6 +64,7 @@ export class RecipesCtx {
     this.guest = duoRole(this.slug) === 'guest';
     let waited = false;
     let seen = '';
+    let shown = 0;
     const started = Date.now();
     for (;;) {
       this.duoSeen = duoRev(this.slug, 'recipes');
@@ -68,10 +74,20 @@ export class RecipesCtx {
       if (!o.loading) {
         this.o = o;
         this.progress = null;
+        this.analyzing = !!o.analyzing;
         if (!this.touched) this.spec = normalize(o.draft);
         this.base = JSON.stringify(normalize(o.draft));
-        this.rev++;
-        break;
+        if (!shown) {
+          shown = Date.now();
+          this.rev++;
+        }
+        // рецепты уже на экране, конфликты досчитываются в фоне — черновик отдаём ядру после них (иначе
+        // ядро посчитало бы их второй раз); долго ждали конфликтов — вкладку не переключаем
+        if (!o.analyzing) break;
+        if (Date.now() - shown > 1500) waited = true;
+        await new Promise((r) => setTimeout(r, POLL_MS));
+        if (!this.alive) return waited;
+        continue;
       }
       waited = true;
       if (!this.o || this.o.loading) this.o = o; // до конца чтения — частичные числа; прочитанное ранее не затираем
@@ -113,6 +129,7 @@ export class RecipesCtx {
   /** Автор ушёл из «Рецептов»: перестать спрашивать и остановить чтение (прочитанное останется в кэше на диске). */
   stop() {
     this.alive = false;
+    if (this.snapT) clearTimeout(this.snapT);
     if (this.progress) void api.query(this.slug, { what: 'stop' }).catch(() => {});
     this.seen?.disconnect();
   }
@@ -154,6 +171,27 @@ export class RecipesCtx {
       this.report = { changes: [], conflicts: [], warnings: [], error: (e as Error).message, target: '', files: [] };
     } finally {
       this.saving = false;
+    }
+  }
+
+  /**
+   * Снимок агента: состояние, а с run — запуск (≈15–20 с, сборка поднимается сервером без мира). Пока идёт — спрашиваем
+   * снова; закончился — rev++, вкладки перечитывают числа. После «Применить» это и есть проверка: игра читает новые числа.
+   */
+  async snapStatus(run = false) {
+    if (this.snapT) clearTimeout(this.snapT);
+    this.snapT = null;
+    const was = this.snap?.state;
+    try {
+      const p = await api.query<StatSnap>(this.slug, { what: 'statsnap', text: run ? 'run' : '' });
+      this.snap = p.rows[0] ?? null;
+    } catch (e) {
+      this.snap = { state: 'error', error: (e as Error).message };
+    }
+    if (this.snap?.state === 'running') {
+      if (this.alive) this.snapT = setTimeout(() => void this.snapStatus(), 700);
+    } else if (was === 'running') {
+      this.rev++;
     }
   }
 

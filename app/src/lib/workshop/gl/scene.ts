@@ -14,7 +14,7 @@ import type { SkinPlusView } from '../../skins/SkinPlusLayer.svelte';
 import { attachPieces, ATTACH, shapeQuads, type Attach } from '../../skins/layer';
 import { tintPal, type Piece as SpPiece } from '../../skins/skinplus';
 import type { WingShape } from '../accessories';
-import { NO_RULE, type HeadRule } from '../headFit';
+import { clippable, clipUnderHat, NO_RULE, type HeadRule } from '../headFit';
 import { builders, colorCube, mcUV, rgba, texCube, voxChunk, type Builders, type FaceUV } from './mesh';
 import { ident, m4, mulAt, poseBone, take, rotModel, rotX, rotY, rotZ, rotXr, rotYr, rotZr, scale, translate, type M4 } from './mat';
 
@@ -482,8 +482,9 @@ function petCard(S: Scene, L: LookInput) {
 const FACE_Z = 4.15;
 function skinPlus(S: Scene, v: SkinPlusView, rule: HeadRule, joint: Record<Attach, number>) {
   const hair = new Set<SpPiece>(v.sel.hair ? (v.cat.hair[v.sel.hair]?.pieces ?? []) : []);
-  // причёска Мастерской вместо причёски Skin+; под сплошной шляпой — без прядей hideUnderHat (как шлем в моде)
-  const skip = (p: SpPiece) => (rule.hideHair && hair.has(p)) || (rule.underHat && !!p.hideUnderHat);
+  // причёска Мастерской вместо причёски Skin+; под шапкой пряди hideUnderHat обрезаны по ней (headFit clipUnderHat)
+  const cut = (p: SpPiece) => !!(rule.hat && p.hideUnderHat && clippable(p));
+  const skip = (p: SpPiece) => (rule.hideHair && hair.has(p)) || (rule.underHat && !!p.hideUnderHat && !cut(p));
   for (const at of Object.keys(joint) as Attach[]) {
     const mine = attachPieces(v.cat, v.sel, at).filter((p) => !skip(p));
     const build = (p: SpPiece, parent: number, depth: number, root: boolean) => {
@@ -511,7 +512,7 @@ function skinPlus(S: Scene, v: SkinPlusView, rule: HeadRule, joint: Record<Attac
       } : null);
       const ch = p.chunk, sc = ch.s;
       const bone = S.bone(node, fixed((o) => (scale(o, p.mirror ? -1 : 1, 1, -1), scale(o, sc, sc, sc))));
-      voxChunk(S.B, bytes(ch.vox), tintPal(ch, v.colors), sc, bone, true);
+      voxChunk(S.B, cut(p) ? clipUnderHat(p, rule.hat!) : bytes(ch.vox), tintPal(ch, v.colors), sc, bone, true);
       for (const c of mine) if (c.parent === p.piece && c.bone === p.bone) build(c, node, depth + 1, false);
     };
     for (const p of mine) if (!p.parent) build(p, joint[at], 0, true);

@@ -238,6 +238,28 @@ pub fn set_playbooks(signatures: Vec<Signature>) {
 // ---------------------------------------------------------------------------------------------
 
 /// Диагнозы по убыванию уверенности, без повторов `id`. Учитывает сигнатуры из [`set_playbooks`].
+/// Ошибки загрузки модов из `latest.log` («Failed to create mod instance» с трассой) — их нет в crash-report, а
+/// крах в отчёте после них лишь следствие. Лаунчер добавляет их к тексту отчёта перед разбором.
+pub fn loading_errors(log: &str) -> Option<String> {
+    let lines: Vec<&str> = log.lines().collect();
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if !lines[i].to_lowercase().contains("failed to create mod instance") {
+            i += 1;
+            continue;
+        }
+        out.push(lines[i]);
+        let mut j = i + 1;
+        while j < lines.len() && j <= i + 40 && !lines[j].trim_start().starts_with('[') {
+            out.push(lines[j]);
+            j += 1;
+        }
+        i = j;
+    }
+    (!out.is_empty()).then(|| out.join("\n"))
+}
+
 pub fn analyze(text: &str, ctx: &Context) -> Vec<Diagnosis> {
     let extra = PLAYBOOKS.read().map(|g| g.clone()).unwrap_or_default();
     analyze_with(text, ctx, &extra)
@@ -264,6 +286,7 @@ pub fn analyze_with(text: &str, ctx: &Context, extra: &[Signature]) -> Vec<Diagn
     scan.config_broken(&mut out);
     scan.optifine(&mut out);
     scan.concurrent(&mut out);
+    scan.mod_construction(&mut out);
     scan.mod_error(&mut out);
     scan.shaders(&mut out);
 
@@ -385,6 +408,8 @@ pub fn title_for(kind: &str, diagnoses: &[Diagnosis]) -> String {
             "watchdog" => "Мир завис",
             "optifine" => "OptiFine мешает другим модам",
             "concurrent" => "Моды мешают друг другу",
+            "load-race" => "Случайный сбой при загрузке",
+            "mod-construction" => "Мод не загрузился",
             "config-broken" => "Повреждён файл настроек мода",
             "shaders" => "Шейдеры уронили игру",
             _ => "",
@@ -1477,6 +1502,68 @@ impl<'a> Scan<'a> {
         out.add(diag("concurrent", "Моды мешают друг другу", explain, 0.4, names, actions));
     }
 
+    /// Forge/NeoForge: «Failed to create mod instance. ModID: x» — мод не смог запуститься, а падение в отчёте
+    /// (например, FTB Quests без темы: ресурсы модов не загрузились) — только следствие. 08.12, Avaloria: Meadow упал
+    /// на гонке в Architectury (две нити разом писали в ArrayList при параллельной загрузке), а лаунчер предложил
+    /// выключить FTB Quests. Гонка — случайность, лечится повторным запуском; иначе виноват сам мод.
+    fn mod_construction(&self, out: &mut Out) {
+        const MARK: &str = "failed to create mod instance. modid: ";
+        let mut names: Vec<String> = Vec::new();
+        let mut mods: Vec<&ContentItem> = Vec::new();
+        let mut race = false;
+        let mut via_architectury = false;
+        for (i, l) in self.lower_lines.iter().enumerate() {
+            let Some(pos) = l.find(MARK) else { continue };
+            let id: String = l[pos + MARK.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect();
+            if id.is_empty() {
+                continue;
+            }
+            let block: Vec<&str> =
+                self.lower_lines[i + 1..].iter().take(40).map(String::as_str).take_while(|t| !t.trim_start().starts_with('[')).collect();
+            let head = block.iter().take(4);
+            let this_race = block.iter().any(|t| t.contains("concurrentmodificationexception"))
+                || (block.first().is_some_and(|t| t.contains("arrayindexoutofboundsexception"))
+                    && head.clone().any(|t| t.contains("java.util.arraylist.") || t.contains("java.util.hashmap.")));
+            race |= this_race;
+            via_architectury |= this_race && block.iter().any(|t| t.contains("architectury@") || t.contains("dev.architectury."));
+            let m = self.find_mod(&id);
+            let name = m.map(|m| m.name.clone()).unwrap_or_else(|| id.clone());
+            if !names.contains(&name) {
+                names.push(name);
+                if let Some(m) = m {
+                    mods.push(m);
+                }
+            }
+        }
+        let Some(first) = names.first().cloned() else { return };
+        if race {
+            let lib = if via_architectury { "библиотеку Architectury" } else { "общие данные" };
+            let upd = if via_architectury { format!("{first} и Architectury") } else { first.clone() };
+            out.add(diag(
+                "load-race",
+                "Случайный сбой при загрузке",
+                format!(
+                    "Мод {first} не запустился: моды загружаются одновременно, и двое разом записали в {lib}. Это случайность, \
+                     сборка не сломана — просто запусти игру ещё раз. Если повторится, обнови {upd}."
+                ),
+                0.95,
+                names,
+                vec![FixAction::OpenLogs],
+            ));
+        } else {
+            let mut actions = Self::disable_actions(&mods);
+            actions.push(FixAction::OpenLogs);
+            out.add(diag(
+                "mod-construction",
+                "Мод не загрузился",
+                format!("Игра не смогла запустить мод {first}, остальные ошибки в отчёте — из-за него. Обнови его или выключи и запусти снова."),
+                0.9,
+                names,
+                actions,
+            ));
+        }
+    }
+
     fn mod_error(&self, out: &mut Out) {
         let specific = [
             "memory",
@@ -1499,6 +1586,8 @@ impl<'a> Scan<'a> {
             "port",
             "concurrent",
             "config-broken",
+            "load-race",
+            "mod-construction",
         ];
         if !self.fatal || out.has_any(&specific) {
             return;
@@ -2009,6 +2098,59 @@ More details:
         let d = top(log);
         assert_eq!(d.id, "concurrent");
         assert_eq!(d.actions[0], FixAction::DisableMod { file: "create-1.20.1-0.5.1.f.jar".into() });
+    }
+
+    /// 08.12, Avaloria (NeoForge 1.21.1): Meadow упал на гонке в Architectury, FTB Quests остался без темы и уронил
+    /// игру. Раньше лаунчер предлагал выключить FTB Quests.
+    const AVALORIA_LATEST: &str = "\
+[08дек.2026 22:28:56.595] [modloading-worker-0/ERROR] [net.neoforged.fml.javafmlmod.FMLModContainer/LOADING]: Failed to create mod instance. ModID: meadow, class net.satisfy.meadow.neoforge.MeadowNeoForge
+java.lang.ArrayIndexOutOfBoundsException: Index 1 out of bounds for length 0
+\tat java.base/java.util.ArrayList.add(ArrayList.java:484) ~[?:?]
+\tat java.base/java.util.ArrayList.add(ArrayList.java:496) ~[?:?]
+\tat TRANSFORMER/architectury@13.0.11/dev.architectury.registry.level.entity.forge.SpawnPlacementsRegistryImpl.register(SpawnPlacementsRegistryImpl.java:57) ~[architectury-13.0.11-neoforge.jar%23474!/:?]
+\tat TRANSFORMER/meadow@1.4.8/net.satisfy.meadow.neoforge.MeadowNeoForge.<init>(MeadowNeoForge.java:39) ~[letsdo-meadow-neoforge-1.4.8.jar%23610!/:?]
+[08дек.2026 22:28:56.644] [modloading-worker-0/INFO] [clavis/]: ok
+[08дек.2026 22:29:12.871] [Render thread/FATAL] [net.neoforged.fml.ModLoader/LOADING]: Failed to wait for future Mod Construction, 1 errors found
+";
+    const AVALORIA_CRASH: &str = "---- Minecraft Crash Report ----\nDescription: Rendering overlay\n\njava.util.NoSuchElementException: null\n\tat java.base/java.util.LinkedHashMap$LinkedHashIterator.nextNode(LinkedHashMap.java:1025) ~[?:?] {}\n\tat TRANSFORMER/ftbquests@2101.1.34/dev.ftb.mods.ftbquests.quest.QuestShape.reload(QuestShape.java:46) ~[ftb-quests-neoforge-2101.1.34.jar%23566!/:2101.1.34] {re:classloading}\n";
+
+    fn avaloria_ctx() -> Context {
+        let mut c = ctx();
+        c.mods = vec![
+            item("ftb-quests-neoforge-2101.1.34.jar", "ftbquests", "FTB Quests", "2101.1.34"),
+            item("letsdo-meadow-neoforge-1.4.8.jar", "meadow", "Meadow", "1.4.8"),
+            item("architectury-13.0.11-neoforge.jar", "architectury", "Architectury", "13.0.11"),
+        ];
+        c
+    }
+
+    #[test]
+    fn mod_construction_race_is_root_cause() {
+        let errors = loading_errors(AVALORIA_LATEST).expect("ошибки загрузки не найдены");
+        assert!(errors.contains("ModID: meadow") && errors.contains("SpawnPlacementsRegistryImpl"));
+        assert!(!errors.contains("clavis"), "блок не должен захватывать следующие записи");
+        let d = analyze_with(&format!("{errors}\n{AVALORIA_CRASH}"), &avaloria_ctx(), &[]).remove(0);
+        assert_eq!(d.id, "load-race");
+        assert_eq!(d.mods, vec!["Meadow".to_string()]);
+        assert!(d.explain.contains("Architectury") && d.explain.contains("ещё раз"), "{}", d.explain);
+        assert!(!d.actions.iter().any(|a| matches!(a, FixAction::DisableMod { .. })), "при гонке ничего не выключаем");
+        assert_eq!(title_for("crash", &[d]), "Случайный сбой при загрузке");
+        // Без latest.log разбор по-прежнему видит только FTB Quests — поэтому лаунчер и добавляет журнал.
+        assert!(loading_errors(AVALORIA_CRASH).is_none());
+    }
+
+    #[test]
+    fn mod_construction_error_blames_that_mod() {
+        let log = AVALORIA_LATEST.replace(
+            "java.lang.ArrayIndexOutOfBoundsException: Index 1 out of bounds for length 0\n\tat java.base/java.util.ArrayList.add(ArrayList.java:484) ~[?:?]\n\tat java.base/java.util.ArrayList.add(ArrayList.java:496) ~[?:?]",
+            "java.lang.NullPointerException: Cannot invoke \"Object.toString()\" because \"cfg\" is null",
+        );
+        let errors = loading_errors(&log).unwrap();
+        let all = analyze_with(&format!("{errors}\n{AVALORIA_CRASH}"), &avaloria_ctx(), &[]);
+        let d = &all[0];
+        assert_eq!(d.id, "mod-construction");
+        assert_eq!(d.actions[0], FixAction::DisableMod { file: "letsdo-meadow-neoforge-1.4.8.jar".into() });
+        assert!(!all.iter().any(|d| d.mods.iter().any(|m| m == "FTB Quests")), "FTB Quests — следствие, не виновник: {all:?}");
     }
 
     #[test]

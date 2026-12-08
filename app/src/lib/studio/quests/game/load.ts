@@ -1,25 +1,30 @@
 // Студия: quests — ресурсы для предпросмотра «Как в игре», только из папки сборки (через studio_quests_icons):
 // тема FTB всех слоёв, шрифт Minecraft со всеми ссылками, строки FTB Quests, текстуры (+ .mcmeta) и иконки предметов.
 // Ничего не вшито в лаунчер и никуда не уходит. Чего нет — остаётся null, экран рисует это нейтрально.
-import { iconOf, wantIcons } from '../api';
+import { iconOf, iconPending, wantIcons } from '../api';
 import { McFont, type Provider, expandProviders, fontTextures } from './font';
 import type { Tex } from './raster';
 import { ttfFont } from './ttf';
 
-/** Подождать, пока ядро отдаст пачку id (кэш общий с холстом). */
-function fetchIds(slug: string, ids: string[]): Promise<void> {
+/** Подождать, пока ядро отдаст ВСЕ id (кэш общий с холстом). Ядро отвечает пачками по 120, обратный вызов
+ *  приходит после каждой: выходим, только когда не осталось ни одного в пути. Раньше выходили после первой пачки —
+ *  остальное (шрифт со значками модов, ванильная кириллица) навсегда считалось «нет в сборке». */
+export function fetchIds(slug: string, ids: string[]): Promise<void> {
   return new Promise((done) => {
     const todo = ids.filter((id) => iconOf(id) === undefined);
+    // неверный id в очередь не встаёт — он «готов» сразу (как нет)
+    const ready = () => todo.every((id) => !iconPending(id));
     if (!todo.length) return done();
-    let called = false;
-    wantIcons(slug, todo, () => {
-      called = true;
-      done();
-    });
+    let finished = false;
+    const check = () => {
+      if (!finished && ready()) {
+        finished = true;
+        done();
+      }
+    };
+    wantIcons(slug, todo, check);
     // всё уже было в кэше (в том числе как «нет»): обратного вызова не будет
-    queueMicrotask(() => {
-      if (!called && todo.every((id) => iconOf(id) !== undefined)) done();
-    });
+    queueMicrotask(check);
   });
 }
 
@@ -89,19 +94,19 @@ export class GameStore {
     }
   }
 
-  /** Раскрыть шрифт `ns:имя` всех слоёв с его ссылками (reference) */
+  /** Раскрыть шрифт `ns:имя` как игра: все слои файла (client.jar, моды, ресурспаки) и ссылки (reference) — тоже
+   *  всеми слоями. Чего нет — пропускается, остальное рисуется. */
   private async providersOf(id: string): Promise<Provider[]> {
     const [ns, name] = id.includes(':') ? id.split(':') : ['minecraft', id];
     const key = `assets:${ns}:font/${name}.json`;
     await fetchIds(this.slug, [key]);
     const layers = this.layers(key);
-    const json = (x: string) => dataText(iconOf(`asset:${x}`));
-    for (let round = 0; round < 4; round++) {
+    const json = (x: string) => this.layers(`assets:${x}`);
+    for (let round = 0; round < 6; round++) {
       const need = new Set<string>();
       expandProviders(layers, (x) => {
-        const t = json(x);
-        if (t === null && iconOf(`asset:${x}`) === undefined) need.add(`asset:${x}`);
-        return t;
+        if (iconOf(`assets:${x}`) === undefined) need.add(`assets:${x}`);
+        return json(x);
       });
       if (!need.size) break;
       await fetchIds(this.slug, [...need]);
@@ -144,7 +149,7 @@ export class GameStore {
   /** Тема, шрифт, строки. lang — язык игры (ru_ru). */
   async base(lang: string): Promise<void> {
     const langs = [...new Set(['en_us', lang])];
-    const ids = ['assets:ftbquests:ftb_quests_theme.txt', 'assets:minecraft:font/default.json', ...FTB_LANG.flatMap((ns) => langs.map((l) => `asset:${ns}:lang/${l}.json`))];
+    const ids = ['assets:ftbquests:ftb_quests_theme.txt', ...FTB_LANG.flatMap((ns) => langs.map((l) => `asset:${ns}:lang/${l}.json`))];
     await fetchIds(this.slug, ids);
     const arr = (id: string): string[] => {
       try {
@@ -165,20 +170,8 @@ export class GameStore {
         }
       }
     this.lang = lng;
-    // шрифт: default.json всех слоёв → ссылки (reference) → текстуры
-    const fontLayers = arr('assets:minecraft:font/default.json');
-    const json = (id: string) => dataText(iconOf(`asset:${id}`));
-    for (let round = 0; round < 4; round++) {
-      const need = new Set<string>();
-      expandProviders(fontLayers, (id) => {
-        const t = json(id);
-        if (t === null && iconOf(`asset:${id}`) === undefined) need.add(`asset:${id}`);
-        return t;
-      });
-      if (!need.size) break;
-      await fetchIds(this.slug, [...need]);
-    }
-    this.providers = expandProviders(fontLayers, json);
+    // шрифт: default.json всех слоёв → ссылки (reference) всех слоёв → текстуры
+    this.providers = await this.providersOf('minecraft:default');
     await this.need(new Set(fontTextures(this.providers)), new Set());
     this.ready = true;
   }

@@ -18,6 +18,13 @@ import type {
   Recipe,
   Spawn,
   Spec,
+  StatEdit,
+  StatItem,
+  StatMod,
+  StatPatchState,
+  StatPool,
+  StatSetting,
+  StatSnap,
   Trade,
 } from './types';
 import { emptySpec, normalize, pct } from './logic';
@@ -110,6 +117,18 @@ const NAMES: Record<string, string> = {
   'mekanism:osmium_ore': 'Осмиевая руда',
   'mekanism:enrichment_chamber': 'Обогатительная камера',
   'mekanism:dust_iron': 'Железная пыль',
+  // Ice and Fire: у части предметов иконки в моке нет — видно заглушку по виду предмета
+  'iceandfire:dragonsteel_fire_ingot': 'Слиток огненной драконьей стали',
+  'iceandfire:dragonsteel_fire_sword': 'Огненный меч из драконьей стали',
+  'iceandfire:dragonsteel_fire_pickaxe': 'Кирка из огненной драконьей стали',
+  'iceandfire:dragonsteel_fire_shovel': 'Лопата из огненной драконьей стали',
+  'iceandfire:dragonsteel_fire_leggings': 'Поножи из огненной драконьей стали',
+  'iceandfire:fire_dragon_heart': 'Сердце огненного дракона',
+  'iceandfire:spawn_egg_fire_dragon': 'Яйцо призыва огненного дракона',
+  'iceandfire:summoning_crystal_fire': 'Кристалл призыва огненного дракона',
+  'iceandfire:dragon_bone_block_stairs': 'Ступени из драконьей кости',
+  'iceandfire:dreadwood_hanging_sign': 'Подвесная табличка',
+  'iceandfire:armor_upgrade_charm': 'Бонус к защите от атак',
   'thermal:tin_ingot': 'Оловянный слиток',
   'thermal:tin_block': 'Оловянный блок',
   'thermal:tin_ore': 'Оловянная руда',
@@ -516,6 +535,15 @@ function changes(s: Spec): Change[] {
       icon: `${sp.entity}_spawn_egg`,
     });
   }
+  // характеристики — как stat_changes в ядре: числа для показа (с базой игрока)
+  for (const e of s.stats ?? []) {
+    const r = SNAP.find((x) => x.id === e.id);
+    const key = Object.keys(PARAM).find((k) => r && PARAM[k](r) === e.param) ?? e.param;
+    const base = BASE[key] ?? 0;
+    const lbl: Record<string, string> = { damage: 'урон', speed: 'скорость атаки', armor: 'защита', toughness: 'твёрдость', knockback: 'сопр. отбрасыванию', durability: 'прочность' };
+    const n = (x: number) => String(Math.round(x * 100) / 100).replace('.', ',');
+    list.push({ area: 'stat', id: `${e.id} ${e.param}`, title: `${nm(e.id)}: ${lbl[key] ?? key}`, was: e.from == null ? '—' : n(e.from + base), now: n(e.to + base), works: '1.20.1 Fabric', icon: e.id });
+  }
   return list;
 }
 
@@ -541,6 +569,11 @@ function plannedFiles(s: Spec, target: string): PlannedFile[] {
   }
   if (s.unify.length || s.auPriorities.length) files.push({ path: 'config/almostunified/unify.json', status: 'changed', bytes: 1800, preview: '"priorityOverrides": { … }' });
   if (target !== 'kubejs' && files.some((f) => f.path.startsWith(root))) files.unshift({ path: root.replace(/\/data$/, '/pack.mcmeta'), status: 'new', bytes: 92, preview: '{\n  "pack": { "pack_format": 15, "description": "VORDA Студия" }\n}' });
+  if ((s.stats ?? []).length) {
+    const entries = s.stats.map((e) => ({ kind: e.kind, id: e.id, param: e.param, from: e.from, to: e.to }));
+    files.push({ path: 'config/vorda/patches/studio.json', status: 'new', bytes: 120 + 110 * entries.length, preview: JSON.stringify({ schema: 1, source: 'VORDA Studio', minecraft: '1.20.1', loader: 'fabric', entries }, null, 2) });
+    files.push({ path: 'mods/vorda-balance-1.20.1-fabric.jar', status: 'new', bytes: 31856, preview: '' });
+  }
   return files;
 }
 
@@ -558,6 +591,90 @@ const TITLES: Record<string, string> = {
   'feature:mekanism:ore_tin_large': 'Оловянная руда · крупные',
   'feature:mekanism:ore_osmium_middle': 'Осмиевая руда · средние жилы',
 };
+
+// «Характеристики» (превью): ванильные числа — как в таблице ядра; у Ice and Fire чисел предметов нет, есть конфиг
+const STAT_MODS: StatMod[] = [
+  { id: 'iceandfire', name: 'Ice and Fire', groups: { weapon: 1, tool: 2, armor: 1 }, statSettings: 4, settings: 7 },
+  { id: 'farmersdelight', name: "Farmer's Delight", groups: { weapon: 1 }, statSettings: 1, settings: 9 },
+  { id: 'minecraft', name: 'Minecraft', groups: { weapon: 3, tool: 2, armor: 2 }, statSettings: 0, settings: 0 },
+];
+const vi = (id: string, group: StatItem['group'], stats: Record<string, number>, vs: Record<string, number> = {}): StatItem => ({ kind: 'item', id, group, stats, vs, src: 'vanilla' });
+const mi = (id: string, group: StatItem['group']): StatItem => ({ kind: 'item', id, group, stats: {}, vs: {}, src: '' });
+const STAT_ITEMS: StatItem[] = [
+  vi('minecraft:wooden_sword', 'weapon', { damage: 4, speed: 1.6, durability: 59 }, { durability: 0.24 }),
+  vi('minecraft:diamond_sword', 'weapon', { damage: 7, speed: 1.6, durability: 1561 }, { durability: 6.24 }),
+  vi('minecraft:netherite_sword', 'weapon', { damage: 8, speed: 1.6, durability: 2031 }, { durability: 8.12 }),
+  vi('minecraft:iron_pickaxe', 'tool', { damage: 4, speed: 1.2, durability: 250, mining: 6 }),
+  vi('minecraft:golden_pickaxe', 'tool', { damage: 2, speed: 1.2, durability: 32, mining: 12 }, { durability: 0.13, mining: 2 }),
+  vi('minecraft:iron_chestplate', 'armor', { armor: 6, toughness: 0, durability: 240 }),
+  vi('minecraft:netherite_chestplate', 'armor', { armor: 8, toughness: 3, durability: 592, knockback: 0.1 }),
+  mi('iceandfire:dragonsteel_fire_sword', 'weapon'),
+  mi('iceandfire:dragonsteel_fire_pickaxe', 'tool'),
+  mi('iceandfire:dragonsteel_fire_shovel', 'tool'),
+  mi('iceandfire:dragonsteel_fire_leggings', 'armor'),
+  mi('farmersdelight:iron_knife', 'weapon'),
+];
+const cfgRow = (mod: string, file: string, key: string, value: number | boolean, stat: string, comment: string, range: StatSetting['range'] = null, worldRaw?: string): StatSetting => ({
+  kind: 'config', mod, file, key, value: worldRaw ? Number(worldRaw) : value, int: Number.isInteger(value), range, comment, stat,
+  places: [{ scope: 'config', world: '', rel: `config/${file}`, raw: String(value) }, ...(worldRaw ? [{ scope: 'world' as const, world: 'Новый мир', rel: `saves/Новый мир/serverconfig/${file}`, raw: worldRaw }] : [])],
+  differs: !!worldRaw && worldRaw !== String(value),
+});
+const STAT_SETTINGS: StatSetting[] = [
+  cfgRow('iceandfire', 'iceandfire-common.toml', 'armors.dragonsteelBaseDamage', 25, 'damage', 'Base damage for dragonsteel weapons.', [0, 10000]),
+  cfgRow('iceandfire', 'iceandfire-common.toml', 'armors.dragonsteelBaseArmor', 12, 'armor', 'Base armor for dragonsteel armor pieces.', [0, 10000]),
+  cfgRow('iceandfire', 'iceandfire-common.toml', 'armors.dragonsteelBaseDurability', 8000, 'durability', 'Base durability for dragonsteel items.', [0, 10000]),
+  cfgRow('iceandfire', 'iceandfire-common.toml', 'dragon.dragonAttackDamage', 17, 'damage', 'Dragon attack damage multiplier.', [0, 10000], '20.0'),
+  cfgRow('iceandfire', 'iceandfire-common.toml', 'dragon.generateDragonCaves', true, '', 'Whether to generate dragon caves.'),
+  cfgRow('iceandfire', 'iceandfire-common.toml', 'dragon.dragonGriefing', 0, '', 'Dragon griefing - 2 is no griefing, 1 is breaking weak blocks, 0 is default', [0, 2]),
+  cfgRow('iceandfire', 'iceandfire-common.toml', 'dragon.dragonFlightSpeedMod', 1, '', 'Change this to slow down or speed up dragon flight.', [0.0001, 2]),
+  cfgRow('farmersdelight', 'farmersdelight-common.toml', 'farming.richSoilBoostChance', 0.2, 'chance', 'The chance (in decimal percentage) of Rich Soil providing a bone meal boost to a crop planted on it.', [0, 1]),
+  cfgRow('farmersdelight', 'farmersdelight-common.toml', 'settings.enableFarmerFDTrades', true, '', 'If enabled, Novice and Apprentice Farmer villagers will have a chance to buy crops from this mod.'),
+];
+
+// Снимок агента (превью): ваниль и Farmer's Delight — настоящие числа снимка Мельницы (08.12), Ice and Fire — по его
+// конфигу (в сборке-примере его нет). Поля — сырые модификаторы, как в снимке: урон/скорость без базы игрока (1 и 4).
+type Raw = { id: string; group: StatItem['group']; dmg?: number; spd?: number; slot?: string; armor?: number; tough?: number; kb?: number; dur?: number; mining?: number };
+const SNAP: Raw[] = [
+  { id: 'minecraft:wooden_sword', group: 'weapon', dmg: 3, spd: -2.4, dur: 59 },
+  { id: 'minecraft:diamond_sword', group: 'weapon', dmg: 6, spd: -2.4, dur: 1561 },
+  { id: 'minecraft:netherite_sword', group: 'weapon', dmg: 7, spd: -2.4, dur: 2031 },
+  { id: 'minecraft:iron_pickaxe', group: 'tool', dmg: 3, spd: -2.8, dur: 250, mining: 6 },
+  { id: 'minecraft:golden_pickaxe', group: 'tool', dmg: 1, spd: -2.8, dur: 32, mining: 12 },
+  { id: 'minecraft:iron_chestplate', group: 'armor', slot: 'chest', armor: 6, tough: 0, dur: 240 },
+  { id: 'minecraft:netherite_chestplate', group: 'armor', slot: 'chest', armor: 8, tough: 3, kb: 0.1, dur: 592 },
+  { id: 'farmersdelight:iron_knife', group: 'weapon', dmg: 2.5, spd: -2, dur: 250 },
+  { id: 'farmersdelight:skillet', group: 'weapon', dmg: 7, spd: -3.1, dur: 250 },
+  { id: 'iceandfire:dragonsteel_fire_sword', group: 'weapon', dmg: 25, spd: -2.4, dur: 8000 },
+  { id: 'iceandfire:dragonsteel_fire_pickaxe', group: 'tool', dmg: 23, spd: -2.8, dur: 8000, mining: 10 },
+  { id: 'iceandfire:dragonsteel_fire_shovel', group: 'tool', dmg: 23.5, spd: -3, dur: 8000, mining: 10 },
+  { id: 'iceandfire:dragonsteel_fire_leggings', group: 'armor', slot: 'legs', armor: 9, tough: 6, dur: 8000 },
+];
+const PARAM: Record<string, (r: Raw) => string> = {
+  damage: () => 'attr:minecraft:generic.attack_damage@mainhand',
+  speed: () => 'attr:minecraft:generic.attack_speed@mainhand',
+  armor: (r) => `attr:minecraft:generic.armor@${r.slot}`,
+  toughness: (r) => `attr:minecraft:generic.armor_toughness@${r.slot}`,
+  knockback: (r) => `attr:minecraft:generic.knockback_resistance@${r.slot}`,
+  durability: () => 'max_damage',
+};
+const BASE: Record<string, number> = { damage: 1, speed: 4 };
+/** Предмет из снимка с учётом применённого патча (как парсер ядра: stats — для показа, edit.from — без патча) */
+function fromSnap(r: Raw, patch: StatEdit[]): StatItem {
+  const raw: Record<string, number | undefined> = { damage: r.dmg, speed: r.spd, armor: r.armor, toughness: r.tough, knockback: r.kb, durability: r.dur };
+  const it: StatItem = { kind: 'item', id: r.id, group: r.group, stats: {}, vs: {}, src: 'snapshot', edit: {}, was: {} };
+  for (const [k, v] of Object.entries(raw)) {
+    if (v == null) continue;
+    const param = PARAM[k](r);
+    const base = BASE[k] ?? 0;
+    const p = patch.find((e) => e.id === r.id && e.param === param);
+    const now = p ? p.to : v;
+    it.stats[k] = Math.round((now + base) * 1000) / 1000;
+    if (p) it.was![k] = Math.round((v + base) * 1000) / 1000;
+    it.edit![k] = { param, from: v, base };
+  }
+  if (r.mining != null) it.stats.mining = r.mining;
+  return it;
+}
 
 function page<T>(all: T[], q: Query, ids: (t: T) => string[], titles: (t: T) => [string, string, string?][] = () => []): Page<T> {
   const offset = q.offset ?? 0;
@@ -585,6 +702,23 @@ export function createMock() {
   let applied: Spec = emptySpec();
   let appliedAt = '';
   let canUndo = false;
+  // снимок агента: запуск ≈4 с в превью; числа предметов — с патчем, каким он был на момент снимка
+  let snapAt = '';
+  let snapRun = 0;
+  let snapStale = false;
+  let snapPatch: StatEdit[] = [];
+  const snapRow = (): StatSnap => {
+    if (snapRun && Date.now() - snapRun >= 4000) {
+      snapRun = 0;
+      snapAt = new Date().toISOString();
+      snapStale = false;
+      snapPatch = structuredClone(applied.stats ?? []);
+    }
+    const patches: StatPatchState[] = snapPatch.map((e, index) => ({ file: 'studio.json', index, kind: e.kind, id: e.id, param: e.param, from: e.from ?? undefined, to: e.to, now: e.from ?? undefined, state: 'applied' }));
+    if (snapRun) return { state: 'running', elapsedMs: Date.now() - snapRun, patches: [] };
+    if (!snapAt) return { state: 'none', patches: [] };
+    return { state: snapStale ? 'stale' : 'ready', at: snapAt, ms: 16400, items: 1453, agentInPack: snapPatch.length ? 'vorda-balance-1.20.1-fabric.jar' : null, patches, applied: (applied.stats ?? []).length, draft: (draft.stats ?? []).length };
+  };
   const wait = <T>(v: T, ms = 120) => new Promise<T>((r) => setTimeout(() => r(structuredClone(v)), ms));
   const target = (s: Spec) => (s.target === 'auto' ? 'kubejs' : s.target);
 
@@ -636,6 +770,26 @@ export function createMock() {
           return wait(page(SPAWNS.filter((s) => (!f || s.category === f) && has(text, s.entity, nm(s.entity))), q, (s) => [`${s.entity}_spawn_egg`], (s) => [['entity', s.entity]]));
         case 'trades':
           return wait(page(TRADES, q, () => []));
+        // «Характеристики»: у модовых предметов чисел нет (как в ядре без снимка), у ванили — таблица, у мода — конфиг
+        case 'statmods':
+          return wait(page(STAT_MODS.filter((m) => has(text, m.id, m.name)), q, () => []));
+        case 'statsnap':
+          if (q.text === 'run' && !snapRun) snapRun = Date.now();
+          return wait(page<unknown>([snapRow()], q, () => []), 60);
+        case 'statpool': {
+          if (!snapAt) return wait(page<unknown>([], q, () => []));
+          const pool: Record<string, StatPool> = {};
+          for (const it of SNAP.map((r) => fromSnap(r, snapPatch)))
+            for (const [k, v] of Object.entries(it.stats)) (pool[`${it.group}|${k}`] ??= { group: it.group, stat: k, values: [] }).values.push(v);
+          // в настоящей сборке предметов больше: добираем ровным рядом, чтобы место «из N» было похоже на правду
+          for (const p of Object.values(pool)) p.values.sort((a, b) => b - a);
+          return wait(page<unknown>(Object.values(pool), { ...q, limit: 300 }, () => []));
+        }
+        case 'stats': {
+          const items = (snapAt ? SNAP.map((r) => fromSnap(r, snapPatch)) : STAT_ITEMS).filter((i) => i.id.split(':')[0] === f && has(text, i.id, nm(i.id)));
+          const cfg = STAT_SETTINGS.filter((s) => s.mod === f && has(text, s.key, s.file));
+          return wait(page<unknown>([...items, ...cfg], { ...q, limit: 3000 }, (r) => ((r as { kind: string; id?: string }).kind === 'item' ? [(r as { id: string }).id] : [])));
+        }
         case 'items': {
           const items: ItemRow[] = ITEMS.filter((i) => (!f || i.split(':')[0] === f) && has(text, i, nm(i))).map((id) => ({ id, tagSize: 0, items: [] }));
           if (text.length >= 2) for (const [t, xs] of Object.entries(TAGS)) if (t.includes(text.replace(/^#/, ''))) items.push({ id: `#${t}`, tagSize: xs.length, items: xs });
@@ -650,7 +804,7 @@ export function createMock() {
         if (id.startsWith('#')) {
           const first = TAGS[id.slice(1)]?.[0];
           if (first) o[id] = svgIcon(first);
-        } else if (!/mug|skillet_cooking/.test(id)) o[id] = svgIcon(id);
+        } else if (!/mug|skillet_cooking|iceandfire:(?!dragonsteel_fire_(ingot|sword))/.test(id)) o[id] = svgIcon(id);
       }
       return wait(o, iconCalls++ < 2 ? 900 : 80);
     },
@@ -666,6 +820,7 @@ export function createMock() {
       return wait({ changes: changes(draft), conflicts, warnings, error: null, target: t, files: plannedFiles(draft, t) }, 160);
     },
     apply: async (_slug: string, spec: Spec): Promise<ApplyReport> => {
+      if (JSON.stringify(normalize(spec).stats) !== JSON.stringify(applied.stats)) snapStale = true;
       applied = normalize(spec);
       draft = applied;
       appliedAt = new Date().toISOString();
@@ -674,6 +829,7 @@ export function createMock() {
       return wait({ target: t, written: plannedFiles(applied, t).map((f) => f.path), removed: [], snapshotId: 'mock-' + Date.now(), warnings: [] }, 600);
     },
     undo: async (_slug: string): Promise<string[]> => {
+      if ((applied.stats ?? []).length) snapStale = true;
       const t = target(applied);
       const files = plannedFiles(applied, t).map((f) => f.path);
       applied = emptySpec();

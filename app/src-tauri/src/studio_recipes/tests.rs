@@ -738,12 +738,14 @@ fn recipes_through_duo_core() {
         x => panic!("{x:?}"),
     }
 
-    // removed — целиком: двое убирают разные рецепты → конфликт (договор v1)
+    // removed — множество (`removed[id]`): двое убирают разные рецепты — оба убраны, без конфликта
     let (mut a, mut b) = (duo_base(), duo_base());
     a.removed.push("x:one".into());
     b.removed.push("x:two".into());
     let (_, after_a) = duo_applied(apply(&duo_v(&host0), &duo_ops(&host0, &a), true));
-    assert!(matches!(apply(&after_a, &duo_ops(&host0, &b), false), Outcome::Conflicts(_)));
+    let (_, both) = duo_applied(apply(&after_a, &duo_ops(&host0, &b), false));
+    let removed = duo_spec(&both).removed;
+    assert!(removed.contains(&"x:one".to_string()) && removed.contains(&"x:two".to_string()), "{removed:?}");
 
     // предел правки 256 КБ
     let mut huge = duo_base();
