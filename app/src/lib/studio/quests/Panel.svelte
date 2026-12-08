@@ -19,6 +19,9 @@
   import DecorPanel from './DecorPanel.svelte';
   import { canDecorate, imagesOf, THEME_KEYS } from './decor';
   import DraftDialog from './DraftDialog.svelte';
+  import AiDialog from './AiDialog.svelte';
+  import DuoConflicts from './DuoConflicts.svelte';
+  import { mergeBooks, mergeTheme, type BookConflict } from './duomerge';
   import GamePreview from './GamePreview.svelte';
   import Inspector from './Inspector.svelte';
   import ItemIcon from './ItemIcon.svelte';
@@ -59,6 +62,20 @@
   let error = $state('');
   let checksOpen = $state(false);
   let draftOpen = $state(false);
+  let aiOpen = $state(false);
+  /** главы-черновики ИИ-агента: на холсте и в проверке, но в книгу попадают, только когда автор их примет */
+  let aiDrafts = $state<Record<string, true>>({});
+  const isAiDraft = (id: string) => !!aiDrafts[id];
+  /** Студия вдвоём: места, которые мы с другом поменяли по-разному (пока стоит моё) */
+  let duoConflicts = $state.raw<BookConflict[]>([]);
+  /** правка друга пришла, пока панель читала или сохраняла, — подтянуть, когда освободится */
+  let duoLater = $state(false);
+  $effect(() => {
+    if (busy || !duoLater) return;
+    duoLater = false;
+    if (!edits && !duoConflicts.length) void load();
+    else void duoMerge();
+  });
   let confirmUndo = $state(false);
   let iconPick = $state(false);
   /** режим холста: квесты или оформление (картинки главы, фон, цвета) */
@@ -89,7 +106,8 @@
   const issues = $derived<Issue[]>(book ? checkBook(book, res?.namespaces ?? null, allNames, known) : []);
   const marks = $derived(questMarks(issues));
   const errors = $derived(issues.filter((i) => i.level === 'error').length);
-  const edits = $derived((book && base ? changeCount(base, book) : 0) + (themeEdited ? 1 : 0));
+  const edits = $derived((book && base ? changeCount(base, { ...book, chapters: book.chapters.filter((c) => !isAiDraft(c.id)) }) : 0) + (themeEdited ? 1 : 0));
+  const aiCount = $derived(book ? book.chapters.filter((c) => isAiDraft(c.id)).length : 0);
   const groups = $derived.by(() => {
     if (!book) return [];
     const out: { id: string; title: string; chapters: Chapter[] }[] = book.groups.map((g) => ({ id: g.id, title: g.shown ?? g.title, chapters: [] as Chapter[] }));
@@ -161,11 +179,15 @@
   async function load(lang: string | null = book?.lang ?? null) {
     busy = 'load';
     error = '';
+    // черновики ИИ переживают перечитывание книги (сохранение, правка вдвоём)
+    const held = book ? book.chapters.filter((c) => isAiDraft(c.id)).map((c) => clone($state.snapshot(c) as Chapter)) : [];
     try {
       const r = await api.load(slug, lang);
       res = r;
       book = r.book ? clone(r.book) : null;
       base = r.book ? clone(r.book) : null;
+      duoConflicts = [];
+      if (book) book.chapters.push(...held.filter((h) => !book!.chapters.some((c) => c.id === h.id)));
       theme = { ...(r.theme?.values ?? {}) };
       themeBase = { ...theme };
       if (book && !canDecorate(book)) view = 'quests';
@@ -201,6 +223,10 @@
     error = '';
     try {
       const snap = $state.snapshot(book) as Book;
+      // непринятые черновики ИИ не пишутся; связи на их квесты — тоже
+      const draftQ = new Set(snap.chapters.filter((c) => isAiDraft(c.id)).flatMap((c) => c.quests.map((q) => q.id)));
+      snap.chapters = snap.chapters.filter((c) => !isAiDraft(c.id));
+      for (const c of snap.chapters) for (const q of c.quests) q.deps = q.deps.filter((d) => !draftQ.has(d));
       // подпись квеста без названия для сводки сохранения — как на холсте («2× Хлеб»), а не голый id
       for (const c of snap.chapters)
         for (const q of c.quests) {
@@ -339,6 +365,36 @@
     toasts.ok('Черновик в книге', `${count(ch.quests.length, 'квест', 'квеста', 'квестов')}. Поправь тексты и нажми «Сохранить».`);
   }
 
+  function acceptAi(list: Chapter[], b: { title: string; story: string }) {
+    if (!book) return;
+    aiOpen = false;
+    let order = Math.max(0, ...book.chapters.map((x) => x.order));
+    for (const c of list) {
+      const ch = clone(c);
+      ch.order = ++order;
+      book.chapters.push(ch);
+      aiDrafts[ch.id] = true;
+    }
+    chId = list[0]?.id ?? chId;
+    selected = null;
+    void loadNames();
+    toasts.ok(`Черновик: «${b.title}»`, `${count(list.length, 'глава', 'главы', 'глав')} на холсте. Посмотри, поправь и прими нужные — непринятые не сохраняются.`);
+  }
+  function keepAi(id: string | null) {
+    const ids = id ? [id] : Object.keys(aiDrafts);
+    for (const x of ids) delete aiDrafts[x];
+    if (ids.length) toasts.ok(ids.length > 1 ? 'Главы приняты' : 'Глава принята', 'Теперь это обычные главы книги — нажми «Сохранить».');
+  }
+  function dropAi(id: string) {
+    if (!book) return;
+    const gone = new Set(book.chapters.find((c) => c.id === id)?.quests.map((q) => q.id) ?? []);
+    book.chapters = book.chapters.filter((c) => c.id !== id);
+    for (const c of book.chapters) for (const q of c.quests) q.deps = q.deps.filter((d) => !gone.has(d));
+    delete aiDrafts[id];
+    if (chId === id) chId = chapters.find((c) => c.id !== id)?.id ?? '';
+    selected = null;
+  }
+
   function show(i: Issue) {
     if (!book || !i.quests.length) return;
     const id = i.quests[0];
@@ -378,14 +434,71 @@
     }
   }
 
+  /** Друг сохранил книгу, а у меня несохранённое: его правка — поверх, моя остаётся; revs — с диска, чтобы
+   *  сохранение не упёрлось в «Файл … изменился после открытия Студии». Где оба меняли одно — выбор (duomerge.ts). */
+  async function duoMerge() {
+    if (!book || !base) return load();
+    busy = 'load';
+    error = '';
+    try {
+      const r = await api.load(slug, book.lang);
+      if (!r.book || !book || !base) {
+        busy = '';
+        return load();
+      }
+      // снимок — после чтения: правки, сделанные, пока читали, тоже мои
+      const snap = $state.snapshot(book) as Book;
+      const held = snap.chapters.filter((c) => isAiDraft(c.id));
+      const mine = { ...snap, chapters: snap.chapters.filter((c) => !isAiDraft(c.id)) };
+      const m = mergeBooks($state.snapshot(base) as Book, mine, r.book, (q) => plain(questName(q, allNames)));
+      const themeWas = { ...themeBase };
+      res = r;
+      base = clone(r.book);
+      book = m.book;
+      book.chapters.push(...held.filter((h) => !book!.chapters.some((c) => c.id === h.id)));
+      themeBase = { ...(r.theme?.values ?? {}) };
+      theme = mergeTheme(themeWas, { ...theme }, themeBase);
+      if (!book.chapters.some((c) => c.id === chId)) chId = [...book.chapters].sort((a, b) => a.order - b.order)[0]?.id ?? '';
+      if (selected && !book.chapters.some((c) => c.quests.some((q) => q.id === selected))) selected = null;
+      if (imageSel !== null && (!chapter || imageSel >= imagesOf(chapter).length)) imageSel = null;
+      const fresh = new Set(m.conflicts.map((c) => c.key));
+      duoConflicts = [...duoConflicts.filter((c) => !fresh.has(c.key)), ...m.conflicts];
+      if (!m.conflicts.length) toasts.ok('Правка друга в книге', 'Твои несохранённые правки на месте — сохрани, когда будешь готов.');
+      void loadNames();
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = '';
+    }
+  }
+
+  function duoPick(list: BookConflict[], keepMine: boolean) {
+    if (!book) return;
+    if (!keepMine) for (const c of list) c.take(book);
+    const done = new Set(list.map((c) => c.key));
+    duoConflicts = duoConflicts.filter((c) => !done.has(c.key));
+  }
+
+  function duoFocus(c: BookConflict) {
+    if (!book) return;
+    const q = /^q:([^/]+)/.exec(c.key)?.[1];
+    const ch = /^ch:([^/]+)/.exec(c.key)?.[1];
+    if (q) {
+      const at = book.chapters.find((x) => x.quests.some((y) => y.id === q));
+      if (!at) return;
+      chId = at.id;
+      selected = q;
+      view = 'quests';
+      void tick().then(() => canvas?.focus(q));
+    } else if (ch && book.chapters.some((x) => x.id === ch)) chId = ch;
+  }
+
   onMount(() => {
     void load(null);
     void loadRegistry(slug).then((d) => d && (reg = new Reg(d)));
-    // Студия вдвоём: правка друга уже в файлах — перечитать; свои несохранённые правки молча не теряем
+    // Студия вдвоём: правка друга уже в файлах — перечитать; при своих несохранённых — слить, свои не теряем
     return onDuoChanged(slug, 'quests', () => {
-      if (busy) return;
-      if (!edits) void load();
-      else toasts.show({ title: 'Друг сохранил книгу', text: 'У тебя есть несохранённые правки. Перечитать — они пропадут.', icon: 'info', ms: 12000, action: { label: 'Перечитать', run: () => void load() } });
+      duoLater = true;
     });
   });
 </script>
@@ -432,6 +545,10 @@
     <div class="note err"><Icon name="alert" size={16} /><span>{error}</span><button class="btn sm ghost fx" onclick={() => load()}>Обновить книгу</button></div>
   {/if}
 
+  {#if duoConflicts.length && tab === 'quests' && book}
+    <DuoConflicts list={duoConflicts} pick={duoPick} onfocus={duoFocus} />
+  {/if}
+
   {#if busy === 'load' && !res}
     <div class="center"><span class="spin"></span>Читаю книгу квестов…</div>
   {:else if tab === 'adv'}
@@ -470,15 +587,25 @@
             <button class="ch fx" class:on={c.id === chId} onclick={() => ((chId = c.id), (selected = null))}>
               <span class="ico"><ItemIcon {slug} id={chapterIcon(c, reg)} size={20} fallback="quest" /></span>
               <span class="nm">{chapterName(c)}</span>
+              {#if isAiDraft(c.id)}<span class="aid">ИИ</span>{/if}
               <em>{c.quests.length}</em>
               {#if m}<i class="dot {m === 'error' ? 'bad' : 'warn'}"></i>{/if}
             </button>
+            {#if isAiDraft(c.id) && c.id === chId}
+              <div class="aibar">
+                <span class="small">Черновик ИИ — в книге его ещё нет</span>
+                <button class="btn sm primary fx" onclick={() => keepAi(c.id)}><Icon name="check" size={13} />Принять главу</button>
+                <button class="btn sm ghost fx" onclick={() => dropAi(c.id)}>Убрать</button>
+              </div>
+            {/if}
           {/each}
         {/each}
+        {#if aiCount > 1}<button class="btn sm ghost fx allai" onclick={() => keepAi(null)}><Icon name="check" size={13} />Принять все черновики ИИ ({aiCount})</button>{/if}
         {#if !ro}
           <div class="acts">
             <button class="btn sm ghost fx" onclick={addChapter}><Icon name="plus" size={14} />Глава</button>
             <button class="btn sm fx gold" onclick={() => (draftOpen = true)}><Icon name="wand" size={14} />Черновик главы по моду</button>
+            <button class="btn sm fx" onclick={() => (aiOpen = true)}><Icon name="sparkles" size={14} />ИИ-агент квестов</button>
           </div>
         {/if}
       </aside>
@@ -638,6 +765,17 @@
   </div>
 {/if}
 
+{#if aiOpen && res && book}
+  <AiDialog
+    {slug}
+    mods={res.mods}
+    pack={{ name: pack.name ?? slug, minecraft: res.minecraft || pack.minecraft || '', loader: res.loader || '' }}
+    caps={textCaps}
+    theme={textThemeOf(slug) ?? ''}
+    onclose={() => (aiOpen = false)}
+    onresult={acceptAi}
+  />
+{/if}
 {#if draftOpen && res}
   <DraftDialog {slug} mods={res.mods} lang={book?.lang ?? 'ru_ru'} onclose={() => (draftOpen = false)} onaccept={acceptDraft} />
 {/if}
@@ -954,5 +1092,30 @@
     display: flex;
     gap: 6px;
     flex: none;
+  }
+  .aid {
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 0.04em;
+    padding: 1px 5px;
+    border-radius: 6px;
+    color: #17130a;
+    background: var(--gold, #e8b64c);
+  }
+  .aibar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+    margin: 2px 4px 8px 30px;
+    padding: 8px;
+    border-radius: 11px;
+    background: var(--fill-2);
+  }
+  .aibar .small {
+    grid-column: 1 / -1;
+    color: var(--ink-3);
+  }
+  .allai {
+    margin: 6px 4px;
   }
 </style>

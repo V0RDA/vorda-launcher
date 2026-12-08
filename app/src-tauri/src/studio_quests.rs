@@ -808,7 +808,8 @@ pub fn icons(
     for chunk in miss.chunks(120) {
         let got = studio_recipes::icons(layout, slug, chunk)?;
         for id in chunk {
-            let url = got.get(id.trim_start_matches('#')).cloned().unwrap_or_default();
+            // тег рецепты отдают под тем же ключом, с решёткой (иконка его предмета)
+            let url = got.get(id).or_else(|| got.get(id.trim_start_matches('#'))).cloned().unwrap_or_default();
             let _ = fs::create_dir_all(&cache);
             let _ = fs::write(cache.join(format!("{}.url", book::fnv(id))), &url);
             if !url.is_empty() {
@@ -938,7 +939,9 @@ fn pack_fingerprint(dir: &Path) -> String {
 /// Папка кэша иконок под текущий набор модов; старые наборы убираются.
 fn icon_cache_dir(_layout: &crate::runtime::Layout, dir: &Path) -> PathBuf {
     let root = dir.join(".vorda/studio-icons");
-    let fp = pack_fingerprint(dir);
+    // в имени — версия рисования иконок «Рецептов» и своя: иначе кэш навсегда помнит старое «иконки нет»
+    // (q2 — теги с решёткой, 08.12)
+    let fp = format!("{}-i{}q2", pack_fingerprint(dir), studio_recipes::ICONS_SCHEMA);
     let here = root.join(&fp);
     if !here.is_dir() {
         if let Ok(rd) = fs::read_dir(&root) {

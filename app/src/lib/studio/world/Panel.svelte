@@ -11,6 +11,7 @@
   import { fullId, loadRecent, plainName, pushRecent, saveRecent } from './items';
   import BuilderCard from './BuilderCard.svelte';
   import Edit3d from './Edit3d.svelte';
+  import { duoRole, duoSaved, onDuoChanged } from '$lib/studio/duo/hook';
   import { newKey, opsCount } from './edits';
   import KitPicker from './KitPicker.svelte';
   import Slot from './Slot.svelte';
@@ -52,9 +53,12 @@
   });
   const issues = $derived(st ? problems(cfg, { supportsStructure: st.supportsStructure, supportsSurface: st.supportsSurface, mc: st.mc }) : []);
 
+  // Студия вдвоём: гость правит спавн, набор и правки, но карту и режим выбирает хозяин (ядро гостю их и не даст)
+  let guest = $state(false);
   async function load() {
     busy = 'load';
     error = '';
+    guest = duoRole(slug) === 'guest';
     try {
       // structuredClone — с обычного объекта: $state-прокси он не клонирует
       const s = await api.get(slug);
@@ -82,6 +86,8 @@
     void slug;
     void load();
   });
+  // друг сохранил «Мир и спавн» — файлы уже записаны, перечитываем
+  $effect(() => onDuoChanged(slug, 'world', () => void load()));
 
   // Превью: мир-шаблон — область вокруг спавна мира; постройка — сама постройка с поворотом
   $effect(() => {
@@ -188,6 +194,7 @@
       cfg = structuredClone(r.config);
       saved = JSON.stringify(cfg);
       parts = r.parts;
+      duoSaved(slug, 'world');
       st = await api.get(slug);
       return true;
     } catch (e) {
@@ -276,6 +283,8 @@
     <p class="muted">Загружаю карту сборки…</p>
   {:else if !st}
     <div class="err" role="alert"><Icon name="alert" size={16} />{error || 'Не удалось открыть «Мир и спавн».'}</div>
+  {:else if picking && guest}
+    <p class="muted">Карту выбирает хозяин сборки — как только он её поставит, она появится здесь.</p>
   {:else if picking}
     <!-- Выбор карты -->
     <header class="hd">
@@ -309,7 +318,7 @@
       <section class="card ai">
         <h4><Icon name="wand" size={16} />Построить с ИИ-строителем</h4>
         <p class="muted small">Строитель собирает сцену — постройку, рельеф и детали. Посмотришь превью и поставишь её в мир.</p>
-        <BuilderCard mc={st.mc} disabled={busy !== '' || !st.supportsStructure} onfile={(f) => pick('ai', f.name, f)} />
+        <BuilderCard mc={st.mc} {slug} pack={pack.name} loader={st.loader} disabled={busy !== '' || !st.supportsStructure} onfile={(f) => pick('ai', f.name, f)} />
         <span class="muted tiny">Готовые сцены — без ожидания:</span>
         <div class="presets">
           {#each PRESETS as p (p.id)}
@@ -397,7 +406,7 @@
       <b class="title">{cfg.source.title}</b>
       {#if isStructure}<span class="muted small mono">{sizeText(cfg.source.size)} · {cfg.source.blocks.toLocaleString('ru-RU')} блоков{parts ? ` · частей: ${parts}` : ''}</span>{/if}
       <span class="grow"></span>
-      <button class="btn sm ghost" onclick={() => (picking = true)}>Сменить карту</button>
+      {#if !guest}<button class="btn sm ghost" onclick={() => (picking = true)}>Сменить карту</button>{/if}
     </header>
 
     <div class="body">
@@ -441,10 +450,12 @@
       </div>
 
       <aside class="side">
+        {#if !guest}
         <div class="seg" role="radiogroup" aria-label="Как отдать карту">
           <button role="radio" aria-checked={cfg.mode === 'template'} class:on={cfg.mode === 'template'} disabled={cfg.source.kind !== 'world'} title={cfg.source.kind !== 'world' ? 'Шаблоном идёт только свой мир' : ''} onclick={() => (cfg.mode = 'template')}>Мир-шаблон</button>
           <button role="radio" aria-checked={cfg.mode === 'structure'} class:on={cfg.mode === 'structure'} disabled={cfg.source.kind === 'world'} onclick={() => (cfg.mode = 'structure')}>Постройка в новом мире</button>
         </div>
+        {/if}
 
         <section class="card">
           <div class="row"><span class="lbl">Точка появления</span><span class="grow"></span><span class="tag">взгляд: {facing(cfg.yaw)}</span></div>

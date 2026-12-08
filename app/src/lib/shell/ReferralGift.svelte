@@ -1,8 +1,8 @@
 <script lang="ts">
   // «Подарок» в верхней панели (07.12, владелец: «человек на него кликает, там есть реферальная ссылка, стать
   // контент-мейкером»). Две вкладки:
-  //  • Друзья — своя ссылка playvorda.ru/r/<код> (копировать, QR), кто пришёл и сколько осталось до засчитывания,
-  //    что уже получено; ввод кода друга, если тебя позвали.
+  //  • Друзья — условия как на сайте (08.12, прежние): другу +29 сразу, тебе 10 % с его пополнений, 3 друга — плащ,
+  //    10 — VORDA+; своя ссылка (копировать, QR), кто пришёл и засчитан; промокод или код друга.
   //  • Контент-мейкер — заявка с каналами, ролики, просмотры, баланс и заявка на выплату (деньгами или вордами).
   // Правила, проверки и деньги — на сайте (site/lib/referrals.mjs, site/lib/creators.mjs). Реквизиты для выплат
   // здесь не спрашиваем и не храним: как перевести деньги, команда обсуждает с автором лично.
@@ -16,7 +16,7 @@
   import { toasts } from '../state/toasts.svelte';
   import { wallet } from '../state/wallet.svelte';
   import { sfx } from '../sound/audio';
-  import { PLATFORM_NAME, descriptionText, earnFor, friendState, hm, progressPct, rubles, videoState, vordsFor } from '../logic/referral';
+  import { PLATFORM_NAME, descriptionText, earnFor, friendState, friendsWord, hm, rubles, videoState, vordsFor } from '../logic/referral';
 
   const RULES_URL = 'https://playvorda.ru/creators';
 
@@ -26,6 +26,9 @@
   let busy = $state(false);
   let qr = $state(false);
 
+  const capeTier = $derived(ref?.tiers.find((t) => t.kind === 'workshop_item') ?? null);
+  const plusTier = $derived(ref?.tiers.find((t) => t.kind === 'vorda_plus_days') ?? null);
+  const monthsWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'месяц' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'месяца' : 'месяцев');
   const loadRef = () => call('referrals_get').then((r) => (ref = r)).catch(() => (ref = null));
   const loadCreator = () => call('creators_get').then((c) => (creator = c)).catch(() => (creator = null));
   void loadRef();
@@ -112,8 +115,12 @@
         <section class="hero">
           <span class="gift"><Icon name="gift" size={26} tone="mono" /></span>
           <div>
-            <b class="disp big">{ref.rules.inviterVords === ref.rules.friendVords ? `По ${ref.rules.inviterVords} вордов тебе и другу` : `${ref.rules.inviterVords} вордов тебе, ${ref.rules.friendVords} — другу`}</b>
-            <p class="muted">Когда друг наиграет {ref.rules.hours} ч за первые {ref.rules.days} дней — хотя бы в {ref.rules.minDays} разных дня. Ворды бонусные: ими можно оплатить часть покупки в Мастерской.</p>
+            {#if ref.share}
+              <b class="disp big">Другу +{ref.share.start}&nbsp;вордов сразу · тебе {ref.share.percent}&nbsp;% с его пополнений {ref.share.months}&nbsp;{monthsWord(ref.share.months)}</b>
+              <p class="muted">До {ref.share.cap} вордов с одного друга. Ворды бонусные: ими можно оплатить часть покупки в Мастерской.</p>
+            {:else}
+              <b class="disp big">Позови друга в VORDA</b>
+            {/if}
           </div>
         </section>
 
@@ -130,26 +137,64 @@
               <small class="muted">Сфотографируй и перешли другу. Ссылка запомнит, что его позвал ты, — даже если он сначала скачает VORDA, а войдёт потом.</small>
             </div>
           {/if}
-          <small class="muted">Или код <button class="codechip mono fx tight" onclick={() => copy(ref!.code, 'Код')}>{ref.code}</button> — друг введёт его здесь же в первые 14 дней.</small>
+          <small class="muted">Или код <button class="codechip mono fx tight" onclick={() => copy(ref!.code, 'Код')}>{ref.code}</button> — друг введёт его в «Подарке» в первые 14 дней.</small>
         </section>
+
+        {#if capeTier || plusTier}
+          <section class="tiers">
+            {#if capeTier}
+              {@const got = Math.min(capeTier.friends, ref.counted)}
+              <div class="tier">
+                <!-- Превью плаща «Знамя у костра» (из прежней вкладки «Промокод» окна вордов, docs/handoff/referral-cape.svelte.txt) -->
+                <div class="cape" class:won={capeTier.reached} aria-hidden="true">
+                  <svg viewBox="0 0 40 56" width="58" height="81">
+                    <rect x="3" y="2" width="34" height="3" rx="1.5" fill="#8a5a36" />
+                    <path d="M6 5h28v40l-14 9-14-9z" fill="#7a1f24" />
+                    <path d="M6 5h28v40l-14 9-14-9z" fill="none" stroke="#ffcf5a" stroke-width="1.6" />
+                    <path d="M9 8h22v35l-11 7-11-7z" fill="#5e161b" />
+                    <path d="M14 36h12M15 38.5l10-3M15 35.5l10 3" stroke="#c98a4b" stroke-width="2" stroke-linecap="round" />
+                    <path class="fl" d="M20 16c3 4 6 7 6 11a6 6 0 0 1-12 0c0-3 2-5 3-7 0 2 1 3 2 3 0-3 0-5 1-7z" fill="#ff7a2e" />
+                    <path class="fl" d="M20 23c2 2 3 4 3 6a3 3 0 0 1-6 0c0-2 1-3 3-6z" fill="#ffd36b" />
+                  </svg>
+                </div>
+                <div class="tt">
+                  <b>Плащ «Знамя у костра»</b>
+                  <small class="muted">{capeTier.reached ? 'Твой — уже в Мастерской' : `За ${friendsWord(capeTier.friends)}, которых засчитали`}</small>
+                  <span class="bar"><i style:width="{(got / capeTier.friends) * 100}%"></i></span>
+                  <small class="mono cnt">{got}/{capeTier.friends}</small>
+                </div>
+              </div>
+            {/if}
+            {#if plusTier}
+              <div class="plus" class:won={plusTier.reached}>
+                <Icon name="crown" size={18} />
+                <span class="grow">{friendsWord(plusTier.friends)} — месяц VORDA+</span>
+                <small class="mono">{plusTier.reached ? 'получено' : `${Math.min(plusTier.friends, ref.counted)}/${plusTier.friends}`}</small>
+              </div>
+            {/if}
+          </section>
+        {/if}
 
         <div class="stats">
           <div><b class="mono">{ref.friends.length}</b><small>пришли</small></div>
           <div><b class="mono">{ref.counted}</b><small>засчитаны</small></div>
-          <div><b class="mono vv"><VordMark size={16} />{ref.earned.vords}</b><small>получено</small></div>
-          {#if ref.earned.share > 0}<div><b class="mono vv"><VordMark size={16} />{ref.earned.share}</b><small>с пополнений</small></div>{/if}
+          {#if ref.share}<div><b class="mono vv"><VordMark size={16} />{ref.share.earned}</b><small>с пополнений</small></div>{/if}
         </div>
+
+        {#if ref.qualifyMinutes}
+          <small class="muted fine">Друг засчитывается, когда наиграет {hm(ref.qualifyMinutes)} и пополнит ворды или пройдёт испытание на сервере VORDA. Если вы играете с одного компьютера или из одной сети, команда посмотрит вручную.</small>
+        {/if}
 
         {#if ref.friends.length}
           <section class="list">
             {#each ref.friends as f, i (f.nick + i)}
-              {@const s = friendState(f)}
+              {@const s = friendState(f, ref.qualifyMinutes)}
               <div class="fr {s.tone}">
                 <span class="ava">{f.nick.slice(0, 1).toUpperCase()}</span>
                 <div class="ft">
                   <span class="fn"><b>{f.nick}</b><span class="st">{s.label}</span></span>
-                  {#if s.tone === 'wait' || s.tone === 'warn'}<span class="bar"><i style:width="{s.pct}%"></i></span>{/if}
-                  <small class="muted">{s.detail}{s.tone === 'wait' && f.until ? ` · до ${date(f.until)}` : ''}</small>
+                  {#if s.pct !== null}<span class="bar"><i style:width="{s.pct}%"></i></span>{/if}
+                  {#if s.detail}<small class="muted">{s.detail}</small>{/if}
                 </div>
               </div>
             {/each}
@@ -158,25 +203,22 @@
           <p class="muted small">Пока никто не пришёл. Скинь ссылку другу, с которым хочешь играть, — VORDA сама поставит вам одну сборку.</p>
         {/if}
 
-        {#if ref.mine?.progress}
-          {@const p = ref.mine.progress}
+        {#if ref.canApply}
+          <!-- 08.12: промокод переехал сюда из окна вордов — один и тот же referral_apply (код друга или автора) -->
           <section class="box">
-            <span class="lbl">Тебя позвал друг</span>
-            <span class="bar"><i style:width="{progressPct(p)}%"></i></span>
-            <small class="muted">Наиграно {hm(p.minutes)} из {hm(p.needMinutes)}, дней с игрой {p.days} из {p.needDays}{#if p.until} — до {date(p.until)}{/if}. Тогда {ref.rules.friendVords} вордов придут вам обоим.</small>
-          </section>
-        {:else if ref.canApply}
-          <section class="box">
-            <span class="lbl">Тебя позвал друг?</span>
+            <span class="lbl"><Icon name="ticket" size={14} />Промокод или код друга</span>
             <div class="link">
-              <input class="input mono grow" placeholder="КОД ДРУГА" aria-label="Код друга" bind:value={code} maxlength="32" onkeydown={(e) => e.key === 'Enter' && applyCode()} />
+              <input class="input mono grow" placeholder="КОД" aria-label="Промокод или код друга" bind:value={code} maxlength="32" onkeydown={(e) => e.key === 'Enter' && applyCode()} />
               <button class="btn fx" disabled={!code.trim() || busy} onclick={applyCode}>Применить</button>
             </div>
             {#if ref.applyUntil}<small class="muted">Можно до {date(ref.applyUntil)}.</small>{/if}
           </section>
+        {:else if ref.applied}
+          <section class="box">
+            <span class="lbl"><Icon name="ticket" size={14} />{ref.applied.kind === 'blogger' ? 'Промокод автора' : 'Код друга'}</span>
+            <small class="muted">Применён: <b class="mono">{ref.applied.code}</b>{ref.applied.label ? ` — ${ref.applied.label}` : ''}</small>
+          </section>
         {/if}
-
-        <small class="muted fine">Друг засчитывается один раз. Если вы играете с одного компьютера или из одной сети, команда посмотрит вручную — это защита от фейковых аккаунтов.</small>
 
         <button class="cr fx" onclick={() => (ui.giftTab = 'creators')}>
           <Icon name="camera" size={22} />
@@ -548,6 +590,19 @@
     background: var(--ac);
     transition: width var(--t-el);
   }
+  .tiers { display: grid; gap: 8px; }
+  .tier { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: var(--r2); background: var(--fill); border: 1px solid var(--line); }
+  .tt { display: grid; gap: 4px; flex: 1; min-width: 0; }
+  .cnt { color: var(--ink-2); }
+  .cape { display: grid; place-items: center; flex: none; padding: 4px 6px; border-radius: 14px; background: rgba(0, 0, 0, 0.25); filter: saturate(0.55) brightness(0.85); }
+  .cape.won { filter: drop-shadow(0 0 12px rgba(255, 150, 60, 0.45)); }
+  .cape svg { animation: sway 4s ease-in-out infinite; transform-origin: 50% 3%; }
+  .cape .fl { transform-box: fill-box; transform-origin: 50% 100%; animation: lick 1.2s ease-in-out infinite; }
+  @keyframes sway { 0%, 100% { transform: rotate(-2deg); } 50% { transform: rotate(2deg); } }
+  @keyframes lick { 50% { transform: scale(0.92, 1.08); } }
+  @media (prefers-reduced-motion: reduce) { .cape svg { animation-duration: 8s; } .cape .fl { animation-duration: 2.4s; } }
+  .plus { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--r2); background: var(--fill); font-size: 13px; color: var(--ink-2); }
+  .plus.won { color: #ffe39a; }
   .fine {
     font-size: 12px;
     line-height: 1.45;

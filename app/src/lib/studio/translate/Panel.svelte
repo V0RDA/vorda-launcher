@@ -6,6 +6,7 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import type { StudioPanelProps } from '../modules';
+  import { duoRole, duoSaved, onDuoChanged } from '$lib/studio/duo/hook';
   import { api } from './api';
   import Editor from './Editor.svelte';
   import { lines, minutesText, num, percent, quotaPlan, runText, segments } from './logic';
@@ -21,6 +22,8 @@
   let source = $state<string | null>(null);
   let busy = $state<'' | 'apply' | 'undo' | 'run'>('');
   let showAll = $state(false);
+  // Студия вдвоём: гость правит строки и может перевести своим лимитом, а ставит в сборку и откатывает — хозяин
+  let guest = $state(false);
   let poll: ReturnType<typeof setInterval> | null = null;
 
   const running = $derived(!!status?.running);
@@ -32,6 +35,7 @@
 
   async function load() {
     error = null;
+    guest = duoRole(slug) === 'guest';
     try {
       report = await api.scan(slug);
     } catch (e) {
@@ -45,6 +49,8 @@
       clearInterval(poll);
       poll = null;
       await load();
+      // итог прогона — другу (пакетами, studio_duo)
+      if (status && (status.ai || status.cache)) duoSaved(slug, 'translate');
       quota = await api.quota().catch(() => quota);
       if (status?.stopped) toasts.ok('Перевод остановлен', status.stopped);
     }
@@ -99,12 +105,15 @@
   }
 
   onMount(() => {
+    // правку друга уже записали в work.json — перечитать
+    const off = onDuoChanged(slug, 'translate', () => void load());
     void load();
     void api.quota().then((q) => (quota = q));
     void api.status(slug).then((s) => {
       status = s;
       if (s.running) watch();
     });
+    return off;
   });
   onDestroy(() => poll && clearInterval(poll));
 </script>
@@ -202,10 +211,11 @@
               <p class="small muted">Файлы модов не меняются: перевод — отдельный ресурспак <b class="mono">vorda_studio_ru</b>{#if report.quests !== 'none'} и файл квестов{/if}. Перед этим — снимок «Машины времени».</p>
             {/if}
             <div class="btns">
-              <button class="btn primary fx" disabled={busy !== '' || running || !newOnes} onclick={apply}>{busy === 'apply' ? 'Ставлю…' : report.applied ? 'Обновить в сборке' : 'Поставить в сборку'}</button>
+              {#if !guest}<button class="btn primary fx" disabled={busy !== '' || running || !newOnes} onclick={apply}>{busy === 'apply' ? 'Ставлю…' : report.applied ? 'Обновить в сборке' : 'Поставить в сборку'}</button>{/if}
               <button class="btn fx" onclick={() => openEditor(null)}><Icon name="list" size={16} />Редактор</button>
-              {#if report.applied}<button class="btn ghost fx" disabled={busy !== ''} onclick={undo}><Icon name="undo" size={16} />{busy === 'undo' ? 'Откатываю…' : 'Вернуть как было'}</button>{/if}
+              {#if report.applied && !guest}<button class="btn ghost fx" disabled={busy !== ''} onclick={undo}><Icon name="undo" size={16} />{busy === 'undo' ? 'Откатываю…' : 'Вернуть как было'}</button>{/if}
             </div>
+            {#if guest}<p class="small muted">Поставить перевод в сборку и откатить может хозяин сборки — твои правки уходят ему сразу.</p>{/if}
           </section>
           <p class="small muted lic">Перевод — для игры в этой сборке. Тексты модов принадлежат их авторам: выпуск сборки не включает этот пак без их разрешения.</p>
         </div>

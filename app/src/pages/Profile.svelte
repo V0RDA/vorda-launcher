@@ -195,7 +195,7 @@
   }
 
   let walletOpen = $state(false);
-  let walletTab = $state<'topup' | 'plus' | 'history' | 'promo'>('topup');
+  let walletTab = $state<'topup' | 'plus' | 'history'>('topup');
   const openWallet = (t: typeof walletTab) => ((walletTab = t), (walletOpen = true));
 
   // Цвет ника VORDA+: ровно палитра сайта (site/lib/badges.mjs, NICK_COLORS) — сайт хранит и отдаёт hex, другие значения отклоняет.

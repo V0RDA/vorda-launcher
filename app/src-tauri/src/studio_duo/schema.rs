@@ -55,6 +55,7 @@ impl Module {
                 "ores" => Some("feature"),
                 "spawns" => Some("entity"),
                 "trades" => Some("id"),
+                "removed" => Some(super::path::SELF_KEY),
                 _ => None,
             },
             // мир: группы правок и предметы набора с ключом `key` (studio_world, 07.12); в старых конфигах ключей нет —
@@ -112,6 +113,26 @@ impl Module {
             (Module::Recipes, "spawns") => ("Появление мобов", &["entity"]),
             (Module::Recipes, "trades") => ("Торговля", &["profession", "id"]),
             (Module::Translate, "lines") => ("Строка", &[]),
+            _ => return None,
+        })
+    }
+
+    /// Значение-слово по-русски, как в панели: «normal» → «Нормальная». Неизвестное — None.
+    pub fn value(self, f: &str, v: &str) -> Option<&'static str> {
+        Some(match (self, f, v) {
+            (Module::World, "difficulty", "peaceful") => "Мирная",
+            (Module::World, "difficulty", "easy") => "Лёгкая",
+            (Module::World, "difficulty", "normal") => "Нормальная",
+            (Module::World, "difficulty", "hard") => "Сложная",
+            (Module::World, "gamemode", "survival") => "Выживание",
+            (Module::World, "gamemode", "creative") => "Творчество",
+            (Module::World, "gamemode", "adventure") => "Приключение",
+            (Module::World, "gamemode", "spectator") => "Наблюдение",
+            (Module::World, "generator", "normal") => "Обычная",
+            (Module::World, "generator", "flat") => "Плоская",
+            (Module::World, "generator", "void") => "Пустота",
+            (Module::World, "mode", "structure") => "Постройка в новом мире",
+            (Module::World, "mode", "template") => "Мир-шаблон",
             _ => return None,
         })
     }

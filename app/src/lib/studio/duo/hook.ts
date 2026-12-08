@@ -41,6 +41,32 @@ export function onDuoChanged(slug: string, m: ModuleId, reload: () => void): () 
   return () => listeners.get(slug)?.delete(l);
 }
 
+const lockKey = (slug: string, m: ModuleId) => `${slug}/${m}`;
+const locks = new Map<string, Promise<unknown>>();
+const revs = new Map<string, number>();
+
+/** Запись файла модуля по очереди: автосохранение панели и правки друга (ядро сливает их в тот же файл) не
+ *  пишут одновременно — иначе запись панели со старой копией затирала правку друга (тест на двух профилях, 08.12).
+ *  Без сессии — просто очередь записей панели. */
+export function duoLock<T>(slug: string, m: ModuleId, job: () => Promise<T>): Promise<T> {
+  const k = lockKey(slug, m);
+  const next = (locks.get(k) ?? Promise.resolve()).then(job, job);
+  locks.set(k, next.catch(() => undefined));
+  return next;
+}
+
+/** Сколько раз правки друга записали модуль на диск. Панель запоминает его, когда перечитывает файл, и перед своей
+ *  записью сверяет: изменился — значит, её копия старая, сначала перечитать (onDuoChanged уже в пути). */
+export function duoRev(slug: string, m: ModuleId): number {
+  return revs.get(lockKey(slug, m)) ?? 0;
+}
+
+/** Для сессии: правки друга записаны (вызывать внутри duoLock, до emitChanged). */
+export function bumpRev(slug: string, m: ModuleId) {
+  const k = lockKey(slug, m);
+  revs.set(k, (revs.get(k) ?? 0) + 1);
+}
+
 export function duoSaved(slug: string, m: ModuleId) {
   void active.get(slug)?.saved(m);
 }

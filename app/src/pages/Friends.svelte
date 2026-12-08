@@ -414,7 +414,6 @@
                   {/each}
                 </div>
               {/if}
-              <div class="sec"><h2>Ещё друзья</h2></div>
               <div class="ghosts">
                 <button class="gcard fx" onclick={() => (addOpen = true)}><span class="gi"><Icon name="userPlus" size={20} /></span><b>Добавить друга</b><span>По нику VORDA или Minecraft</span></button>
                 <button class="gcard fx" onclick={() => ((linkOpen = true), sfx('open'))}><span class="gi"><Icon name="link" size={20} /></span><b>Ссылка-приглашение</b><span>Даже тем, у кого нет VORDA — лаунчер поставится сам</span></button>

@@ -281,6 +281,7 @@ export const shopMock: Handlers = {
     save('wardrobe', { look, owned, skinPlus });
     return { written: 3 };
   },
+  wardrobe_from_game: () => null,
   quests_board: (): Quest[] => [
     // как отдаст сайт по каталогу docs/quests: уровень, сборка, правила мира, совместные, цепочки
     { id: 'q1', kind: 'world', slot: 1, mode: 'light', modeName: 'Лёгкий мир', modeText: 'Вещи остаются после смерти, фантомов нет. Сложность обычная.', title: 'Выплавь железо', text: 'Печь, уголь и железная руда.', progress: 1, goal: 1, reward: 3, tier: 'common', pack: { id: 'vorda-survival', name: 'VORDA Выживание' }, chain: { title: 'Путь в Незер', step: 1, of: 5 }, claimed: !!st.quests.q1 },
@@ -457,31 +458,37 @@ export const shopMock: Handlers = {
     commit();
     return { ok: true };
   },
+  // как прод (site/lib/referrals.mjs view): share, tiers, qualifyMinutes, applied объектом; минуты друга — не больше часа
   referrals_get: () => ({
     code: 'GUEST29',
-    link: 'https://playvorda.ru/r/GUEST29',
+    link: 'https://playvorda.ru/ref/GUEST29',
     counted: 2,
     canApply: !st.referral,
-    applied: st.referral,
+    applied: st.referral ? { code: st.referral, kind: 'friend', status: 'pending', label: null } : null,
     applyUntil: new Date(Date.now() + 9 * D).toISOString(),
     friends: [
-      { nick: 'Pixel_Masha', status: 'qualified', minutes: 180, needMinutes: 180, days: 2, needDays: 2, until: null, review: null },
-      { nick: 'DimaBuilds', status: 'pending', minutes: 112, needMinutes: 180, days: 1, needDays: 2, until: new Date(Date.now() + 4 * D).toISOString(), review: null },
-      { nick: 'Kotletka', status: 'qualified', minutes: 180, needMinutes: 180, days: 3, needDays: 2, until: null, review: null },
-      { nick: 'Brat_Sanya', status: 'review', minutes: 180, needMinutes: 180, days: 2, needDays: 2, until: null, review: 'Тот же компьютер, что у тебя' },
-      { nick: 'Volna', status: 'expired', minutes: 35, needMinutes: 180, days: 1, needDays: 2, until: null, review: null },
+      { nick: 'Pixel_Masha', status: 'qualified', minutes: 60 },
+      { nick: 'DimaBuilds', status: 'pending', minutes: 38 },
+      { nick: 'Kotletka', status: 'qualified', minutes: 60 },
+      { nick: 'Volna', status: 'pending', minutes: 60 },
+      { nick: 'Brat_Sanya', status: 'review', minutes: 60 },
     ],
-    rules: { hours: 3, days: 7, minDays: 2, friendVords: 50, inviterVords: 50 },
-    earned: { vords: 100, share: 12 },
-    mine: st.referral ? { status: 'pending', kind: 'friend', label: null, progress: { minutes: 40, needMinutes: 180, days: 1, needDays: 2, until: new Date(Date.now() + 6 * D).toISOString() } } : null,
+    share: { percent: 10, months: 3, cap: 500, start: 29, earned: 12 },
+    tiers: [
+      { friends: 1, kind: 'friend_share', amount: 10, reached: true },
+      { friends: 3, kind: 'workshop_item', amount: 1, reached: false },
+      { friends: 10, kind: 'vorda_plus_days', amount: 30, reached: false },
+    ],
+    qualifyMinutes: 60,
   }),
   referral_apply: async ({ code }) => {
     await wait(400);
     if (st.referral) return { ok: false, message: 'Код уже применён.' };
     if (code.trim().toUpperCase() !== 'VORDA') return { ok: false, message: 'Такого кода нет. Проверь буквы.' };
     st.referral = 'VORDA';
+    credit(0, 29, 'referral', 'Подарок от друга: старт в VORDA');
     commit();
-    return { ok: true, message: 'Код принят. 50 бонусных вордов придут, когда наиграешь 3 ч за первые 7 дней.' };
+    return { ok: true, message: 'Код принят — +29 бонусных вордов уже на балансе.' };
   },
   creators_get: async () => {
     await wait(250);

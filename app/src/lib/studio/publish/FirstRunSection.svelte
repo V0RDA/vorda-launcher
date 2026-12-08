@@ -5,6 +5,7 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api, fileBase64 } from './api';
+  import { duoSaved } from '../duo/hook';
   import PlayerView from './PlayerView.svelte';
   import type { FirstRun, MenuKind, Overview } from './types';
   import { PRESETS, changedKeys, pagesFromText, pagesToText, shipTitle, validAddress } from './logic';
@@ -58,6 +59,7 @@
     const next: FirstRun = { ...fr, servers: fr.servers.filter((s) => s.address.trim()), book: pages.length ? { title: fr.book?.title ?? '', author: fr.book?.author ?? '', pages } : null };
     try {
       await api.save(slug, { firstRun: next });
+      duoSaved(slug, 'publish');
       toasts.ok('Первое впечатление сохранено', 'Попадёт в следующий выпуск');
       onchange();
     } catch (e) {

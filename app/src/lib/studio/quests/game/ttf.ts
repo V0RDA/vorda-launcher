@@ -65,8 +65,11 @@ export function hasCyrillic(cm: Set<number> | null): boolean {
   return cm.has(0x401) && cm.has(0x451);
 }
 
-/** Где у TTF-глифа строка шрифта относительно верха строки текста, точки GUI (сверено с игрой 1.20.1) */
-export const TTF_BASELINE = 7;
+/**
+ * Где TTF-глиф встаёт по высоте (замерено в игре 1.20.1 на Comic Sans 9 и 11 и Segoe Print 11, точность ±1 px):
+ * строка шрифта = верх строки текста + подъём шрифта (в точках GUI) − 3, а shift по Y сдвигает вниз вдвое.
+ */
+export const ttfBaseline = (ascentGui: number, shiftY: number) => ascentGui - 3 + 2 * shiftY;
 let ttfSeq = 0;
 const EMPTY: Tex = { w: 1, h: 1, px: new Uint8Array(4) };
 
@@ -107,6 +110,6 @@ export async function ttfFont(bytes: Uint8Array<ArrayBuffer>, p: Provider): Prom
     gg.fillStyle = '#fff';
     gg.fillText(ch, 1 + left, 1 + asc);
     const d = gg.getImageData(0, 0, w, h);
-    return { tex: { w, h, px: d.data }, x: 0, y: 0, w, h, scale: 1 / over, up: TTF_BASELINE - (1 + asc) / over + sy, adv, dx: sx - (1 + left) / over };
+    return { tex: { w, h, px: d.data }, x: 0, y: 0, w, h, scale: 1 / over, up: ttfBaseline(asc / over, sy) - (1 + asc) / over, adv, dx: 2 * sx - (1 + left) / over };
   });
 }

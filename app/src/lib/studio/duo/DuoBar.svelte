@@ -86,7 +86,7 @@
         {/if}
       </span>
 
-      {#if s && live && s.path}
+      {#if s && live && s.path && others.length}
         <span class="path" class:relay={s.path === 'relay'} title={PATH_HINT[s.path]}>
           <i></i>{PATH[s.path]}
         </span>

@@ -173,7 +173,7 @@
           <div class="grow">
             <b>{itemName(t.item.id)}</b>
             <small class="mono">{t.item.id}{missing(t.item.id) ? ` · мода «${ns(t.item.id)}» нет` : ''}{t.item.nbt ? ' · с NBT' : ''}{t.more ? ` · и ещё ${t.more} (их Студия не меняет)` : ''}</small>
-            <label class="chk"><input type="checkbox" disabled={readOnly} bind:checked={t.consume} /> забрать предметы у игрока</label>
+            <label class="chk"><input type="checkbox" disabled={readOnly} checked={!!t.consume} onchange={(e) => (t.consume = e.currentTarget.checked)} /> забрать предметы у игрока</label>
           </div>
           <input class="input num mono" type="number" min="1" disabled={readOnly} bind:value={t.count} title="Сколько" />
         {:else if t.known === false}
@@ -207,7 +207,7 @@
             {#if t.type === 'location'}
               <div class="xyz"><span class="small muted">угол</span>{#each [0, 1, 2] as n (n)}<input class="input xs mono" type="number" disabled={readOnly} value={t.pos?.[n] ?? 0} oninput={(ev) => coord(t, 'pos', n, +ev.currentTarget.value)} title={'XYZ'[n]} />{/each}</div>
               <div class="xyz"><span class="small muted">размер</span>{#each [0, 1, 2] as n (n)}<input class="input xs mono" type="number" min="1" disabled={readOnly} value={t.size?.[n] ?? 1} oninput={(ev) => coord(t, 'size', n, +ev.currentTarget.value)} title={['ширина', 'высота', 'глубина'][n]} />{/each}</div>
-              <label class="chk"><input type="checkbox" disabled={readOnly} bind:checked={t.ignoreDim} /> в любом измерении</label>
+              <label class="chk"><input type="checkbox" disabled={readOnly} checked={!!t.ignoreDim} onchange={(e) => (t.ignoreDim = e.currentTarget.checked)} /> в любом измерении</label>
             {/if}
           </div>
           {#if t.type === 'kill' || t.type === 'xp'}

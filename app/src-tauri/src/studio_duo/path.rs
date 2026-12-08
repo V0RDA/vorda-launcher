@@ -90,8 +90,15 @@ pub fn prop(name: &str) -> Step {
     }
 }
 
-/// Ключ элемента списка: строка или число в ключевом поле.
+/// Ключевое поле «сам элемент»: список строк — множество (убранные рецепты). Каждая строка правится отдельно,
+/// и двое, убравшие разные рецепты, не спорят за весь список (тест на двух профилях, 08.12).
+pub const SELF_KEY: &str = ".";
+
+/// Ключ элемента списка: строка или число в ключевом поле (или сама строка — для SELF_KEY).
 pub fn key_of(v: &Value, field: &str) -> Option<String> {
+    if field == SELF_KEY {
+        return v.as_str().filter(|s| key_ok(s)).map(str::to_string);
+    }
     match v.get(field)? {
         Value::String(s) if key_ok(s) => Some(s.clone()),
         Value::Number(n) => Some(n.to_string()),
@@ -188,6 +195,9 @@ pub fn put(doc: &mut Value, p: &[Step], val: Option<Value>, key: KeyFn) -> Resul
 /// Ключ элемента = ключ в пути. Нет поля — ставим; другое значение — отказ: иначе `add recipes[a]` с `name: "b"`
 /// дал бы два рецепта с одним именем (замечание сессии рецептов).
 fn ensure_key(v: &mut Value, kf: &str, k: &str, at: &str) -> Result<(), String> {
+    if kf == SELF_KEY {
+        return if v.as_str() == Some(k) { Ok(()) } else { Err(format!("Значение не совпадает с местом правки «{at}».")) };
+    }
     if let Some(have) = key_of(v, kf) {
         return if have == k { Ok(()) } else { Err(format!("Ключ «{have}» не совпадает с местом правки «{at}».")) };
     }

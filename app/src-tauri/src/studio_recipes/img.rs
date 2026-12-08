@@ -23,6 +23,21 @@ impl Img {
         }
         self
     }
+    /// HD-текстура → не больше `max` по стороне (целым шагом, без размытия: пиксели остаются пикселями).
+    pub fn shrink(self, max: u32) -> Img {
+        if self.w <= max && self.h <= max || self.w == 0 || self.h == 0 {
+            return self;
+        }
+        let k = self.w.max(self.h).div_ceil(max);
+        let (w, h) = ((self.w / k).max(1), (self.h / k).max(1));
+        let mut px = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                px.extend_from_slice(&self.get(x * k, y * k));
+            }
+        }
+        Img { w, h, px }
+    }
 }
 
 const MAX_SIDE: u32 = 1024;

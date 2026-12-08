@@ -5,9 +5,26 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { wallet } from '$lib/state/wallet.svelte';
-  import { builder, BuilderError, limitsText, plusHint, reasonText, resetText, running, sceneFile, stageText, type BuilderStatus, type Scene } from './builder';
+  import { builder, BuilderError, limitsText, plusHint, qualityText, reasonText, resetText, running, sceneFile, stageText, type BuilderStatus, type Scene } from './builder';
+  import { api } from './api';
+  import { buildPalette, type Palette } from './palette';
 
-  let { mc, disabled, onfile }: { mc: string; disabled: boolean; onfile: (f: File) => Promise<void> } = $props();
+  let { mc, slug, pack, loader, disabled, onfile }: { mc: string; slug: string; pack: string; loader: string; disabled: boolean; onfile: (f: File) => Promise<void> } = $props();
+
+  // Палитра сборки (ИИ-строитель v2): блоки модов, чтобы сцена строилась и из них. Собираем один раз на сборку —
+  // по виду блоков из игры и модов на этом ПК; не вышло (игра не скачана, модов нет) — строим из ванили.
+  const palettes = new Map<string, Promise<Palette | null>>();
+  function paletteOf(): Promise<Palette | null> {
+    let p = palettes.get(slug);
+    if (!p) {
+      p = api
+        .blocks(slug)
+        .then((b) => buildPalette(b, pack, loader, (ids) => api.look(slug, ids)))
+        .catch(() => null);
+      palettes.set(slug, p);
+    }
+    return p;
+  }
 
   let st = $state<BuilderStatus | 'login' | null | undefined>(undefined);
   let scene = $state<Scene | null>(null);
@@ -72,7 +89,14 @@
     sending = true;
     err = '';
     try {
-      scene = await builder.start(prompt.trim(), mc, reqId);
+      const palette = await paletteOf();
+      try {
+        scene = await builder.start(prompt.trim(), mc, reqId, palette);
+      } catch (e) {
+        // сайт не принял палитру (старый формат, лишний блок) — та же сцена из ванили, лимит не списан
+        if (!(e instanceof BuilderError && (e.code === 'palette_invalid' || e.status === 413)) || !palette) throw e;
+        scene = await builder.start(prompt.trim(), mc, reqId, null);
+      }
       reqId = '';
       poll();
       void refresh();
@@ -89,8 +113,8 @@
       } else if (e.code === 'plus_required') {
         void refresh();
       } else {
-        err = e.message + (e.resetsAt && !/\d/.test(e.message) ? ` Следующая — ${resetText(e.resetsAt)}.` : '');
-        if (e.status === 429 || e.status === 503) void refresh();
+        err = e.message + (e.resetsAt && !/\d/.test(e.message) ? ` ${e.code === 'account_new' ? 'Откроется' : 'Следующая'} — ${resetText(e.resetsAt)}.` : '');
+        if (e.status === 403 || e.status === 429 || e.status === 503) void refresh();
       }
     } finally {
       sending = false;
@@ -169,6 +193,7 @@
   <div class="done">
     {#if scene.preview}<img src={scene.preview.url} alt="Превью сцены «{scene.title ?? ''}»" onerror={previewFailed} />{/if}
     <div class="row"><b>{scene.title ?? 'Сцена готова'}</b>{#if scene.file}<span class="muted small mono">{size(scene.file.size)}</span>{/if}</div>
+    {#if qualityText(scene.file?.quality)}<span class="muted tiny">{qualityText(scene.file?.quality)}</span>{/if}
     {#if scene.file?.needsMods.length}<span class="muted tiny">Блоки модов: {scene.file.needsMods.join(', ')} — без них игра поставит воздух. Студия подскажет после выбора.</span>{/if}
     <div class="row">
       <button class="btn primary sm" disabled={disabled || placing} onclick={() => place(scene!)}><Icon name="map" size={14} />{placing ? 'Скачиваю…' : 'Поставить в мир'}</button>

@@ -21,6 +21,8 @@ import {
   unifyRule,
   upsertRecipe,
   newRecipe,
+  rebase,
+  silhouette,
   plural,
   freq,
   pct,
@@ -202,5 +204,51 @@ describe('недавние предметы', () => {
   });
   it('битое хранилище — пустой список', () => {
     expect(recentItems('a', { getItem: () => '{oops', setItem: () => {} })).toEqual([]);
+  });
+});
+
+describe('Студия вдвоём: слияние черновика', () => {
+  const r = (name: string, count = 1) => ({ ...newRecipe(), name, result: 'minecraft:stick', count });
+  it('правки разных элементов и полей не теряются', () => {
+    const base = { ...emptySpec(), recipes: [r('a'), r('b')], removed: ['x:1'] };
+    const mine = { ...base, recipes: [r('a', 5), r('b'), r('mine')] };
+    const theirs = { ...base, recipes: [r('a'), r('b', 7), r('their')], target: 'kubejs' as const };
+    const m = rebase(base, mine, theirs);
+    expect(m.recipes.map((x) => [x.name, x.count])).toEqual([['a', 5], ['b', 7], ['their', 1], ['mine', 1]]);
+    expect(m.target).toBe('kubejs');
+    expect(m.removed).toEqual(['x:1']);
+  });
+  it('удаления: моё и друга; оба правили — моё', () => {
+    const base = { ...emptySpec(), recipes: [r('a'), r('b'), r('c')] };
+    const mine = { ...base, recipes: [r('b', 2), r('c', 3)] }; // убрал a
+    const theirs = { ...base, recipes: [r('a'), r('c', 9)] }; // убрал b, правил c
+    expect(rebase(base, mine, theirs).recipes.map((x) => [x.name, x.count])).toEqual([['c', 3], ['b', 2]]);
+  });
+  it('список без ключей — моё целиком; removed — множество', () => {
+    const base = { ...emptySpec(), removed: ['x:1'] };
+    // друг вернул x:1, я убрал x:2 — оба действия остаются (тест на двух профилях, 08.12)
+    const m = rebase(base, { ...base, removed: ['x:1', 'x:2'] }, { ...base, removed: [] });
+    expect(m.removed).toEqual(['x:2']);
+    expect(rebase(base, { ...base, removed: ['x:1', 'x:2'] }, { ...base, removed: ['x:1', 'x:3'] }).removed).toEqual(['x:1', 'x:3', 'x:2']);
+    expect(rebase(base, { ...base, removed: [] }, { ...base, removed: ['x:1', 'x:3'] }).removed).toEqual(['x:3']);
+    const t = { id: null, profession: 'minecraft:farmer', level: 1, wants: 'a:b', wantsCount: 1, gives: 'a:c', givesCount: 1, maxUses: 1, remove: false };
+    expect(rebase(base, { ...base, trades: [t] }, { ...base, trades: [{ ...t, level: 2 }] }).trades).toEqual([t]);
+    expect(rebase(base, base, { ...base, removed: ['y:1'] }).removed).toEqual(['y:1']);
+  });
+});
+
+describe('заглушка иконки по виду предмета', () => {
+  it('Ice and Fire и обычные моды', () => {
+    expect(silhouette('iceandfire:dragonsteel_fire_pickaxe')).toBe('pickaxe');
+    expect(silhouette('iceandfire:dragonsteel_ice_shovel')).toBe('wrench');
+    expect(silhouette('iceandfire:dragonsteel_lightning_hoe')).toBe('wrench');
+    expect(silhouette('iceandfire:dragonsteel_fire_leggings')).toBe('shield');
+    expect(silhouette('iceandfire:spawn_egg_fire_dragon')).toBe('pet');
+    expect(silhouette('iceandfire:fire_dragon_heart')).toBe('heart');
+    expect(silhouette('iceandfire:summoning_crystal_fire')).toBe('sparkles');
+    expect(silhouette('iceandfire:dragon_bone_block_stairs')).toBe('cube');
+    expect(silhouette('iceandfire:dragonbone_hanging_sign')).toBe('flag');
+    expect(silhouette('minecraft:bread')).toBe('');
+    expect(silhouette('minecraft:waxe')).toBe('');
   });
 });

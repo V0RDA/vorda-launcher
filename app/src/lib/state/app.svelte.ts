@@ -13,6 +13,7 @@ import { isOwnLaunch } from '../logic/launches';
 import { gameOutcome } from '../logic/gameOutcome';
 import { friendsHub } from '../friends/hub.svelte';
 import { publishMySkin } from '../friends/mySkin';
+import { pullGameLook } from '../workshop/gameLook';
 
 const BOOST_ASKED = 'vorda.boost.asked';
 function boostAsked(slug: string): boolean {
@@ -89,6 +90,9 @@ class AppState {
     this.lastNick = last;
     on('install-progress', (p) => this.#onInstall(p));
     on('game-state', (g) => this.#onGame(g));
+    // 08.12: надетое в игре (мод пишет vorda-wardrobe.json) — в Мастерскую: при выходе из игры и при старте лаунчера
+    on('game-state', (g) => { if (g.state === 'idle' || g.state === 'crashed') void pullGameLook(); });
+    void pullGameLook();
     // Облачные миры VORDA+ (lib/cloud): автосохранение после игры — только в сборке с VITE_VORDA_CLOUD=1
     if (CLOUD_ON) void import('../cloud/cloud.svelte').then((m) => m.cloud.start());
     on('invite', (i) => void this.#onInvite(i));

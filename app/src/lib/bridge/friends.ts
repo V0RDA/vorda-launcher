@@ -15,11 +15,22 @@ export function friendItems(r: { status?: number; data: unknown } | null): Recor
   const list = Array.isArray(d) ? d : Array.isArray(d?.items) ? d.items : Array.isArray(d?.friends) ? d.friends : [];
   return list.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
 }
+/** Служебный экран лаунчера из presence_set (library, catalog, settings…), кроме «playing». */
+const isScreen = (a: unknown) => typeof a === 'string' && a !== 'playing' && /^[a-z_:-]+$/.test(a.trim());
+const SCREEN_RU: Record<string, string> = { home: 'На главной', settings: 'В настройках', packs: 'Выбирает сборку', catalog: 'Выбирает сборку', library: 'В библиотеке', friends: 'В друзьях', workshop: 'В Мастерской', wardrobe: 'В Мастерской', profile: 'В профиле', create: 'Создаёт мод в Genesis', worlds: 'Смотрит миры', servers: 'Смотрит серверы VORDA', server: 'На сервере 24/7', myserver: 'На сервере 24/7', instance: 'Настраивает сборку', museum: 'В Музее', discover: 'Ищет, во что поиграть', configurator: 'Собирает сборку', party: 'Ищет пати', studio: 'В Студии' };
+/** 08.12: чем занят друг — по-русски для всех экранов (сайт отдаёт как прислал лаунчер: «library», «playing»…). */
+export function activityLabel(a: unknown): string | null {
+  if (typeof a !== 'string' || !a.trim() || a.trim() === 'playing') return null;
+  const t = a.trim();
+  return isScreen(t) ? (SCREEN_RU[t.split(/[:_-]/)[0]] ?? 'В лаунчере') : t;
+}
 /** В сети / играет: сайт даёт activity+activityAt (в игре) и lastSeen (последний запрос лаунчера); presence — если отдаст сам. */
 export function presenceOf(f: Record<string, unknown>, now = Date.now()): Presence {
   if (['online', 'playing', 'away', 'offline'].includes(String(f.presence))) return f.presence as Presence;
   const act = ts(f.activityAt as string), seen = ts(f.lastSeen as string);
-  if (f.activity && act && now - act < 5 * 60_000) return 'playing';
+  // экран лаунчера (library, catalog…) — друг в сети, а не в игре; «playing» и «Играет в X» — в игре
+  const screen = isScreen(f.activity);
+  if (f.activity && act && now - act < 5 * 60_000) return screen ? 'online' : 'playing';
   if (seen && now - seen < 3 * 60_000) return 'online';
   return 'offline';
 }

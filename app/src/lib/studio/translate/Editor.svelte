@@ -3,6 +3,7 @@
   // не проверено / ошибки кодов», правка с живой проверкой кодов, отметка «проверено», «Перевести снова».
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
+  import { duoRole, duoSaved, onDuoChanged } from '$lib/studio/duo/hook';
   import { api } from './api';
   import { codesProblem, FILTERS, num, ORIGIN, pieces } from './logic';
   import type { Report, Row, RowFilter, RowPage } from './types';
@@ -70,6 +71,9 @@
     return () => timer && clearTimeout(timer);
   });
 
+  // Студия вдвоём: правка друга записана — перечитать строки (свои черновики в полях остаются)
+  $effect(() => onDuoChanged(slug, 'translate', () => void load()));
+
   // перевод закончился — показываем свежие строки
   let wasRunning = false;
   $effect(() => {
@@ -96,6 +100,7 @@
       const got = fresh.rows.find((x) => x.id === r.id);
       rows = rows.map((x) => (x.id === r.id ? (got ?? { ...x, ru: d, origin: 'manual', problem: codesProblem(x.en, d, x.kind) }) : x));
       delete drafts[r.id];
+      duoSaved(slug, 'translate');
     } catch (e) {
       toasts.error('Правка не сохранилась', e instanceof Error ? e.message : String(e));
     }
@@ -103,7 +108,10 @@
 
   async function review(r: Row, ok: boolean) {
     rows = rows.map((x) => (x.id === r.id ? { ...x, ok } : x));
-    await api.edit(slug, [{ id: r.id, ru: null, ok }]).catch(() => (rows = rows.map((x) => (x.id === r.id ? { ...x, ok: !ok } : x))));
+    await api
+      .edit(slug, [{ id: r.id, ru: null, ok }])
+      .then(() => duoSaved(slug, 'translate'))
+      .catch(() => (rows = rows.map((x) => (x.id === r.id ? { ...x, ok: !ok } : x))));
   }
 
   function keydown(e: KeyboardEvent, r: Row) {
@@ -199,7 +207,7 @@
         <button class="btn fx" disabled={running || !pickedIds.length} onclick={() => onrun(pickedIds, true)}>
           <Icon name="translate" size={15} />{pickedIds.length ? `Перевести выбранные (${pickedIds.length})` : 'Перевести выбранные'}
         </button>
-        <button class="btn primary fx" disabled={running} onclick={onapply}>Поставить в сборку</button>
+        {#if duoRole(slug) !== 'guest'}<button class="btn primary fx" disabled={running} onclick={onapply}>Поставить в сборку</button>{/if}
       </div>
     </footer>
   </section>

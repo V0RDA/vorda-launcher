@@ -855,7 +855,8 @@ fn query_with(layout: &Layout, slug: &str, q: &Query, live: bool) -> Res<Page> {
 // ---------------------------------------------------------------------------------------------
 
 const ICONS: &str = ".vorda/studio-icons.json";
-const ICONS_SCHEMA: u32 = 2;
+/// Версия способа рисовать иконки: меняется — кэш (и «иконки нет») пересчитывается. Квесты добавляют её к своему кэшу.
+pub const ICONS_SCHEMA: u32 = 3;
 /// Сколько иконок за один вызов (интерфейс шлёт видимые первыми).
 const ICONS_PER_CALL: usize = 400;
 

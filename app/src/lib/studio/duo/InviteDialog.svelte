@@ -4,6 +4,7 @@
   import Avatar from '$lib/components/Avatar.svelte';
   import Icon from '$lib/icons/Icon.svelte';
   import { call, type Friend } from '$lib/bridge';
+  import { activityText } from '$lib/friends/list';
   import { MAX_GUESTS, type DuoSession } from './session.svelte';
 
   let { s, onpick, onclose }: { s: DuoSession | null; onpick: (f: Friend) => void; onclose: () => void } = $props();
@@ -26,7 +27,8 @@
       .filter((f) => !q.trim() || f.nick.toLowerCase().includes(q.trim().toLowerCase()))
       .sort((a, b) => RANK[a.presence] - RANK[b.presence] || a.nick.localeCompare(b.nick)),
   );
-  const presence = (f: Friend) => (f.presence === 'offline' ? 'не в сети — увидит, когда зайдёт' : f.presence === 'playing' ? (f.activity ?? 'в игре') : f.presence === 'away' ? 'отошёл' : 'в сети');
+  // занятие по-русски, как в «Друзьях» (сайт отдаёт служебное «discover», «library»… — тест 08.12)
+  const presence = (f: Friend) => (f.presence === 'offline' ? 'не в сети — увидит, когда зайдёт' : activityText(f));
 </script>
 
 <Sheet title="Позвать в Студию" onclose={onclose} width={420}>

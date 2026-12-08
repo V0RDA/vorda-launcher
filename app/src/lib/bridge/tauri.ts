@@ -9,7 +9,7 @@ import { listen } from '@tauri-apps/api/event';
 import type { BridgeImpl } from './index';
 import type * as T from './types';
 import { shopTauri } from './shop-tauri';
-import { asksOf, cardsOf, feedOf, friendItems, friendProfileOf, wallCommentOf, wallOf, invitesOf, lobbyOf, lobbyRoomOf, mineOf, presenceOf, reactionsOf } from './friends';
+import { asksOf, cardsOf, feedOf, friendItems, friendProfileOf, wallCommentOf, wallOf, invitesOf, lobbyOf, lobbyRoomOf, mineOf, presenceOf, activityLabel, reactionsOf } from './friends';
 // 04.12: слушатели «Попросить приглашение» — их кормит опрос GET invites (подписка 'invite')
 const askListeners = new Set<(a: T.InviteAsk) => void>();
 const seenAsks = new Set<string>();
@@ -1134,7 +1134,7 @@ const h: H = {
         // свой аватар — только картинка с сайта по хешу (site/lib/avatars.mjs)
         avatarUrl: typeof f.avatarUrl === 'string' && /^\/api\/avatars\/[0-9a-f]{32}\.png$/.test(f.avatarUrl) ? 'https://playvorda.ru' + f.avatarUrl : null,
         presence,
-        activity: (f.activity ?? null) as string | null,
+        activity: activityLabel(f.activity),
         packId: pack,
         joinable: !!(f.joinable ?? (presence === 'playing' && f.server)),
         lastSeen: ts(f.lastSeen as string | null),

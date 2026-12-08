@@ -53,7 +53,7 @@
   {/if}
   {#if r?.error}<div class="err small">{r.error}</div>{/if}
 
-  {#if targets}
+  {#if targets && !c.guest}
     <div class="where">
       <span class="lbl">Куда записать</span>
       {#each ['kubejs', 'global', 'worlds'] as const as t (t)}
@@ -87,16 +87,20 @@
   {/if}
 
   <div class="acts">
-    <button class="btn primary big" disabled={!dirty || !!r?.error || busy !== '' || c.saving} onclick={onapply}>
-      {#if busy === 'apply'}<Icon name="loader" size={16} />Записываю…{:else}<Icon name="check" size={16} />Применить{/if}
-    </button>
-    {#if dirty && c.o}
-      <button class="btn sm ghost" disabled={busy !== ''} onclick={() => c.set(structuredClone($state.snapshot(c.o?.applied ?? emptySpec())))}>Отменить несохранённое</button>
+    {#if c.guest}
+      <p class="small muted">Правишь вместе с хозяином сборки: твои правки сразу уходят ему. Куда записать и «Применить» в игре решает он.</p>
+    {:else}
+      <button class="btn primary big" disabled={!dirty || !!r?.error || busy !== '' || c.saving} onclick={onapply}>
+        {#if busy === 'apply'}<Icon name="loader" size={16} />Записываю…{:else}<Icon name="check" size={16} />Применить{/if}
+      </button>
+      {#if dirty && c.o}
+        <button class="btn sm ghost" disabled={busy !== ''} onclick={() => c.set(structuredClone($state.snapshot(c.o?.applied ?? emptySpec())))}>Отменить несохранённое</button>
+      {/if}
+      {#if c.o?.canUndo}
+        <button class="btn sm ghost" disabled={busy !== ''} onclick={onundo}><Icon name="undo" size={13} />Откатить применённое{c.o.appliedAt ? ` (${when(c.o.appliedAt)})` : ''}</button>
+      {/if}
+      <small class="muted">Перед записью — снимок в «Машине времени». Пишем только внутрь сборки, свои файлы помечены <code>vorda_studio</code>.</small>
     {/if}
-    {#if c.o?.canUndo}
-      <button class="btn sm ghost" disabled={busy !== ''} onclick={onundo}><Icon name="undo" size={13} />Откатить применённое{c.o.appliedAt ? ` (${when(c.o.appliedAt)})` : ''}</button>
-    {/if}
-    <small class="muted">Перед записью — снимок в «Машине времени». Пишем только внутрь сборки, свои файлы помечены <code>vorda_studio</code>.</small>
   </div>
 </aside>
 

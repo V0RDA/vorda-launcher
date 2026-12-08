@@ -251,6 +251,137 @@ pub fn write_to_pack(profile: &Path, dir: &Path) -> Res<bool> {
     Ok(true)
 }
 
+/// Папки сборок с установленным Nexus (настоящие папки, не ссылки).
+pub fn nexus_packs(layout: &Layout) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(layout.root.join("instances")) else { return Vec::new() };
+    entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|dir| util::real_dir(dir) && crate::link::nexus::status(dir, "", None).installed)
+        .collect()
+}
+
+/// Файл образа из игры: свой PNG скина в нём до 90 КБ, с запасом.
+const GAME_FILE_LIMIT: u64 = 256 * 1024;
+/// Верхние поля файла мода (`NexusWardrobe.Look`), которые меняет Мастерская в игре; остальное — в `extended`.
+const GAME_FIELDS: &[&str] = &["skin", "hat", "cape", "emote", "model", "aura"];
+/// Слоты `extended`, которые мод принимает (`AppearanceNet.SLOTS`).
+const GAME_SLOTS: &[&str] = &["skin", "hat", "hair", "face", "ears", "body", "wings", "pet", "aura", "cape", "emote", "dance"];
+
+/// Id по контракту мода: `[A-Za-z0-9_-]{1,64}`.
+fn mod_id(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Что лаунчер положил в сборку последним (то же, что пишет `write_to_pack`); образа нет — `Null`.
+fn written_form(state: &Value) -> Value {
+    let src = if state["applied"].is_object() { &state["applied"] } else { state };
+    match validate(&src["wardrobe"], &src["owned"]) {
+        Ok((mut w, _)) => {
+            without_skin_plus(&mut w);
+            w
+        }
+        Err(_) => Value::Null,
+    }
+}
+
+/// Что игрок поменял в игре: поля файла сборки, которые не совпадают с записанным лаунчером.
+/// `(true, слот, id)` — из `extended`, `(false, поле, id)` — верхнее поле. Чужие ключи и неверные id не берём.
+fn game_changes(file: &Value, written: &Value) -> Vec<(bool, &'static str, String)> {
+    let mut out = Vec::new();
+    if file["version"] != 1 {
+        return out;
+    }
+    for &k in GAME_FIELDS {
+        if let Some(v) = file[k].as_str() {
+            let ok = if k == "model" { v == "default" || v == "slim" } else { mod_id(v) };
+            if ok && written[k].as_str() != Some(v) {
+                out.push((false, k, v.to_string()));
+            }
+        }
+    }
+    for &k in GAME_SLOTS {
+        if let Some(v) = file["extended"][k].as_str() {
+            if mod_id(v) && written["extended"][k].as_str() != Some(v) {
+                out.push((true, k, v.to_string()));
+            }
+        }
+    }
+    out
+}
+
+fn put_changes(wardrobe: &mut Value, changes: &[(bool, &'static str, String)]) {
+    if !wardrobe.is_object() {
+        *wardrobe = json!({"version": 1});
+    }
+    for (ext, key, id) in changes {
+        if *ext {
+            if !wardrobe["extended"].is_object() {
+                wardrobe["extended"] = json!({});
+            }
+            wardrobe["extended"][*key] = json!(id);
+        } else {
+            wardrobe[*key] = json!(id);
+        }
+    }
+}
+
+/// Обратная синхронизация (08.12): мод сам пишет `config/vorda-wardrobe.json`, когда игрок надевает вещь в игре,
+/// а лаунчер раньше только писал и при следующем запуске затирал надетое. Здесь — из сборок `dirs` в сохранённый
+/// образ, если файл сборки новее выбора в лаунчере (побеждает последнее изменение). Берутся только поля, которые
+/// отличаются от записанного лаунчером: проверенное сайтом «снято» (`applied`) не перетирает выбор игрока.
+/// Возвращает новое время образа (мс), если что-то перенесено.
+pub fn read_back(profile: &Path, dirs: &[std::path::PathBuf]) -> Res<Option<u64>> {
+    let path = profile.join(STATE);
+    let mut state = util::read_json::<Value>(&path, 256 * 1024)?.unwrap_or_else(|| json!({}));
+    let written = written_form(&state);
+    let chosen_at = state["at"].as_str().and_then(util::ms_from_iso).unwrap_or(0);
+    let mut best: Option<(u64, Vec<(bool, &'static str, String)>)> = None;
+    for dir in dirs {
+        let file = dir.join("config").join(WARDROBE_FILE);
+        if !util::real_dir(dir) || !util::real_file(&file) {
+            continue;
+        }
+        let at = std::fs::metadata(&file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64);
+        // выбор в лаунчере новее — он и поедет в игру при следующем запуске
+        if at <= chosen_at {
+            continue;
+        }
+        let Ok(Some(value)) = util::read_json::<Value>(&file, GAME_FILE_LIMIT) else { continue };
+        let changes = game_changes(&value, &written);
+        if !changes.is_empty() && best.as_ref().is_none_or(|(t, _)| at > *t) {
+            best = Some((at, changes));
+        }
+    }
+    let Some((at, changes)) = best else { return Ok(None) };
+    put_changes(&mut state["wardrobe"], &changes);
+    if state["applied"]["wardrobe"].is_object() {
+        put_changes(&mut state["applied"]["wardrobe"], &changes);
+    }
+    if !state["owned"].is_object() {
+        state["owned"] = json!({"version": 1, "moves": []});
+    }
+    state["at"] = json!(util::iso_from_ms(at));
+    state["fromGame"] = json!(true);
+    std::fs::create_dir_all(profile).map_err(|e| e.to_string())?;
+    util::write_json(&path, &state)?;
+    Ok(Some(at))
+}
+
+/// Образ, надетый в игре и ещё не перебитый выбором в лаунчере: `{wardrobe, at}` (формат файла мода) или `Null`.
+pub fn from_game(profile: &Path) -> Value {
+    let Ok(Some(state)) = util::read_json::<Value>(&profile.join(STATE), 256 * 1024) else { return Value::Null };
+    if state["fromGame"] != true {
+        return Value::Null;
+    }
+    let at = state["at"].as_str().and_then(util::ms_from_iso).unwrap_or(0);
+    json!({"wardrobe": state["wardrobe"], "at": at})
+}
+
 /// «Надеть»/покупка в Мастерской: сохранить образ и разложить его по всем сборкам, где стоит Nexus.
 /// Возвращает, в сколько сборок записано.
 /// `skin_plus`: объект VORDA Skin+ или `None` (null) — убрать его из всех сборок.
@@ -403,6 +534,89 @@ mod tests {
         let mut chosen = json!({"accountSkin": true, "wardrobe": {"extended": {"skin": "explorer"}}});
         assert!(!migrate_account_skin(&mut chosen));
         assert_eq!(chosen["wardrobe"]["extended"]["skin"], "explorer");
+    }
+
+    /// 08.12: надетое в игре не терялось при следующем запуске; побеждает последнее изменение.
+    #[test]
+    fn worn_in_game_comes_back_and_the_last_change_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = Layout::new(tmp.path());
+        let profile = tmp.path().join("profile");
+        let pack = tmp.path().join("instances").join("mill");
+        std::fs::create_dir_all(pack.join("mods")).unwrap();
+        std::fs::write(pack.join("mods").join("vorda-nexus.jar"), b"jar").unwrap();
+        let owned = json!({"version": 1, "moves": []});
+        let look = json!({"version": 1, "skin": "explorer", "hat": "none", "cape": "none", "emote": "Idle", "model": "default", "aura": "none",
+            "extended": {"skin": "account", "hat": "cap", "aura": "none", "cape": "dragon"}});
+        assert_eq!(sync(&layout, &profile, &look, &owned, None).unwrap(), 1);
+        let file = pack.join("config").join(WARDROBE_FILE);
+        // ничего не надето в игре: файл новее, но такой же — переносить нечего
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(write_to_pack(&profile, &pack).unwrap());
+        assert_eq!(read_back(&profile, &nexus_packs(&layout)).unwrap(), None);
+        assert_eq!(from_game(&profile), Value::Null);
+        // в игре надета аура (мод пишет весь Look, как Gson: со своими полями и порядком)
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let game = json!({"version": 1, "skin": "explorer", "hat": "none", "cape": "none", "emote": "Idle", "model": "default", "aura": "none", "customSkin": "",
+            "extended": {"skin": "account", "hat": "cap", "aura": "flame", "cape": "dragon", "bad": "x", "wings": "../evil"}});
+        util::write_json(&file, &game).unwrap();
+        let at = read_back(&profile, &nexus_packs(&layout)).unwrap().expect("перенесено");
+        let back = from_game(&profile);
+        assert_eq!(back["at"], at);
+        assert_eq!(back["wardrobe"]["extended"]["aura"], "flame");
+        assert_eq!(back["wardrobe"]["extended"]["cape"], "dragon", "прочее — как выбрано");
+        assert!(back["wardrobe"]["extended"].get("bad").is_none() && back["wardrobe"]["extended"].get("wings").is_none(), "чужие ключи и неверные id не берём");
+        // следующий запуск кладёт в игру уже с аурой — затирать нечего
+        assert!(write_to_pack(&profile, &pack).unwrap());
+        let written: Value = util::read_json(&file, 64 * 1024).unwrap().unwrap();
+        assert_eq!(written["extended"]["aura"], "flame");
+        assert_eq!(read_back(&profile, &nexus_packs(&layout)).unwrap(), None, "повторно не переносится");
+        // потом игрок выбрал в лаунчере — выбор лаунчера новее, флаг «из игры» снят
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let mut chosen = look.clone();
+        chosen["extended"]["aura"] = json!("stars");
+        sync(&layout, &profile, &chosen, &owned, None).unwrap();
+        assert_eq!(from_game(&profile), Value::Null);
+        assert_eq!(read_back(&profile, &nexus_packs(&layout)).unwrap(), None, "файл сборки = выбор лаунчера");
+        // старый файл из игры, который старше выбора в лаунчере, не перебивает его
+        let old = tmp.path().join("instances").join("old");
+        std::fs::create_dir_all(old.join("mods")).unwrap();
+        std::fs::create_dir_all(old.join("config")).unwrap();
+        std::fs::write(old.join("mods").join("vorda-nexus.jar"), b"jar").unwrap();
+        util::write_json(&old.join("config").join(WARDROBE_FILE), &game).unwrap();
+        let state_at = util::time_ms() + 60_000;
+        let mut state: Value = util::read_json(&profile.join(STATE), 256 * 1024).unwrap().unwrap();
+        state["at"] = json!(util::iso_from_ms(state_at));
+        util::write_json(&profile.join(STATE), &state).unwrap();
+        assert_eq!(read_back(&profile, &nexus_packs(&layout)).unwrap(), None, "выбор в лаунчере новее файла из игры");
+    }
+
+    /// Проверенное сайтом «снято» (applied) не перетирает выбор игрока, когда в игре поменяли другое.
+    #[test]
+    fn read_back_takes_only_what_changed_in_game() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profile");
+        let pack = tmp.path().join("pack");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&pack).unwrap();
+        let state = json!({"wardrobe": {"version": 1, "skin": "explorer", "hat": "none", "cape": "none", "emote": "Idle", "model": "default", "aura": "none",
+            "extended": {"cape": "dragon", "hat": "none"}}, "owned": {"version": 1, "moves": []}, "at": util::iso_from_ms(1_000)});
+        util::write_json(&profile.join(STATE), &state).unwrap();
+        let bad = json!({"items": [{"slot": "cape", "id": "dragon", "source": "shop", "owned": false}]});
+        reverify_saved(&profile, &bad, &json!({}));
+        assert!(write_to_pack(&profile, &pack).unwrap());
+        let file = pack.join("config").join(WARDROBE_FILE);
+        let mut game: Value = util::read_json(&file, 64 * 1024).unwrap().unwrap();
+        assert!(game["extended"].get("cape").is_none(), "в игре плаща нет — не подтверждён сайтом");
+        game["extended"]["hat"] = json!("cap");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        util::write_json(&file, &game).unwrap();
+        assert!(read_back(&profile, std::slice::from_ref(&pack)).unwrap().is_some());
+        let saved: Value = util::read_json(&profile.join(STATE), 256 * 1024).unwrap().unwrap();
+        assert_eq!(saved["wardrobe"]["extended"]["hat"], "cap", "надетое в игре");
+        assert_eq!(saved["wardrobe"]["extended"]["cape"], "dragon", "выбор игрока не перетёрт снятым сайтом");
+        assert_eq!(saved["applied"]["wardrobe"]["extended"]["hat"], "cap");
+        assert!(saved["applied"]["wardrobe"]["extended"].get("cape").is_none());
     }
 
     #[test]

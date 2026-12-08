@@ -1,6 +1,6 @@
 // «Приведи друга» и программа авторов (07.12): тексты и расчёты для панели «Подарок» (shell/ReferralGift.svelte).
 // Правила считает сайт (site/lib/referrals.mjs, site/lib/creators.mjs); здесь — только как показать.
-import type { CreatorTerms, CreatorVideo, ReferralFriend, ReferralProgress } from '../bridge/shop';
+import type { CreatorTerms, CreatorVideo, ReferralFriend } from '../bridge/shop';
 
 export const PLATFORM_NAME: Record<string, string> = { youtube: 'YouTube', tiktok: 'TikTok', vk: 'VK Видео', twitch: 'Twitch' };
 
@@ -16,28 +16,21 @@ export function hm(minutes: number): string {
 /** 3120 → «3 120 ₽» (неразрывный пробел, как в остальном лаунчере) */
 export const rubles = (n: number) => `${Math.floor(n).toLocaleString('ru-RU').replace(/\s/g, ' ')} ₽`;
 
-/** Доля пути к засчитыванию: часы и разные дни вместе; 100 — только когда выполнено и то и другое. */
-export function progressPct(p: Pick<ReferralProgress, 'minutes' | 'needMinutes' | 'days' | 'needDays'>): number {
-  const time = p.needMinutes > 0 ? Math.min(1, p.minutes / p.needMinutes) : 1;
-  const days = p.needDays > 0 ? Math.min(1, p.days / p.needDays) : 1;
-  const pct = Math.round(Math.min(time, (time + days) / 2) * 100);
-  return time >= 1 && days >= 1 ? 100 : Math.min(99, pct);
-}
-
-const dayWord = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'день' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'дня' : 'дней');
-
 export type Tone = 'ok' | 'wait' | 'warn' | 'off';
-/** Строка друга в списке: что с ним и сколько осталось. */
-export function friendState(f: ReferralFriend): { label: string; detail: string; tone: Tone; pct: number } {
-  if (f.status === 'qualified' || f.status === 'counted') return { label: 'Засчитан', detail: 'Награда у вас обоих', tone: 'ok', pct: 100 };
-  if (f.status === 'review') return { label: 'На проверке', detail: f.review ?? 'Команда VORDA посмотрит вручную', tone: 'warn', pct: progressPct(f) };
-  if (f.status === 'expired') return { label: 'Не успел', detail: `Не наиграл ${hm(f.needMinutes)} за срок`, tone: 'off', pct: progressPct(f) };
-  const left: string[] = [];
-  if (f.minutes < f.needMinutes) left.push(`ещё ${hm(f.needMinutes - f.minutes)} игры`);
-  if (f.days < f.needDays) left.push(`зайти ещё в ${f.needDays - f.days} ${dayWord(f.needDays - f.days)}`);
-  const detail = left.join(', ');
-  return { label: 'Играет', detail: detail ? detail[0].toUpperCase() + detail.slice(1) : 'Проверяем, что друг играл', tone: 'wait', pct: progressPct(f) };
+/**
+ * Строка друга (статусы сайта: pending, qualified, review). needMinutes — qualifyMinutes с сайта; null — сайт его не
+ * прислал: тогда без полосы и без цифр. Засчитан друг, когда наиграл час и сайт видел его пополнение или испытание.
+ */
+export function friendState(f: ReferralFriend, needMinutes: number | null): { label: string; detail: string; tone: Tone; pct: number | null } {
+  if (f.status === 'qualified' || f.status === 'counted') return { label: 'Засчитан', detail: 'Друг в счёт наград', tone: 'ok', pct: null };
+  if (f.status === 'review') return { label: 'На проверке', detail: 'Один компьютер или сеть с тобой — команда VORDA посмотрит вручную', tone: 'warn', pct: null };
+  if (f.status !== 'pending') return { label: 'Не засчитан', detail: '', tone: 'off', pct: null };
+  if (needMinutes && f.minutes < needMinutes) return { label: 'Играет', detail: `Наиграл ${hm(f.minutes)} из ${hm(needMinutes)}`, tone: 'wait', pct: Math.round((Math.max(0, f.minutes) / needMinutes) * 100) };
+  return { label: 'Играет', detail: needMinutes ? 'Час есть — засчитаем после пополнения или испытания' : 'Засчитаем после часа игры и пополнения или испытания', tone: 'wait', pct: needMinutes ? 100 : null };
 }
+
+/** «3 друга», «10 друзей» */
+export const friendsWord = (n: number) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? 'друг' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'друга' : 'друзей'}`;
 
 /** Сколько рублей даст ролик при таких просмотрах — как сайт (earnOf): ниже порога 0, выше — не больше потолка. */
 export function earnFor(views: number, t: Pick<CreatorTerms, 'rate' | 'minViews' | 'capVideo'>): number {

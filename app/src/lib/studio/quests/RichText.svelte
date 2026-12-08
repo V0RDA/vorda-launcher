@@ -78,7 +78,6 @@
 
   // ---------------------------------------------------------------------------------------------- рисование
 
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
   const cssColor = (c: string) => '#' + rgbOf(c).toString(16).padStart(6, '0');
   const linkName = (id: string) => env.links.find((x) => x.id === id)?.name ?? id;
 
@@ -90,18 +89,39 @@
     return 'JSON-текст';
   }
 
-  function spanHtml(s: Span): string {
+  // Текст квестов — из чужих сборок: только DOM-узлы и textContent, без innerHTML (правило R2, r2-content.test.ts).
+  function spanEl(s: Span): HTMLSpanElement {
     const st = styleOf(s);
-    const data = esc(JSON.stringify(st));
-    if (s.raw) return `<span class="chip" contenteditable="false" data-raw="${esc(s.raw)}" data-s="${data}" title="${esc(s.raw)}">${esc(chipLabel(s.raw))}</span>`;
+    const el = document.createElement('span');
+    el.dataset.s = JSON.stringify(st);
+    if (s.raw) {
+      el.className = 'chip';
+      el.contentEditable = 'false';
+      el.dataset.raw = s.raw;
+      el.title = s.raw;
+      el.textContent = chipLabel(s.raw);
+      return el;
+    }
     const cls = [st.bold && 'b', st.italic && 'i', st.underline && 'u', st.strike && 's', st.obf && 'k', st.font && 'f', st.link && 'l'].filter(Boolean).join(' ');
     const tip = [st.font && `Шрифт: ${fontName(st.font)}`, st.link && `Ссылка: ${linkName(st.link)}`, st.obf && 'Шифр: в игре буквы мелькают'].filter(Boolean).join('\n');
-    return `<span data-s="${data}"${cls ? ` class="${cls}"` : ''}${st.color ? ` style="color:${cssColor(st.color)}"` : ''}${tip ? ` title="${esc(tip)}"` : ''}>${esc(s.text)}</span>`;
+    if (cls) el.className = cls;
+    if (st.color) el.style.color = cssColor(st.color);
+    if (tip) el.title = tip;
+    el.textContent = s.text;
+    return el;
   }
 
   function paint() {
     if (!root) return;
-    root.innerHTML = lines.map((l) => `<div class="ln">${l.length ? l.map(spanHtml).join('') : '<br>'}</div>`).join('');
+    root.replaceChildren(
+      ...lines.map((l) => {
+        const ln = document.createElement('div');
+        ln.className = 'ln';
+        if (l.length) ln.append(...l.map(spanEl));
+        else ln.append(document.createElement('br'));
+        return ln;
+      }),
+    );
   }
 
   // ---------------------------------------------------------------------------------------------- курсор ↔ позиция

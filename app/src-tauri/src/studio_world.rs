@@ -14,8 +14,10 @@
 //! мир игрока не перезаписывается никогда (новая версия карты — новый мир рядом, по согласию игрока); пути — только
 //! внутри сборки (`util::safe_relative`, `valid_file_name`), размеры файлов и миров ограничены.
 pub mod edits;
+pub mod entity;
 pub mod formats;
 pub mod pack;
+pub mod safety;
 
 use crate::{library, museum, packtools, util, Core, Res};
 use formats::Structure;
@@ -657,7 +659,7 @@ pub fn pick(dir: &Path, layout: &crate::runtime::Layout, kind: &str, reference: 
         }
         return Ok(Picked { source: SourceInfo { kind: "world".into(), reference: reference.into(), title, size: [0; 3], blocks: 0 }, mode: "template".into(), place: [x, y, z], spawn: [x, y, z], yaw: 180.0, parts: 0, warnings });
     }
-    let (st, title, reference) = match kind {
+    let (mut st, title, reference) = match kind {
         "museum" => {
             let b64 = museum::local_read(layout, reference)?;
             let b = museum::decode(&unbase64(&b64, formats::MAX_FILE)?)?;
@@ -680,10 +682,13 @@ pub fn pick(dir: &Path, layout: &crate::runtime::Layout, kind: &str, reference: 
         }
         _ => return Err("Неизвестный источник карты.".into()),
     };
+    // без командных блоков и команд в данных — из любого источника (studio_world/safety.rs)
+    let cleaned = safety::sanitize(&mut st);
     if st.solid() == 0 {
         return Err("В постройке нет ни одного блока.".into());
     }
     let mut warnings = Vec::new();
+    warnings.extend(cleaned.warning());
     let (dv, _) = pack::data_version(&mc);
     warnings.extend(newer_version_warning(&layout.minecraft, &mc, &st));
     if !st.entities.is_empty() || !st.block_nbt.is_empty() {
@@ -834,7 +839,9 @@ fn build_template(dir: &Path, cfg: &mut WorldConfig, mc: &str, known: Option<&BT
             let w = dp.warnings.clone();
             (dp, w)
         } else {
-            let source = read_structure(&root(dir).join(SOURCE))?;
+            let mut source = read_structure(&root(dir).join(SOURCE))?;
+            // ещё раз при сохранении: постройка могла быть выбрана старой версией лаунчера, без проверки
+            safety::sanitize(&mut source);
             // слой правок — поверх исходника; предметы сундуков — в формате версии, которую прочтёт игра
             let target = pack::data_version(mc).0;
             let item_dv = if source.data_version > 0 { source.data_version.min(target) } else { target };
@@ -1112,7 +1119,13 @@ pub async fn studio_world_preview(core: CoreState<'_>, slug: String, kind: Strin
             let palette: Vec<String> = world.as_deref().unwrap_or_default().lines().map(str::to_string).collect();
             let (mc, _) = pack_mc(&dir)?;
             let look = museum::textures(&layout, &palette, &mc, Some(&slug))?;
-            let look = serde_json::to_value(look).map_err(|_| "Не удалось прочитать текстуры блоков.".to_string())?;
+            let mut look = serde_json::to_value(look).map_err(|_| "Не удалось прочитать текстуры блоков.".to_string())?;
+            // сундуки и шалкеры — текстура сущности, форму с крышкой строит интерфейс (studio_world/entity.rs)
+            if util::valid_file_name(&mc) {
+                let client = layout.minecraft.join("versions").join(&mc).join(format!("{mc}.jar"));
+                let mods = dir.join("mods");
+                entity::add_entity_looks(&mut look, &palette, &mut |ns: &str, p: &str| entity::read_asset(&client, &mods, ns, p), library::base64);
+            }
             return Ok(Preview { vmuw: String::new(), origin: [0; 3], size: [0; 3], blocks: Vec::new(), look: Some(look) });
         }
         preview(&dir, Some(&layout.minecraft), &kind, world.as_deref(), rotation.unwrap_or(0))

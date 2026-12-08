@@ -4,10 +4,12 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api } from './api';
+  import { duoSaved } from '../duo/hook';
   import type { Overview } from './types';
   import { dateRu, filesByCategory, validVersion } from './logic';
 
-  let { slug, o, onchange }: { slug: string; o: Overview; onchange: () => void } = $props();
+  // guest — Студия вдвоём: номер и «что нового» правит, фиксирует версию и откатывает только хозяин
+  let { slug, o, guest = false, onchange }: { slug: string; o: Overview; guest?: boolean; onchange: () => void } = $props();
 
   const h = $derived(o.hint);
   let version = $state(untrack(() => o.state.versionDraft || (o.hint.suggest === 'patch' ? o.hint.patch : o.hint.suggest === 'minor' ? o.hint.minor : o.hint.major)));
@@ -28,6 +30,7 @@
   async function draft() {
     try {
       await api.save(slug, { versionDraft: version.trim(), changelogDraft: changelog });
+      duoSaved(slug, 'publish');
     } catch (e) {
       toasts.error('Не сохранилось', (e as Error).message);
     }
@@ -103,7 +106,7 @@
         <p class="small muted"><Icon name="info" size={13} /> {h.why}</p>
         <textarea class="input" bind:value={changelog} onchange={draft} aria-label="Список изменений"></textarea>
         <div class="row">
-          <button class="btn primary" disabled={busy} onclick={release}><Icon name="flag" size={15} />Зафиксировать версию</button>
+          {#if !guest}<button class="btn primary" disabled={busy} onclick={release}><Icon name="flag" size={15} />Зафиксировать версию</button>{/if}
           <button class="btn sm ghost" onclick={() => (changelog = o.changelogSuggestion)}>Собрать заново</button>
           <span class="small muted">Сделает снимок сборки в Машине времени — к версии можно будет откатиться.</span>
         </div>
@@ -118,7 +121,7 @@
         <div class="line">
           <span class="ico ok"><Icon name="check" size={13} /></span>
           <div><b>{r.version}</b><small>{dateRu(r.at)} · {r.mods} модов{r.fingerprint === o.fingerprint ? ' · это текущая сборка' : ''}</small></div>
-          {#if r.fingerprint !== o.fingerprint && r.snapshotId}
+          {#if !guest && r.fingerprint !== o.fingerprint && r.snapshotId}
             <button class="btn sm {confirm === r.version ? 'danger' : 'ghost'}" disabled={busy} onclick={() => rollback(r.version)}><Icon name="undo" size={14} />{confirm === r.version ? 'Точно откатить?' : 'Откатить'}</button>
           {:else}<span></span>{/if}
         </div>

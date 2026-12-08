@@ -5,6 +5,7 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import type { StudioPanelProps } from '../modules';
+  import { onDuoChanged } from '$lib/studio/duo/hook';
   import { api } from './api';
   import { RecipesCtx, provide } from './ctx.svelte';
   import { keptOf, plural } from './logic';
@@ -38,7 +39,13 @@
     }
   }
   onMount(() => void load());
-  onDestroy(() => c.stop());
+  // «Студия вдвоём»: друг поменял черновик — перечитать (своя неотправленная правка сольётся с его)
+  // svelte-ignore state_referenced_locally
+  const offDuo = onDuoChanged(slug, 'recipes', () => void c.duoReload().catch(() => {}));
+  onDestroy(() => {
+    offDuo();
+    c.stop();
+  });
 
   const prog = $derived(c.progress);
   const pct = $derived(prog && prog.total ? Math.round((prog.done / prog.total) * 100) : 0);
@@ -62,6 +69,7 @@
   }
 
   async function apply() {
+    if (c.guest) return;
     busy = 'apply';
     try {
       const r = await api.apply(slug, $state.snapshot(c.spec));
@@ -77,6 +85,7 @@
   }
 
   async function undo() {
+    if (c.guest) return;
     busy = 'undo';
     try {
       const files = await api.undo(slug);

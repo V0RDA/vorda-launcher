@@ -231,7 +231,7 @@ pub fn icon_with(pack: &Pack, zips: &Zips, id: &str) -> Option<Vec<u8>> {
             for c in &cubes {
                 let Some((tex, tinted)) = c.iter().find(|f| f.0 == dir).map(|f| (f.1.clone(), f.2)) else { continue };
                 let Some(img) = m.resolve(&tex).and_then(|t| texture(pack, zips, &t)).and_then(|b| super::img::decode(&b)) else { continue };
-                let img = img.first_frame();
+                let img = img.first_frame().shrink(ICON_SIDE);
                 let img = if tinted { super::img::tinted(img, tint_color) } else { img };
                 out = Some(match out {
                     Some(mut base) => {
@@ -248,21 +248,41 @@ pub fn icon_with(pack: &Pack, zips: &Zips, id: &str) -> Option<Vec<u8>> {
         }
     }
     let tint = leaves.then_some(tint_color);
+    // яйцо призыва до 1.21.4: цвета задаёт код мода, в данных их нет — шаблон яйца с пятнами в серых тонах
+    if m.chain.iter().any(|c| c == "minecraft:item/template_spawn_egg") {
+        if let Some(png) = spawn_egg(pack, zips, &m) {
+            return Some(png);
+        }
+    }
     // блок сложной формы (кастрюля, плита) — лучше картинка предмета, чем одна грань
     let item_png = || if m.get("layer0").is_none() { texture(pack, zips, &format!("{ns}:item/{p}")) } else { None };
+    // первая текстура модели, которая правда есть в сборке (ступени, плита, табличка — грань; битая ссылка — следующая)
     let flat = item_png()
-        .or_else(|| m.flat().and_then(|t| texture(pack, zips, &t)))
+        .or_else(|| m.flats().iter().find_map(|t| texture(pack, zips, t)))
         .or_else(|| [format!("{ns}:item/{p}"), format!("{ns}:block/{p}")].iter().find_map(|t| texture(pack, zips, t)))?;
     Some(tidy(flat, tint))
 }
 
+/// Яйцо призыва: `layer0` светло-серым, пятна `layer1` — тёмно-серым.
+fn spawn_egg(pack: &Pack, zips: &Zips, m: &ModelInfo) -> Option<Vec<u8>> {
+    let layer = |k: &str| m.texture(k).and_then(|t| texture(pack, zips, &t)).and_then(|b| super::img::decode(&b)).map(|i| i.first_frame().shrink(ICON_SIDE));
+    let mut egg = super::img::tinted(layer("layer0")?, [0xB4, 0xB4, 0xB4]);
+    if let Some(spots) = layer("layer1") {
+        super::img::over(&mut egg, &super::img::tinted(spots, [0x5A, 0x5A, 0x5A]));
+    }
+    Some(super::img::encode(&egg))
+}
+
 /// Первый кадр и оттенок; если PNG не разобрать — как есть.
+/// Сторона иконки не больше этой: HD-паки и анимации модов (512×512) не раздувают кэш иконок.
+const ICON_SIDE: u32 = 64;
+
 fn tidy(png: Vec<u8>, tint: Option<[u8; 3]>) -> Vec<u8> {
     let Some(img) = super::img::decode(&png) else { return png };
-    if img.h <= img.w && tint.is_none() {
+    if img.h <= img.w && img.w <= ICON_SIDE && tint.is_none() {
         return png;
     }
-    let img = img.first_frame();
+    let img = img.first_frame().shrink(ICON_SIDE);
     super::img::encode(&match tint {
         Some(t) => super::img::tinted(img, t),
         None => img,
@@ -359,14 +379,18 @@ impl ModelInfo {
         }
         None
     }
-    /// Плоская картинка: `layer0`, иначе грани блока.
-    fn flat(&self) -> Option<String> {
-        for k in ["layer0", "all", "front", "side", "top", "texture", "cross", "plant", "end", "north", "up", "particle", "0"] {
-            if let Some(t) = self.texture(k) {
-                return Some(t);
+    /// Плоские картинки по порядку: `layer0`, иначе грани блока, потом любые текстуры модели.
+    fn flats(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let keys = ["layer0", "all", "front", "side", "top", "texture", "cross", "plant", "end", "north", "up", "particle", "0"];
+        for k in keys.into_iter().map(str::to_string).chain(self.textures.iter().map(|(k, _)| k.clone())) {
+            if let Some(t) = self.texture(&k) {
+                if !out.contains(&t) {
+                    out.push(t);
+                }
             }
         }
-        self.textures.iter().find_map(|(k, _)| self.texture(k))
+        out
     }
 }
 
@@ -376,7 +400,17 @@ fn model_info(pack: &Pack, zips: &Zips, model: &str) -> ModelInfo {
     for _ in 0..10 {
         info.chain.push(cur.clone());
         let (ns, p) = (namespace(&cur), path_of(&cur));
-        let Some(m) = asset_json(pack, zips, &format!("{ns}:models/{p}")) else { break };
+        let Some(mut m) = asset_json(pack, zips, &format!("{ns}:models/{p}")) else { break };
+        // модели загрузчиков Forge/NeoForge (`separate_transforms` — 3D в руке, плоская в инвентаре): берём `base`
+        if m.get("loader").is_some() {
+            if let Some(Value::Object(base)) = m.get("base").cloned() {
+                for (k, v) in base {
+                    if let Value::Object(o) = &mut m {
+                        o.entry(k).or_insert(v);
+                    }
+                }
+            }
+        }
         if info.elements.is_none() {
             if let Some(Value::Array(e)) = m.get("elements") {
                 info.elements = Some(e.clone());
@@ -408,5 +442,6 @@ fn texture(pack: &Pack, zips: &Zips, tex: &str) -> Option<Vec<u8>> {
     let key = format!("{ns}:textures/{p}");
     let root = *pack.assets.get(&key)?;
     let bytes = zips.read(pack, root, &format!("assets/{ns}/textures/{p}.png"))?;
-    (bytes.len() <= 256 * 1024 && bytes.starts_with(b"\x89PNG")).then_some(bytes)
+    // до 1 МБ: анимированные и HD-текстуры модов бывают крупными (первый кадр вырежет `tidy`)
+    (bytes.len() <= 1 << 20 && bytes.starts_with(b"\x89PNG")).then_some(bytes)
 }

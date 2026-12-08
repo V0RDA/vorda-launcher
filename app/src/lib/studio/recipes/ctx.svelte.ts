@@ -1,7 +1,8 @@
 // Студия: recipes — общее состояние панели: обзор сборки, черновик правок, названия и иконки предметов.
 import { getContext, setContext } from 'svelte';
+import { duoLock, duoRev, duoRole, duoSaved } from '$lib/studio/duo/hook';
 import { api } from './api';
-import { normalize } from './logic';
+import { normalize, rebase } from './logic';
 import type { DraftReport, Overview, Page, Progress, Query, Spec } from './types';
 
 /** Как часто спрашивать ядро о ходе чтения сборки: первые 2 с чаще (повторное открытие — доли секунды) */
@@ -26,13 +27,21 @@ export class RecipesCtx {
   progress = $state<Progress | null>(null);
   /** Меняется, когда данных стало больше (частичный список пополнился, сборка дочитана): вкладки спрашивают заново */
   rev = $state(0);
+  /** «Студия вдвоём»: я гость — «Применить в игре», откат и «куда писать» у хозяина */
+  guest = $state(false);
   private alive = true;
+  /** Черновик, каким он на диске (после загрузки или своего сохранения) — база для слияния с правкой друга */
+  private base = '';
+  /** Есть своя правка, ещё не сохранённая: после сохранения — отдать «Студии вдвоём» */
+  private mine = false;
   /** Автор правил черновик, пока читалась сборка: черновик с диска его правки не затирает */
   private touched = false;
   private asked = new Set<string>();
   private urgent: string[] = [];
   private later: string[] = [];
   private running = 0;
+  /** Пачки, которые ядро не отдало (ошибка вызова) — один повтор, потом «иконки нет» */
+  private retried = new Set<string>();
   private kickT: ReturnType<typeof setTimeout> | null = null;
   private seen: IntersectionObserver | null = null;
   private watched = new Map<Element, string>();
@@ -46,10 +55,13 @@ export class RecipesCtx {
   async load(): Promise<boolean> {
     this.alive = true;
     this.touched = false;
+    this.mine = false;
+    this.guest = duoRole(this.slug) === 'guest';
     let waited = false;
     let seen = '';
     const started = Date.now();
     for (;;) {
+      this.duoSeen = duoRev(this.slug, 'recipes');
       const o = await api.overview(this.slug);
       if (!this.alive) return waited;
       this.names = { ...this.names, ...o.names };
@@ -57,6 +69,7 @@ export class RecipesCtx {
         this.o = o;
         this.progress = null;
         if (!this.touched) this.spec = normalize(o.draft);
+        this.base = JSON.stringify(normalize(o.draft));
         this.rev++;
         break;
       }
@@ -77,6 +90,26 @@ export class RecipesCtx {
     return waited;
   }
 
+  /** «Студия вдвоём»: правка друга уже записана в черновик на диске — перечитать. Своя неотправленная правка
+   *  не теряется: сливается с его по полям и элементам и уходит следом. */
+  async duoReload() {
+    this.guest = duoRole(this.slug) === 'guest';
+    this.duoSeen = duoRev(this.slug, 'recipes');
+    const o = await api.overview(this.slug);
+    if (!this.alive) return;
+    this.names = { ...this.names, ...o.names };
+    if (!o.loading) this.o = o;
+    const theirs = normalize(o.draft);
+    const base = this.base ? normalize(JSON.parse(this.base)) : theirs;
+    const pending = this.mine || this.timer !== null;
+    this.spec = pending ? rebase(base, $state.snapshot(this.spec) as Spec, theirs) : theirs;
+    this.base = JSON.stringify(theirs);
+    this.mine = pending && JSON.stringify(this.spec) !== this.base;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    await this.plan();
+  }
+
   /** Автор ушёл из «Рецептов»: перестать спрашивать и остановить чтение (прочитанное останется в кэше на диске). */
   stop() {
     this.alive = false;
@@ -88,16 +121,36 @@ export class RecipesCtx {
   set(next: Spec) {
     this.spec = next;
     this.touched = true;
+    this.mine = true;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.plan(), 350);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.plan();
+    }, 350);
   }
+
+  /** «Студия вдвоём»: сколько записей друга в черновик я уже перечитал (duoRev). */
+  private duoSeen = 0;
 
   async plan() {
     this.saving = true;
+    const sent = $state.snapshot(this.spec) as Spec;
+    const mine = this.mine;
+    this.mine = false;
     try {
-      this.report = await api.draft(this.slug, $state.snapshot(this.spec) as Spec);
+      // черновик пишем по очереди с правками друга; если друг записал его после моего перечитывания — свою копию
+      // не пишем (затёрла бы его правку): duoReload сольёт обе и запишет (тест на двух профилях, 08.12)
+      const report = await duoLock(this.slug, 'recipes', async () => (duoRev(this.slug, 'recipes') === this.duoSeen ? api.draft(this.slug, sent) : null));
+      if (!report) {
+        this.mine ||= mine;
+        return;
+      }
+      this.report = report;
+      this.base = JSON.stringify(sent);
+      if (mine) duoSaved(this.slug, 'recipes');
       this.need(this.report.changes.map((c) => c.icon ?? '').filter(Boolean));
     } catch (e) {
+      this.mine ||= mine;
       this.report = { changes: [], conflicts: [], warnings: [], error: (e as Error).message, target: '', files: [] };
     } finally {
       this.saving = false;
@@ -184,7 +237,16 @@ export class RecipesCtx {
           }
         })
         .catch(() => {
-          for (const id of batch) this.missing[id] = true;
+          // ошибка вызова (сборка ещё читается, сбой) — не «иконки нет»: один повтор чуть позже
+          const again = batch.filter((id) => !this.retried.has(id));
+          for (const id of batch) if (this.retried.has(id)) this.missing[id] = true;
+          if (again.length) {
+            for (const id of again) this.retried.add(id);
+            setTimeout(() => {
+              this.later.push(...again);
+              this.kick();
+            }, 1500);
+          }
         })
         .finally(() => {
           this.running--;

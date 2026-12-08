@@ -37,12 +37,14 @@ pub struct Structure {
     pub block_nbt: Vec<([i32; 3], Tag)>,
     /// Сущности (рамки, стойки): позиция внутри и данные без `Pos`/`UUID`.
     pub entities: Vec<([f64; 3], Tag)>,
+    /// Таблицы добычи из датапака (ИИ-строитель v2): `ns:path` → JSON. Проверяет safety::valid_loot.
+    pub loot: Vec<(String, String)>,
 }
 
 impl Structure {
     pub fn empty(sx: usize, sy: usize, sz: usize) -> Res<Self> {
         check_size(sx, sy, sz)?;
-        Ok(Self { sx, sy, sz, data_version: 0, palette: vec![VOID.into()], blocks: vec![0; sx * sy * sz], block_nbt: Vec::new(), entities: Vec::new() })
+        Ok(Self { sx, sy, sz, data_version: 0, palette: vec![VOID.into()], blocks: vec![0; sx * sy * sz], block_nbt: Vec::new(), entities: Vec::new(), loot: Vec::new() })
     }
     pub fn idx(&self, x: usize, y: usize, z: usize) -> usize {
         (y * self.sz + z) * self.sx + x
@@ -469,7 +471,34 @@ pub fn from_datapack(zip_bytes: &[u8]) -> Res<Structure> {
     let mut raw = Vec::new();
     zip.by_name(&name).map_err(|_| "Архив повреждён.")?.take(MAX_FILE as u64 + 1).read_to_end(&mut raw).map_err(|_| "Архив повреждён.")?;
     let (_, root) = if raw.starts_with(&[0x1f, 0x8b]) { nbt::read_gzip(&raw)? } else { nbt::read(&raw)? };
-    from_vanilla(&root)
+    let mut st = from_vanilla(&root)?;
+    st.loot = datapack_loot(&mut zip);
+    Ok(st)
+}
+
+/// Таблицы добычи датапака: `data/<ns>/loot_table(s)/<путь>.json` → (`ns:путь`, текст). До 24 штук по 8 КБ;
+/// одна и та же таблица в обеих папках (для старых и новых версий) — один раз.
+fn datapack_loot<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for i in 0..zip.len().min(5000) {
+        let Ok(f) = zip.by_index(i) else { continue };
+        let name = f.name().replace('\\', "/");
+        let Some(rest) = name.strip_prefix("data/") else { continue };
+        let Some((ns, rest)) = rest.split_once('/') else { continue };
+        let Some(path) = rest.strip_prefix("loot_table/").or_else(|| rest.strip_prefix("loot_tables/")).and_then(|p| p.strip_suffix(".json")) else { continue };
+        let id = format!("{ns}:{path}");
+        if f.size() > 8 * 1024 || out.iter().any(|(n, _)| *n == id) || !super::safety::valid_resource(&id) {
+            continue;
+        }
+        let mut text = String::new();
+        if f.take(8 * 1024 + 1).read_to_string(&mut text).is_ok() {
+            out.push((id, text));
+        }
+        if out.len() >= 24 {
+            break;
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -492,6 +521,7 @@ pub fn store(st: &Structure) -> Vec<u8> {
     let extra = c(vec![
         ("be", Tag::List(10, st.block_nbt.iter().map(|(p, t)| c(vec![("p", Tag::IntArray(p.to_vec())), ("t", t.clone())])).collect())),
         ("en", Tag::List(10, st.entities.iter().map(|(p, t)| c(vec![("p", Tag::List(6, p.iter().map(|v| Tag::Double(*v)).collect())), ("t", t.clone())])).collect())),
+        ("loot", Tag::List(10, st.loot.iter().map(|(n, j)| c(vec![("n", s(n)), ("j", s(j))])).collect())),
     ]);
     out.extend_from_slice(&nbt::write(b"", &extra));
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -543,6 +573,12 @@ pub fn load(gz: &[u8]) -> Res<Structure> {
     for e in list(extra.get("en")) {
         if let (Some(p), Some(t)) = (doubles3(e.get("p")), e.get("t")) {
             st.entities.push((p, t.clone()));
+        }
+    }
+    // старые файлы — без таблиц добычи
+    for e in list(extra.get("loot")) {
+        if let (Some(n), Some(j)) = (e.get("n").and_then(Tag::text), e.get("j").and_then(Tag::text)) {
+            st.loot.push((n, j));
         }
     }
     Ok(st)

@@ -3,7 +3,6 @@
 
 use super::schema::Module;
 use crate::{runtime::Layout, util::{Cancel, Res}};
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,8 +15,8 @@ pub fn load(layout: &Layout, slug: &str, dir: &Path, m: Module) -> Res<Value> {
             Ok(v.get("book").cloned().unwrap_or(Value::Null))
         }
         Module::World => Ok(crate::studio_world::read_config(dir).map(|c| serde_json::to_value(c).unwrap_or(Value::Null)).unwrap_or(Value::Null)),
-        Module::Recipes => Ok(recipes_draft(dir)),
-        Module::Translate => Ok(translate_lines(dir)),
+        Module::Recipes => Ok(full(crate::studio_recipes::save_draft, recipes_draft(dir))),
+        Module::Translate => Ok(translate_doc(crate::studio_translate::duo_lines(dir))),
         Module::Publish => Ok(serde_json::to_value(crate::studio_publish::load(dir)).map_err(|e| e.to_string())?),
     }
 }
@@ -54,13 +53,17 @@ pub fn save(layout: &Layout, slug: &str, dir: &Path, m: Module, before: &Value, 
             crate::studio_recipes::save_draft(layout, slug, spec).map(|_| ())
         }
         Module::Translate => {
-            let ids: BTreeMap<String, String> = translate_work(dir).items.into_keys().map(|k| (line_key(&k), k)).collect();
-            let edits = translate_edits(before, doc, &ids);
-            if edits.is_empty() {
+            if !translate_dirty(before, doc) {
                 return Ok(());
             }
+            // id восстанавливаем по скану своей сборки: строки, которых у меня ещё нет в work.json, тоже находятся
             let scan = crate::studio_translate::scan(&layout.minecraft, dir, cancel)?;
-            crate::studio_translate::edit(&scan, dir, &edits).map(|_| ())
+            let ids: BTreeMap<String, String> = crate::studio_translate::duo_ids(&scan).map(|id| (line_key(&id), id)).collect();
+            let changes = translate_changes(before, doc, &ids);
+            if changes.is_empty() {
+                return Ok(());
+            }
+            crate::studio_translate::duo_put(&scan, dir, &changes).map(|_| ())
         }
         Module::Publish => {
             let patch = publish_patch(doc)?;
@@ -69,27 +72,22 @@ pub fn save(layout: &Layout, slug: &str, dir: &Path, m: Module, before: &Value, 
     }
 }
 
+/// Черновик в полном виде, со всеми полями по умолчанию. Без этого у хозяина без черновика документ «{}», а первый
+/// «Сохранить» гостя шлёт каждое поле — и `target` (только хозяин) отклоняет весь пакет (тест на двух профилях, 08.12).
+/// Тип черновика берём из подписи save_draft: модуль рецептов его наружу не открывает.
+fn full<T: serde::de::DeserializeOwned + serde::Serialize, R>(_: fn(&Layout, &str, T) -> R, v: Value) -> Value {
+    serde_json::from_value::<T>(v.clone()).ok().and_then(|t| serde_json::to_value(t).ok()).unwrap_or(v)
+}
+
 fn recipes_draft(dir: &Path) -> Value {
     let read = |rel: &str| crate::util::read_json::<Value>(&dir.join(rel), 4 << 20).ok().flatten();
     read(".vorda/studio-recipes-draft.json").or_else(|| read("config/vorda_studio_recipes.json").and_then(|l| l.get("spec").cloned())).unwrap_or_else(|| json!({}))
 }
 
-#[derive(Deserialize)]
-struct WorkLine {
-    #[serde(default)]
-    ru: String,
-    #[serde(default)]
-    ok: bool,
-}
+// --- перевод ---
 
-#[derive(Deserialize, Default)]
-struct Work {
-    #[serde(default)]
-    items: BTreeMap<String, WorkLine>,
-}
-
-/// Ключ строки перевода в пути правки. id строки — `<sourceId><key>`; обычно годится как есть. Если в нём
-/// `[`, `]`, `..` или он длиннее 200 — `~` + sha256 (32 hex): у обоих одна сборка, id восстанавливается по своему work.json.
+/// Ключ строки перевода в пути правки. id строки — `<sourceId><key>`; обычно годится как есть. Если в нём
+/// `[`, `]`, `..` или он длиннее 200 — `~` + sha256 (32 hex): у обоих одна сборка, id восстанавливается по скану.
 pub(crate) fn line_key(id: &str) -> String {
     if super::path::key_ok(id) && !id.starts_with('~') {
         return id.to_string();
@@ -99,37 +97,49 @@ pub(crate) fn line_key(id: &str) -> String {
     format!("~{}", h.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>())
 }
 
-fn translate_work(dir: &Path) -> Work {
-    crate::util::read_json(&dir.join(".vorda/studio-translate/work.json"), 64 << 20).ok().flatten().unwrap_or_default()
-}
-
-/// Перевод как документ: `{lines: {ключ: {ru, ok}}}` — только то, что правит человек (хеш английского у каждого свой).
-fn translate_lines(dir: &Path) -> Value {
-    let lines: Map<String, Value> = translate_work(dir).items.into_iter().map(|(k, v)| (line_key(&k), json!({"ru": v.ru, "ok": v.ok}))).collect();
+/// Перевод как документ: `{lines: {ключ: {ru, ok, o}}}` — свои строки из work.json (хеш английского у каждого свой).
+pub(crate) fn translate_doc(lines: BTreeMap<String, crate::studio_translate::DuoLine>) -> Value {
+    let lines: Map<String, Value> = lines.into_iter().map(|(id, l)| (line_key(&id), json!({"ru": l.ru, "ok": l.ok, "o": l.o}))).collect();
     json!({ "lines": lines })
 }
 
-/// `ids`: ключ → настоящий id строки (по своему work.json); ключи, которых у меня нет, отбрасываются.
-pub(crate) fn translate_edits(before: &Value, doc: &Value, ids: &BTreeMap<String, String>) -> Vec<crate::studio_translate::Edit> {
+fn lines_of(v: &Value) -> Option<&Map<String, Value>> {
+    v.get("lines").and_then(|l| l.as_object())
+}
+
+/// Есть ли что записать — до дорогого скана сборки.
+fn translate_dirty(before: &Value, doc: &Value) -> bool {
     let empty = Map::new();
-    let b = before.get("lines").and_then(|l| l.as_object()).unwrap_or(&empty);
-    let a = doc.get("lines").and_then(|l| l.as_object()).unwrap_or(&empty);
+    lines_of(before).unwrap_or(&empty) != lines_of(doc).unwrap_or(&empty)
+}
+
+/// `ids`: ключ → настоящий id строки (по скану своей сборки); ключи, которых у меня нет, отбрасываются.
+/// Строку убрали или текст пустой — `None`: duo_put уберёт свою строку.
+pub(crate) fn translate_changes(before: &Value, doc: &Value, ids: &BTreeMap<String, String>) -> Vec<(String, Option<crate::studio_translate::DuoLine>)> {
+    let empty = Map::new();
+    let b = lines_of(before).unwrap_or(&empty);
+    let a = lines_of(doc).unwrap_or(&empty);
     let mut out = Vec::new();
-    for (id, v) in a {
-        if b.get(id) == Some(v) {
+    for (k, v) in a {
+        if b.get(k) == Some(v) {
             continue;
         }
-        let Some(real) = ids.get(id) else { continue };
-        let ru = v.get("ru").and_then(|x| x.as_str()).map(str::to_string);
-        let ok = v.get("ok").and_then(|x| x.as_bool());
-        out.push(crate::studio_translate::Edit { id: real.clone(), ru, ok });
+        let Some(real) = ids.get(k) else { continue };
+        let ru = v.get("ru").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let line = (!ru.trim().is_empty()).then(|| crate::studio_translate::DuoLine {
+            ru,
+            ok: v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false),
+            o: v.get("o").and_then(|x| x.as_str()).unwrap_or("manual").to_string(),
+        });
+        out.push((real.clone(), line));
     }
-    for id in b.keys().filter(|k| !a.contains_key(*k)) {
-        let Some(real) = ids.get(id) else { continue };
-        out.push(crate::studio_translate::Edit { id: real.clone(), ru: Some(String::new()), ok: Some(false) });
+    for k in b.keys().filter(|k| !a.contains_key(*k)) {
+        let Some(real) = ids.get(k) else { continue };
+        out.push((real.clone(), None));
     }
     out
 }
+// --- конец перевода ---
 
 fn publish_patch(doc: &Value) -> Res<crate::studio_publish::Patch> {
     let s = |k: &str| doc.get(k).and_then(|v| v.as_str()).map(str::to_string);

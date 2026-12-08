@@ -267,8 +267,8 @@ fn save_preferences(core: Core_<'_>, window: WebviewWindow, patch: Value) -> Res
         let _ = core.game.link_change(None, Some(next.link_default));
     }
     if next.usage_stats != before.usage_stats {
-        if let Ok(config) = window.app_handle().path().app_config_dir() {
-            usage::set_enabled(next.usage_stats, &config);
+        if let Ok(config) = app_dir(window.app_handle(), AppDir::Config) {
+            usage::set_enabled(next.usage_stats && !test_mode(), &config);
         }
     }
     Ok(next)
@@ -3162,6 +3162,18 @@ async fn wardrobe_sync(core: Core_<'_>, wardrobe: Value, owned: Value, skin_plus
     .await
 }
 
+/// Мастерская: образ, надетый в игре (мод сам пишет `config/vorda-wardrobe.json`), если он новее выбора в лаунчере —
+/// `{wardrobe, at}` в формате файла мода, иначе `null`. Зовётся при выходе из игры и при открытии лаунчера.
+#[tauri::command]
+async fn wardrobe_from_game(core: Core_<'_>) -> Res<Value> {
+    let core = core.inner().clone();
+    blocking(move || {
+        wardrobe::read_back(&core.profile, &wardrobe::nexus_packs(&core.layout()?))?;
+        Ok(wardrobe::from_game(&core.profile))
+    })
+    .await
+}
+
 /// Токен прав: свежий с сайта (сохраняется в профиль) или последний сохранённый. Нет ни того ни другого — `None`.
 pub(crate) async fn rights_token(accounts: &account::Accounts, profile: &Path) -> Option<String> {
     let fresh = tokio::time::timeout(std::time::Duration::from_secs(8), accounts.site_get("cosmetics/rights")).await;
@@ -3322,7 +3334,7 @@ fn deep_link_pending(core: Core_<'_>) -> Option<Value> {
 /// Интерфейс спрашивает после входа и применяет его сам (POST referrals, via: install).
 #[tauri::command]
 fn referral_pending(app: tauri::AppHandle) -> Option<String> {
-    take_pending_ref(&app.path().app_config_dir().ok()?, util::time_ms())
+    take_pending_ref(&app_dir(&app, AppDir::Config).ok()?, util::time_ms())
 }
 
 #[tauri::command]
@@ -3429,13 +3441,78 @@ fn adopt_installer_storage(profile: &Path, config: &Path) {
     }
 }
 
+/// Папки данных нового лаунчера. Только через этот помощник: в отладке с `VORDA_TEST_HOME` они внутри тестовой папки.
+#[derive(Clone, Copy)]
+enum AppDir {
+    Data,
+    Local,
+    Config,
+}
+
+fn app_dir<R: tauri::Runtime, M: Manager<R>>(app: &M, d: AppDir) -> tauri::Result<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(home) = test_home() {
+        return Ok(home.join(match d {
+            AppDir::Data => "data",
+            AppDir::Local => "local",
+            AppDir::Config => "config",
+        }));
+    }
+    let p = app.path();
+    match d {
+        AppDir::Data => p.app_data_dir(),
+        AppDir::Local => p.app_local_data_dir(),
+        AppDir::Config => p.app_config_dir(),
+    }
+}
+
+/// Отладка «Студии вдвоём» на одном ПК (08.12): `VORDA_TEST_HOME=<папка>` — ещё одна копия лаунчера со своими данными
+/// (data, local, config, профиль игры, WebView2), без single-instance, реестра vorda://, автообновления и статистики.
+/// В release этого кода нет. Папка внутри настоящих %APPDATA% / %LOCALAPPDATA% — паника: писали бы в данные владельца.
+#[cfg(debug_assertions)]
+fn test_home() -> Option<PathBuf> {
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = PathBuf::from(std::env::var_os("VORDA_TEST_HOME").filter(|v| !v.is_empty())?);
+        assert!(home.is_absolute(), "VORDA_TEST_HOME: нужен полный путь, а не «{}»", home.display());
+        std::fs::create_dir_all(&home).unwrap_or_else(|e| panic!("VORDA_TEST_HOME: не создать {}: {e}", home.display()));
+        let real = |p: &Path| std::fs::canonicalize(p).ok().map(|c| PathBuf::from(c.to_string_lossy().trim_start_matches(r"\\?\").to_string()));
+        let home = real(&home).expect("VORDA_TEST_HOME: папка недоступна");
+        for var in ["APPDATA", "LOCALAPPDATA"] {
+            if let Some(owner) = std::env::var_os(var).map(PathBuf::from).and_then(|p| real(&p)) {
+                let inside = home.to_string_lossy().to_lowercase().starts_with(&owner.to_string_lossy().to_lowercase());
+                assert!(!inside, "VORDA_TEST_HOME ({}) внутри %{var}% владельца ({}): тестовая копия писала бы в его настоящие данные. Возьми папку вне AppData.", home.display(), owner.display());
+            }
+        }
+        Some(home)
+    })
+    .clone()
+}
+
+fn test_mode() -> bool {
+    #[cfg(debug_assertions)]
+    return test_home().is_some();
+    #[cfg(not(debug_assertions))]
+    false
+}
+
 pub fn run() {
+    // VORDA_TEST_HOME (только отладка): проверить папку до всего остального; профиль игры и Known Folders дочерних
+    // процессов — туда же (platform::paths::profile читает APPDATA)
+    #[cfg(debug_assertions)]
+    if let Some(home) = test_home() {
+        std::env::set_var("APPDATA", home.join("appdata"));
+        std::env::set_var("LOCALAPPDATA", home.join("localappdata"));
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"));
+        eprintln!("VORDA_TEST_HOME: {}", home.display());
+    }
     // 30.11: текущая папка — не app (ярлык ставит её рабочей): иначе её наследуют помощники WebView2 и установщик,
     // и автообновление не может заменить папку («файл лаунчера ещё занят»). Корень установки или временная папка.
     let _ = std::env::set_current_dir(updater::install_root().unwrap_or_else(std::env::temp_dir));
     let autostart = std::env::args().any(|a| a == "--autostart");
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+    let builder = tauri::Builder::default();
+    // вторая копия для теста (VORDA_TEST_HOME) не должна отдавать фокус первой и закрываться
+    let builder = if test_mode() { builder } else { builder.plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             if let Some(core) = app.try_state::<Arc<Core>>() {
                 handle_links(core.inner(), argv.into_iter().filter(|a| a.starts_with("vorda://")));
                 if let Some(window) = core.window() {
@@ -3444,21 +3521,23 @@ pub fn run() {
                     let _ = window.set_focus();
                 }
             }
-        }))
+        })) };
+    builder
         .plugin(tauri_plugin_deep_link::init())
         .setup(move |app| {
             use tauri_plugin_deep_link::DeepLinkExt;
             // Windows: %APPDATA%\VORDA Launcher Lab (общий со старым лаунчером); Linux: $XDG_DATA_HOME/VORDA Launcher Lab.
             let profile = platform::paths::profile()?;
-            let data = app.path().app_data_dir()?;
-            let local = app.path().app_local_data_dir()?;
+            let data = app_dir(app.handle(), AppDir::Data)?;
+            let local = app_dir(app.handle(), AppDir::Local)?;
             std::fs::create_dir_all(&data)?;
             // Временные папки установщика (профиль WebView2): он сам их не удаляет — без скрытых команд (Защитник, 27.11).
             {
                 let file = data.join(leftovers::FILE);
                 std::thread::spawn(move || leftovers::clean(&file, &std::env::temp_dir()));
             }
-            adopt_installer_storage(&profile, &app.path().app_config_dir()?);
+            let config = app_dir(app.handle(), AppDir::Config)?;
+            adopt_installer_storage(&profile, &config);
             let prefs = prefs::Store::new(data.join("preferences.json"));
             let current = prefs.get();
             let catalog = Arc::new(Catalog::new(local.join("catalog")));
@@ -3469,7 +3548,7 @@ pub fn run() {
             }
             pulse::init(&data);
             // Анонимная статистика: номер установки, источник из установщика, открытие лаунчера (usage.rs).
-            usage::init(&data, &app.path().app_config_dir()?, current.usage_stats);
+            usage::init(&data, &config, current.usage_stats && !test_mode());
             let core = Arc::new(Core {
                 accounts: Accounts::new(data.clone()),
                 players: GameAccounts::new(data.clone(), Some(profile.clone())),
@@ -3540,6 +3619,9 @@ pub fn run() {
             {
                 let c = core.clone();
                 tauri::async_runtime::spawn(async move {
+                    if test_mode() {
+                        return;
+                    }
                     tokio::time::sleep(std::time::Duration::from_secs(20)).await;
                     loop {
                         if let Ok(layout) = c.layout() {
@@ -3565,6 +3647,10 @@ pub fn run() {
                 .background_color(tauri::window::Color(6, 7, 10, 255))
                 .center()
                 .visible(!autostart);
+            #[cfg(debug_assertions)]
+            if let Some(home) = test_home() {
+                builder = builder.data_directory(home.join("webview"));
+            }
             if let Ok(Some(monitor)) = app.primary_monitor() {
                 let work = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
                 if w > work.width || h > work.height {
@@ -3605,7 +3691,7 @@ pub fn run() {
 
             // Ссылки vorda:// — при первом запуске и пока лаунчер открыт.
             #[cfg(any(windows, target_os = "linux"))]
-            {
+            if !test_mode() {
                 let _ = app.deep_link().register_all();
             }
             if let Ok(Some(urls)) = app.deep_link().get_current() {
@@ -3617,7 +3703,7 @@ pub fn run() {
                 std::thread::spawn(move || selftest::cleanup(&layout.instances()));
             }
             // Приглашение от установщика (если ссылки в аргументах не было).
-            if let Ok(config) = app.path().app_config_dir() {
+            if let Ok(config) = app_dir(app.handle(), AppDir::Config) {
                 let from_args = core.deep_link.lock().ok().and_then(|d| d.as_ref().filter(|l| l["kind"] == "invite").and_then(|l| l["code"].as_str().map(str::to_string)));
                 if let Some(link) = take_pending_invite(&config, from_args.as_deref(), util::time_ms()) {
                     if let Ok(mut slot) = core.deep_link.lock() {
@@ -3646,7 +3732,7 @@ pub fn run() {
             account_get, account_login, account_register, account_register_confirm, account_register_resend, account_pending,
             account_device_start, account_device_cancel, account_logout, vorda_api, genesis_install, app_update_result,
             game_accounts, game_account_add_offline, game_account_microsoft_start, game_account_microsoft_cancel, game_account_elyby_login, game_account_select, game_account_remove,
-            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, watch_arm, link_direct_status, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, trial_start, trial_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, boost_undo, boost_bench, boost_bench_cancel, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending, referral_pending,
+            link_state, link_open_world, link_set_default, link_set_pack, link_auto_open, pack_identity, nexus_status, nexus_enable, nexus_choice, wardrobe_sync, wardrobe_from_game, watch_arm, link_direct_status, party_current, party_create, party_invite, party_add_members, party_start, party_leave, pack_share_recipe, pack_invite_recipe, pack_ref, challenge_start, challenge_current, trial_start, trial_current, vorda_server_play, vorda_server_ping, quest_start, quest_current, guide_quests, guide_progress, guide_save, boost_status, boost_set, boost_report, boost_undo, boost_bench, boost_bench_cancel, watch_overlay, watch_game_fps, watch_device, watch_keep_awake, labs_get, pulse_status, pulse_apply, pulse_undo, pulse_dismiss, deep_link_pending, referral_pending,
             selftest::selftest_status, selftest::selftest_start, selftest::selftest_cancel, selftest::selftest_skip, selftest::selftest_voice, selftest::selftest_guest, selftest::selftest_report, selftest::selftest_open_report, selftest::selftest_send, selftest::selftest_clear,
             filming::filming_start, filming::filming_status, filming::filming_cancel, filming::filming_dress, filming::filming_dressed,
             clips_status, clips_list, clips_settings, clips_render, clips_cancel, clips_media, clips_export, clips_reveal, clips_copy, clips_delete, clips_pin,

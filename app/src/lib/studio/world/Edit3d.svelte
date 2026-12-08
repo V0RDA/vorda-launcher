@@ -126,8 +126,10 @@
     if (import.meta.env.DEV) (globalThis as { __vordaEdit?: unknown }).__vordaEdit = { view: v, redraw };
     rebuild = v.lastRebuild;
     redraw();
-    looks = 'wait';
-    wantLook();
+    untrack(() => {
+      looks = 'wait';
+      wantLook();
+    });
     const ro = new ResizeObserver(redraw);
     ro.observe(c);
     return () => {
@@ -147,7 +149,7 @@
     view.applyEdits(snap, on);
     rebuild = view.lastRebuild;
     redraw();
-    wantLook();
+    untrack(wantLook);
   });
 
   // Текстуры блоков из игры и модов сборки: сразу после загрузки и когда правка добавила новый вид блока

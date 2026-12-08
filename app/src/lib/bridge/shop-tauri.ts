@@ -47,30 +47,28 @@ const siteUrl = (u: unknown): string | null => {
 const num = (x: unknown, d = 0) => (Number.isFinite(Number(x)) ? Number(x) : d);
 const str = (x: unknown) => (typeof x === 'string' && x ? x : null);
 const rub = (kop: unknown) => Math.floor(num(kop) / KOP);
-export const referralRules = (x: unknown): S.Referrals['rules'] => {
-  const r = (x ?? {}) as Record<string, unknown>;
-  return { hours: num(r.hours, 3), days: num(r.days, 7), minDays: num(r.minDays, 2), friendVords: num(r.friendVords, 50), inviterVords: num(r.inviterVords, 50) };
-};
-const progressOf = (x: unknown): S.ReferralProgress | null => {
-  if (!x || typeof x !== 'object') return null;
-  const p = x as Record<string, unknown>;
-  return { minutes: num(p.minutes), needMinutes: num(p.needMinutes, 180), days: num(p.days), needDays: num(p.needDays, 2), until: str(p.until) };
-};
-export const referralFriend = (f: Record<string, unknown>): S.ReferralFriend => ({
-  nick: String(f.nickname ?? f.nick ?? 'Игрок'),
-  status: String(f.status ?? ''),
-  minutes: num(f.minutes),
-  needMinutes: num(f.needMinutes, 180),
-  days: num(f.days),
-  needDays: num(f.needDays, 2),
-  until: str(f.until),
-  review: str(f.review),
-});
-const referralMine = (x: unknown): S.Referrals['mine'] => {
-  if (!x || typeof x !== 'object') return null;
-  const a = x as Record<string, unknown>;
-  return { status: String(a.status ?? ''), kind: String(a.kind ?? 'friend'), label: str(a.label), progress: progressOf(a.progress) };
-};
+/** Ответ GET /api/referrals как в проде (site/lib/referrals.mjs view). Чего нет — того не придумываем: null / пусто. */
+export function referralsOf(d: Record<string, unknown>): S.Referrals {
+  const obj = (x: unknown) => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : null);
+  const list = (x: unknown) => (Array.isArray(x) ? (x as unknown[]).map(obj).filter((v): v is Record<string, unknown> => !!v) : []);
+  const has = (o: Record<string, unknown>, k: string) => Number.isFinite(Number(o[k])) && o[k] !== null && o[k] !== '';
+  const sh = obj(d.share);
+  const ap = obj(d.applied);
+  const code = String(d.code ?? '');
+  return {
+    code,
+    link: siteUrl(d.link) ?? `${SITE}/ref/${code}`,
+    counted: num(d.counted),
+    canApply: !!d.canApply,
+    applied: ap && typeof ap.code === 'string' ? { code: ap.code, kind: String(ap.kind ?? 'friend'), status: String(ap.status ?? ''), label: str(ap.label) } : null,
+    applyUntil: str(d.applyUntil),
+    friends: list(d.friends).map(referralFriend),
+    share: sh && ['percent', 'months', 'cap', 'start'].every((k) => has(sh, k)) ? { percent: num(sh.percent), months: num(sh.months), cap: num(sh.cap), start: num(sh.start), earned: num(sh.earned) } : null,
+    tiers: list(d.tiers).filter((t) => has(t, 'friends')).map((t) => ({ friends: num(t.friends), kind: String(t.kind ?? ''), amount: num(t.amount), reached: !!t.reached })),
+    qualifyMinutes: has(d, 'qualifyMinutes') ? num(d.qualifyMinutes) : null,
+  };
+}
+export const referralFriend = (f: Record<string, unknown>): S.ReferralFriend => ({ nick: String(f.nickname ?? f.nick ?? 'Игрок'), status: String(f.status ?? ''), minutes: num(f.minutes) });
 const CREATOR_STATUSES = ['pending', 'approved', 'rejected', 'banned'];
 export const creatorOf = (x: unknown): S.Creator => {
   const d = (x ?? {}) as Record<string, unknown>;
@@ -217,6 +215,10 @@ export function shopTauri(call: Call, api: Api): Handlers {
       // при каждом запуске такой сборки ядро кладёт последний сохранённый. Ошибка формата приходит текстом.
       // skinPlus — отдельный файл config/vorda-skinplus.json (старые моды его не видят; null — удалить)
       return await call<{ written: number }>('wardrobe_sync', { wardrobe: look, owned, skinPlus });
+    },
+    async wardrobe_from_game() {
+      // Команда ядра (08.12): из сборок с Nexus — что игрок надел в игре, если это новее выбора в Мастерской
+      return await call<{ wardrobe: object; at: number } | null>('wardrobe_from_game', {});
     },
     async quests_board() {
       const buildOf = (b: unknown): Quest['build'] => {
@@ -412,26 +414,14 @@ export function shopTauri(call: Call, api: Api): Handlers {
     },
     async referrals_get() {
       const r = await api<Record<string, unknown>>('GET', 'referrals').catch(() => null);
-      if (!r || r.status >= 300) return null;
-      const d = r.data;
-      return {
-        code: String(d.code ?? ''),
-        link: siteUrl(d.link) ?? `${SITE}/r/${String(d.code ?? '')}`,
-        counted: Number(d.counted ?? 0),
-        canApply: !!d.canApply,
-        applied: typeof d.applied === 'string' ? d.applied : d.applied ? 'да' : null,
-        applyUntil: typeof d.applyUntil === 'string' ? d.applyUntil : null,
-        friends: ((Array.isArray(d.friends) ? d.friends : []) as Record<string, unknown>[]).map(referralFriend),
-        rules: referralRules(d.rules),
-        earned: { vords: Number((d.earned as Record<string, unknown> | undefined)?.vords ?? 0), share: Number((d.earned as Record<string, unknown> | undefined)?.share ?? 0) },
-        mine: referralMine(d.applied),
-      };
+      return r && r.status < 300 && r.data ? referralsOf(r.data) : null;
     },
     async referral_apply({ code, via }) {
       const r = await api<{ error?: string; kind?: string; view?: Record<string, unknown> }>('POST', 'referrals', { code: code.trim(), ...(via && via !== 'code' ? { via } : {}) });
       if (r.status >= 300) return { ok: false, message: err(r.data, 'Код не подошёл.') };
-      const rules = referralRules(r.data.view?.rules);
-      return { ok: true, message: r.data.kind === 'blogger' ? 'Код автора принят — подарок от него уже в лаунчере.' : `Код принят. ${rules.friendVords} бонусных вордов придут, когда наиграешь ${rules.hours} ч за первые ${rules.days} дней.` };
+      if (r.data.kind === 'blogger') return { ok: true, message: 'Код автора принят — подарок от него уже в лаунчере.' };
+      const start = r.data.view ? referralsOf(r.data.view).share?.start : undefined;
+      return { ok: true, message: start ? `Код принят — +${start} бонусных вордов уже на балансе.` : 'Код принят — подарок от друга уже на балансе.' };
     },
     async creators_get() {
       const r = await api<Record<string, unknown>>('GET', 'creators').catch(() => null);

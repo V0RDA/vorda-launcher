@@ -244,7 +244,7 @@ export function createMock() {
       if (!r?.ok || !ct.includes('json')) return colorLook(palette) as Look;
       const d = (await r.json()) as { textures: string[]; looks: Record<string, BlockLook> };
       const colors = colorLook(palette).blocks;
-      return { textures: d.textures, blocks: palette.map((s, i) => d.looks[s] ?? colors[i]), source: '1.20.1', missing: 0 };
+      return { textures: d.textures, blocks: palette.map((s, i) => d.looks[s] ?? d.looks[s.replace(/\[.*$/, '')] ?? colors[i]), source: '1.20.1', missing: 0 };
     },
     async blocks(): Promise<string[]> {
       await wait(150);

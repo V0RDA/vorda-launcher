@@ -24,13 +24,13 @@ use crate::util::{self, Cancel, Res};
 use fmt::Kind;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sources::{Quests, RawLine, Scan, Source};
+use sources::{Quests, RawLine, Source};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-pub use sources::PACK_DIR;
+pub use sources::{Scan, PACK_DIR};
 
 /// Вид отката в `packtools::begin/undo` и имя папки состояния.
 const KIND: &str = "studio-translate";
@@ -54,7 +54,7 @@ fn state_dir(dir: &Path) -> PathBuf {
 // Работа автора: переводы и отметки
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Item {
     /// хеш английского текста, к которому относится перевод
     pub h: String,
@@ -63,6 +63,15 @@ pub struct Item {
     pub o: String,
     #[serde(default)]
     pub ok: bool,
+    /// когда строка менялась (мс) — для «Студии вдвоём» (`duo_changed_since`); ставит `update_work`
+    #[serde(default)]
+    pub t: u64,
+}
+
+impl Item {
+    fn same(&self, other: &Item) -> bool {
+        self.h == other.h && self.ru == other.ru && self.o == other.o && self.ok == other.ok
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -71,6 +80,27 @@ struct Work {
     v: u32,
     #[serde(default)]
     items: BTreeMap<String, Item>,
+    /// убранные строки: id → когда (мс), для «Студии вдвоём»; последние GONE_KEEP
+    #[serde(default)]
+    gone: BTreeMap<String, u64>,
+}
+
+/// Сколько отметок «строку убрали» хранить для `duo_changed_since`.
+const GONE_KEEP: usize = 20_000;
+
+/// Миллисекунды, строго растущие в пределах процесса: две правки в одну миллисекунду не сольются для `duo_changed_since`.
+fn now_ms() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let mut prev = LAST.load(Ordering::Relaxed);
+    loop {
+        let next = wall.max(prev + 1);
+        match LAST.compare_exchange_weak(prev, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return next,
+            Err(p) => prev = p,
+        }
+    }
 }
 
 fn read_work(dir: &Path) -> Work {
@@ -93,10 +123,33 @@ fn update_work<T>(dir: &Path, change: impl FnOnce(&mut Work) -> T) -> Res<T> {
     let lock = work_lock(dir);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut work = read_work(dir);
+    let before = work.items.clone();
     let out = change(&mut work);
+    stamp(&before, &mut work, now_ms());
     work.v = 1;
     write_work(dir, &work)?;
     Ok(out)
+}
+
+/// Время правки у изменённых строк и отметка «убрана» у исчезнувших — в одном месте, а не у каждого, кто пишет.
+fn stamp(before: &BTreeMap<String, Item>, work: &mut Work, now: u64) {
+    for (id, item) in work.items.iter_mut() {
+        match before.get(id) {
+            Some(old) if old.same(item) => item.t = old.t,
+            _ => item.t = now,
+        }
+    }
+    for id in before.keys().filter(|id| !work.items.contains_key(*id)) {
+        work.gone.insert(id.clone(), now);
+    }
+    work.gone.retain(|id, _| !work.items.contains_key(id));
+    if work.gone.len() > GONE_KEEP {
+        let mut by_time: Vec<(u64, String)> = work.gone.iter().map(|(k, t)| (*t, k.clone())).collect();
+        by_time.sort();
+        for (_, id) in by_time.into_iter().take(work.gone.len() - GONE_KEEP) {
+            work.gone.remove(&id);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -525,7 +578,7 @@ pub fn edit(scan: &Scan, dir: &Path, edits: &[Edit]) -> Res<usize> {
                 Some(text) => {
                     let text = clean(text);
                     let ok = ed.ok.unwrap_or(false);
-                    work.items.insert(ed.id.clone(), Item { h, ru: text, o: "manual".into(), ok });
+                    work.items.insert(ed.id.clone(), Item { h, ru: text, o: "manual".into(), ok, t: 0 });
                     n += 1;
                 }
                 None => {
@@ -540,7 +593,7 @@ pub fn edit(scan: &Scan, dir: &Path, edits: &[Edit]) -> Res<usize> {
                             let e = effective(line, None, &scan.game);
                             let Some(ru) = e.ru else { continue };
                             let o = if matches!(e.origin, "mod" | "pack") { "mod" } else { e.origin };
-                            Item { h, ru, o: o.into(), ok }
+                            Item { h, ru, o: o.into(), ok, t: 0 }
                         }
                     };
                     work.items.insert(ed.id.clone(), item);
@@ -903,12 +956,117 @@ fn save(dir: &Path, accepted: &[(String, String, Vec<String>)], origin: &str) ->
                 if work.items.get(id).is_some_and(|i| i.h == h && i.o == "manual") {
                     continue;
                 }
-                work.items.insert(id.clone(), Item { h: h.clone(), ru: ru.clone(), o: origin.into(), ok: false });
+                work.items.insert(id.clone(), Item { h: h.clone(), ru: ru.clone(), o: origin.into(), ok: false, t: 0 });
                 n += 1;
             }
         }
         n
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Студия вдвоём (studio_duo, docs/handoff/studio-duo.md): строки перевода как данные для сверки и пакетов
+// ---------------------------------------------------------------------------------------------
+
+/// Своя строка перевода (из work.json). Ключи — настоящие id строк; кодирует их `studio_duo::adapters::line_key`.
+/// Строки нет (`None`) — своего перевода нет или его отклонили: у строки перевод мода, словаря игры или английский.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DuoLine {
+    pub ru: String,
+    /// «проверено» — принять перевод
+    pub ok: bool,
+    /// откуда: ai | cache | manual | game | same | mod — чтобы перевод друга от VORDA AI не стал «правкой»
+    pub o: String,
+}
+
+impl DuoLine {
+    fn of(i: &Item) -> Self {
+        DuoLine { ru: i.ru.clone(), ok: i.ok, o: i.o.clone() }
+    }
+}
+
+/// Пакет для друга: строки с отметкой (`None` — строку убрали) и отметка для следующего вызова.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct DuoChanges {
+    pub lines: Vec<(String, Option<DuoLine>)>,
+    pub mark: u64,
+}
+
+const DUO_ORIGINS: &[&str] = &["ai", "cache", "manual", "game", "same", "mod"];
+/// Больше строк одним пакетом не принимаем (итог прогона ИИ идёт пакетами по 5000).
+const DUO_PUT_MAX: usize = 20_000;
+
+/// «Сейчас» для сверки: id → своя строка или `None`. Строка, переведённая к другому английскому (мод обновился), — `None`
+/// не считается: сверка идёт по тому, что лежит в работе.
+pub fn duo_get(dir: &Path, ids: &[String]) -> BTreeMap<String, Option<DuoLine>> {
+    let work = read_work(dir);
+    ids.iter().map(|id| (id.clone(), work.items.get(id).map(DuoLine::of))).collect()
+}
+
+/// Все свои строки — документ перевода целиком (для входа гостя в сессию).
+pub fn duo_lines(dir: &Path) -> BTreeMap<String, DuoLine> {
+    read_work(dir).items.iter().map(|(id, i)| (id.clone(), DuoLine::of(i))).collect()
+}
+
+/// Все id строк сборки по скану (настоящие, не ключи дока): studio_duo восстанавливает id по «~sha» для строк,
+/// которых ещё нет в work.json. Строки собираются на лету (источник + U+001F + ключ), поэтому `String`, не `&str`.
+pub fn duo_ids(scan: &Scan) -> impl Iterator<Item = String> + '_ {
+    scan.lines.iter().map(move |l| line_id(scan, l))
+}
+
+/// Пакет друга — одной записью work.json, под тем же замком, что перевод и редактор; без снимка «Машины времени»:
+/// в файлы сборки перевод попадает только через «Поставить в сборку». `None` или пустой текст — убрать свою строку
+/// (отклонить перевод). Хеш английского — по скану этой сборки: id, которых в ней нет, пропускаются.
+/// Сверку «было/сейчас» делает studio_duo до вызова (`duo_get`). Возвращает, сколько строк применено.
+pub fn duo_put(scan: &Scan, dir: &Path, changes: &[(String, Option<DuoLine>)]) -> Res<usize> {
+    if changes.len() > DUO_PUT_MAX {
+        return Err(format!("Слишком большой пакет перевода ({} строк, можно до {DUO_PUT_MAX}).", changes.len()));
+    }
+    let wanted: HashSet<&str> = changes.iter().map(|(id, _)| id.as_str()).collect();
+    let mut en: HashMap<String, &str> = HashMap::new();
+    for l in &scan.lines {
+        let id = line_id(scan, l);
+        if wanted.contains(id.as_str()) {
+            en.insert(id, l.en.as_str());
+        }
+    }
+    update_work(dir, |work| {
+        let mut n = 0;
+        for (id, line) in changes {
+            let Some(en) = en.get(id) else { continue };
+            match line {
+                Some(l) if !l.ru.trim().is_empty() => {
+                    let o = if DUO_ORIGINS.contains(&l.o.as_str()) { l.o.clone() } else { "manual".into() };
+                    work.items.insert(id.clone(), Item { h: fmt::hash(en), ru: clean(&l.ru), o, ok: l.ok, t: 0 });
+                    n += 1;
+                }
+                _ => {
+                    if work.items.remove(id).is_some() {
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
+    })
+}
+
+/// Что поменялось после отметки `mark` (0 — всё): свои правки, итог прогона ИИ, правки друга. Убранные строки — `None`
+/// (помнятся последние 20 000). Отметку из ответа передавать в следующий вызов.
+pub fn duo_changed_since(dir: &Path, mark: u64) -> DuoChanges {
+    let work = read_work(dir);
+    let mut next = mark;
+    let mut lines: Vec<(u64, String, Option<DuoLine>)> = Vec::new();
+    for (id, i) in work.items.iter().filter(|(_, i)| i.t > mark) {
+        next = next.max(i.t);
+        lines.push((i.t, id.clone(), Some(DuoLine::of(i))));
+    }
+    for (id, t) in work.gone.iter().filter(|(_, t)| **t > mark) {
+        next = next.max(*t);
+        lines.push((*t, id.clone(), None));
+    }
+    lines.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    DuoChanges { lines: lines.into_iter().map(|(_, id, l)| (id, l)).collect(), mark: next }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1362,6 +1520,66 @@ mod tests {
     }
 
     #[test]
+    fn duo_put_get_and_changes_since_mark() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let s = sample();
+        let ids: Vec<String> = duo_ids(&s).collect();
+        assert_eq!(ids.len(), s.lines.len());
+        assert_eq!(ids[0], line_id(&s, &s.lines[0]));
+        let gear = line_id(&s, &s.lines[0]);
+        let quest = line_id(&s, &s.lines[5]);
+        assert!(gear.contains('\u{1f}'));
+        // своя правка редактором → видна в пакете с нуля
+        edit(&s, dir, &[Edit { id: gear.clone(), ru: Some("Медная шестерня".into()), ok: Some(false) }]).unwrap();
+        let first = duo_changed_since(dir, 0);
+        assert_eq!(first.lines, vec![(gear.clone(), Some(DuoLine { ru: "Медная шестерня".into(), ok: false, o: "manual".into() }))]);
+        assert!(first.mark > 0);
+        assert!(duo_changed_since(dir, first.mark).lines.is_empty(), "после отметки — пусто");
+
+        // пакет друга: перевод VORDA AI в квест (origin сохраняется), чужой id пропускается, пустой текст не пишется
+        let ai = DuoLine { ru: "Добудь &aжелезо".into(), ok: false, o: "ai".into() };
+        let n = duo_put(&s, dir, &[(quest.clone(), Some(ai.clone())), ("mod:nope.jar\u{1f}k".into(), Some(ai.clone())), (gear.clone(), Some(DuoLine { ru: "  ".into(), ok: true, o: "evil".into() }))]).unwrap();
+        assert_eq!(n, 2, "квест записан, шестерня убрана пустым текстом");
+        let now = duo_get(dir, &[quest.clone(), gear.clone()]);
+        assert_eq!(now[&quest], Some(ai.clone()));
+        assert_eq!(now[&gear], None);
+        let since = duo_changed_since(dir, first.mark);
+        assert_eq!(since.lines.len(), 2);
+        assert!(since.lines.contains(&(gear.clone(), None)), "убранная строка — None");
+        assert!(since.lines.contains(&(quest.clone(), Some(ai.clone()))));
+
+        // принять перевод: тот же текст, ok=true — меняется только отметка и время
+        duo_put(&s, dir, &[(quest.clone(), Some(DuoLine { ok: true, ..ai.clone() }))]).unwrap();
+        let after = duo_changed_since(dir, since.mark);
+        assert_eq!(after.lines, vec![(quest.clone(), Some(DuoLine { ok: true, ..ai.clone() }))]);
+        // неизвестное происхождение — «manual»; строка вернулась — отметка «убрана» снята
+        duo_put(&s, dir, &[(gear.clone(), Some(DuoLine { ru: "Шестерня".into(), ok: false, o: "evil".into() }))]).unwrap();
+        assert_eq!(duo_get(dir, &[gear.clone()])[&gear].as_ref().unwrap().o, "manual");
+        assert!(!read_work(dir).gone.contains_key(&gear));
+        // видно в rows как своя правка
+        let page = rows(&s, dir, &RowQuery { filter: "all".into(), limit: 50, ..RowQuery::default() });
+        assert!(page.rows.iter().any(|r| r.id == quest && r.origin == "ai" && r.ok));
+        assert_eq!(duo_lines(dir).len(), 2);
+    }
+
+    #[test]
+    fn stamp_keeps_time_of_untouched_lines_and_bounds_tombstones() {
+        let item = |ru: &str| Item { h: "h".into(), ru: ru.into(), o: "ai".into(), ok: false, t: 5 };
+        let before: BTreeMap<String, Item> = [("a".to_string(), item("А")), ("b".to_string(), item("Б"))].into();
+        let mut work = Work { items: [("a".to_string(), item("А")), ("c".to_string(), item("В"))].into(), ..Work::default() };
+        stamp(&before, &mut work, 9);
+        assert_eq!(work.items["a"].t, 5, "не менялась — время прежнее");
+        assert_eq!(work.items["c"].t, 9);
+        assert_eq!(work.gone.get("b"), Some(&9));
+        let mut many = Work::default();
+        let old: BTreeMap<String, Item> = (0..GONE_KEEP + 10).map(|i| (format!("k{i}"), item("x"))).collect();
+        stamp(&old, &mut many, 1);
+        assert_eq!(many.gone.len(), GONE_KEEP);
+        assert!(now_ms() < now_ms(), "время строго растёт");
+    }
+
+    #[test]
     fn effective_origins_and_stale_translations() {
         let s = sample();
         let g = &s.game;
@@ -1369,14 +1587,14 @@ mod tests {
         assert_eq!(effective(&s.lines[2], None, g).origin, "game");
         assert_eq!(effective(&s.lines[4], None, g).origin, "same");
         assert_eq!(effective(&s.lines[0], None, g).origin, "none");
-        let fresh = Item { h: fmt::hash("Copper Gear"), ru: "Медная шестерня".into(), o: "ai".into(), ok: false };
+        let fresh = Item { h: fmt::hash("Copper Gear"), ru: "Медная шестерня".into(), o: "ai".into(), ok: false, t: 0 };
         assert_eq!(effective(&s.lines[0], Some(&fresh), g).origin, "ai");
         let stale = Item { h: fmt::hash("Old text"), ..fresh.clone() };
         assert_eq!(effective(&s.lines[0], Some(&stale), g).origin, "none", "текст мода изменился — перевод устарел");
-        let manual = Item { h: fmt::hash("Mana Jar"), ru: "Сосуд маны".into(), o: "manual".into(), ok: true };
+        let manual = Item { h: fmt::hash("Mana Jar"), ru: "Сосуд маны".into(), o: "manual".into(), ok: true, t: 0 };
         let e = effective(&s.lines[3], Some(&manual), g);
         assert_eq!((e.origin, e.ru.as_deref(), e.ok), ("manual", Some("Сосуд маны"), true), "правка автора поверх перевода мода");
-        let bad = Item { h: fmt::hash("Get &airon"), ru: "Добудь железо".into(), o: "manual".into(), ok: false };
+        let bad = Item { h: fmt::hash("Get &airon"), ru: "Добудь железо".into(), o: "manual".into(), ok: false, t: 0 };
         assert_eq!(effective(&s.lines[5], Some(&bad), g).problem.as_deref(), Some("нет &a"));
     }
 

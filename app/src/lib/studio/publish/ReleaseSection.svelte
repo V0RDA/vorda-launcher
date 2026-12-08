@@ -5,13 +5,15 @@
   import Icon from '$lib/icons/Icon.svelte';
   import { toasts } from '$lib/state/toasts.svelte';
   import { api } from './api';
+  import { duoSaved } from '../duo/hook';
   import type { Overview, PageDraft, Plan, Target } from './types';
   import { bytes, foundText, licenseText, planGroups } from './logic';
   import { searchList } from './names';
   import { loadCatalogCard } from './flag';
 
   // cfOnly — моды только с CurseForge (FTB и т. п., из диагностики): с ними .mrpack для Modrinth не выпустить
-  let { slug, o, locked, cfOnly = [] }: { slug: string; o: Overview; locked: boolean; cfOnly?: string[] } = $props();
+  // guest — Студия вдвоём: страницу проекта правит, файлы для площадок и заявку в каталог делает только хозяин
+  let { slug, o, locked, guest = false, cfOnly = [] }: { slug: string; o: Overview; locked: boolean; guest?: boolean; cfOnly?: string[] } = $props();
 
   let target = $state<Target>(untrack(() => (cfOnly.length ? 'curseforge' : 'modrinth')));
   let plan = $state<Plan | null>(null);
@@ -64,6 +66,7 @@
   async function savePage() {
     try {
       await api.save(slug, { summary, description, author });
+      duoSaved(slug, 'publish');
       page = await api.page(slug);
     } catch (e) {
       toasts.error('Не сохранилось', (e as Error).message);
@@ -84,6 +87,9 @@
 <div class="stack">
   {#if locked}<p class="err">Сначала исправь ошибки проверки — сборка у игроков не запустится.</p>{/if}
 
+  {#if guest}
+    <p class="small muted">Файлы для площадок и заявку в каталог делает хозяин сборки. Ты можешь править страницу проекта — он увидит правки сразу.</p>
+  {:else}
   {#if loadCatalogCard}
     {#await loadCatalogCard() then m}<m.default {slug} {locked} />{/await}
   {/if}
@@ -132,6 +138,7 @@
       </div>
     {/if}
   </section>
+  {/if}
 
   <section class="card">
     <div class="hd"><h4>Страница проекта</h4><span class="grow"></span><span class="tag">черновик</span></div>

@@ -613,3 +613,203 @@ fn draft_check_bounds() {
     let big = Spec { removed: (0..200_000).map(|i| format!("somemod:recipes/very_long_recipe_name_{i}")).collect(), ..Spec::default() };
     assert!(big.check().unwrap_err().contains("МБ"));
 }
+
+// ------------------------------------------------------------------ Студия вдвоём: рецепты через ядро studio_duo
+use crate::studio_duo::ops::{apply, inverse, ops_from_diff, Op, Outcome};
+use crate::studio_duo::schema::Module;
+
+fn duo_pick() -> NewRecipe {
+    NewRecipe {
+        name: "copper_pickaxe".into(),
+        kind: "shaped".into(),
+        pattern: vec!["CCC".into(), " S ".into(), " S ".into()],
+        key: BTreeMap::from([("C".into(), "minecraft:copper_ingot".into()), ("S".into(), "minecraft:stick".into())]),
+        result: "minecraft:iron_pickaxe".into(),
+        count: 1,
+        ..NewRecipe::default()
+    }
+}
+
+fn duo_base() -> Spec {
+    Spec {
+        schema: 1,
+        target: "kubejs".into(),
+        recipes: vec![duo_pick()],
+        removed: vec!["thermal:a".into()],
+        loot: vec![LootEdit { table: "minecraft:blocks/stone".into(), ..Default::default() }],
+        trades: vec![TradeEdit { id: Some("minecraft:farmer/1/bread".into()), wants_count: 3, ..Default::default() }],
+        ..Spec::default()
+    }
+}
+
+fn duo_v(s: &Spec) -> Value {
+    serde_json::to_value(s).unwrap()
+}
+fn duo_spec(v: &Value) -> Spec {
+    serde_json::from_value(v.clone()).unwrap()
+}
+fn duo_ops(before: &Spec, after: &Spec) -> Vec<Op> {
+    let mut n = 0;
+    ops_from_diff(Module::Recipes, "Misha", 1, &duo_v(before), &duo_v(after), || {
+        n += 1;
+        format!("g{n}")
+    })
+}
+fn duo_applied(o: Outcome) -> (Vec<Op>, Value) {
+    match o {
+        Outcome::Applied(a, d) => (a, d),
+        x => panic!("не применилось: {x:?}"),
+    }
+}
+
+#[test]
+fn recipes_through_duo_core() {
+    let host0 = duo_base();
+    // гость: меняет результат рецепта, добавляет новую сделку и свой рецепт
+    let mut g = duo_base();
+    g.recipes[0].count = 2;
+    g.recipes.push(NewRecipe { name: "ladder_x".into(), result: "minecraft:ladder".into(), ..duo_pick() });
+    g.trades.push(TradeEdit { id: Some("new/k1".into()), profession: "minecraft:farmer".into(), level: 1, wants: "minecraft:dirt".into(), wants_count: 8, gives: "minecraft:emerald".into(), gives_count: 1, ..Default::default() });
+    let gops = duo_ops(&host0, &g);
+    let paths: Vec<&str> = gops.iter().map(|o| o.path.as_str()).collect();
+    assert_eq!(paths, ["recipes[copper_pickaxe].count", "recipes[ladder_x]", "trades[new/k1]"], "по элементам, не списком целиком");
+
+    // хозяин тем временем правит добычу — другое место, без конфликта
+    let mut h = duo_base();
+    h.loot[0].add.push(LootAdd { item: "minecraft:flint".into(), weight: 1.0, ..Default::default() });
+    let (done, doc) = duo_applied(apply(&duo_v(&h), &gops, false));
+    assert_eq!(done.len(), 3);
+    let merged = duo_spec(&doc);
+    assert_eq!(merged.check(), Ok(()));
+    assert_eq!(merged.loot[0].add.len(), 1, "правка хозяина осталась");
+    assert_eq!(merged.recipes[0].count, 2);
+    assert_eq!(merged.trades[1].existing(), None, "new/… — новая сделка");
+    // из него строится скрипт
+    let mut r = Reader::new("1.20.1", None);
+    r.add_root("t", "mod", PathBuf::new(), false);
+    let p = r.finish();
+    let f = Fmt::of("1.20.1");
+    let ctx = Ctx { pack: &p, fmt: &f, loader: "forge", mode: Mode::Kubejs, data_format: None, kubejs_legacy: false, almost_unified: false, has_create: false };
+    assert!(build(&merged, &ctx).is_err(), "сделки в 1.20.1 — честный отказ");
+    let s = build(&Spec { trades: vec![], ..merged.clone() }, &ctx).unwrap().script.unwrap();
+    assert!(s.contains(r#".id("vorda_studio:ladder_x")"#), "{s}");
+
+    // повтор того же пакета — «уже применено», не конфликт
+    let (again, _) = duo_applied(apply(&doc, &gops, false));
+    assert!(again.is_empty());
+
+    // отмена: обратные правки в обратном порядке → документ хозяина до правок гостя
+    let mut seq = 0;
+    let undo: Vec<Op> = done
+        .iter()
+        .rev()
+        .map(|o| {
+            seq += 1;
+            inverse(&Op { seq, ..o.clone() }, "Host", format!("u{seq}"), 2)
+        })
+        .collect();
+    let (_, back) = duo_applied(apply(&doc, &undo, true));
+    assert_eq!(duo_spec(&back), h, "отмена вернула всё, кроме правки хозяина");
+
+    // конфликт: оба поменяли количество
+    let mut h2 = duo_base();
+    h2.recipes[0].count = 4;
+    match apply(&duo_v(&h2), &gops, false) {
+        Outcome::Conflicts(c) => {
+            assert_eq!(c.len(), 1);
+            assert_eq!(c[0].now, json!(4));
+        }
+        x => panic!("{x:?}"),
+    }
+
+    // гость не меняет «куда писать»
+    let mut t = duo_base();
+    t.target = "worlds".into();
+    let top = duo_ops(&host0, &t);
+    assert_eq!(top[0].path, "target");
+    assert!(matches!(apply(&duo_v(&host0), &top, false), Outcome::Rejected(_)));
+    assert!(matches!(apply(&duo_v(&host0), &top, true), Outcome::Applied(..)), "хозяин — может");
+
+    // ключ пути и имя внутри расходятся → дубль имени; ядро применит, save_draft (Spec::check) откажет
+    let forged = Op { k: "add".into(), path: "recipes[other]".into(), before: Value::Null, after: duo_v(&host0)["recipes"][0].clone(), ..gops[0].clone() };
+    match apply(&duo_v(&host0), &[forged], false) {
+        Outcome::Rejected(_) => {} // ядро сверяет ключ пути с ключом элемента
+        Outcome::Applied(_, bad) => assert!(duo_spec(&bad).check().unwrap_err().contains("дважды"), "{bad}"),
+        x => panic!("{x:?}"),
+    }
+
+    // removed — целиком: двое убирают разные рецепты → конфликт (договор v1)
+    let (mut a, mut b) = (duo_base(), duo_base());
+    a.removed.push("x:one".into());
+    b.removed.push("x:two".into());
+    let (_, after_a) = duo_applied(apply(&duo_v(&host0), &duo_ops(&host0, &a), true));
+    assert!(matches!(apply(&after_a, &duo_ops(&host0, &b), false), Outcome::Conflicts(_)));
+
+    // предел правки 256 КБ
+    let mut huge = duo_base();
+    huge.removed = (0..20_000).map(|i| format!("somemod:recipe_{i}")).collect();
+    assert!(matches!(apply(&duo_v(&host0), &duo_ops(&host0, &huge), false), Outcome::Rejected(_)));
+}
+
+/// Иконки «как у Ice and Fire» (1.20.1): модели загрузчика Forge с `base`, яйцо призыва по шаблону без своей
+/// текстуры, ступени с битой ссылкой на верх, HD-текстура 512×512. Всё — настоящий JAR во временной папке.
+#[test]
+fn icons_for_loader_models_eggs_stairs_and_hd() {
+    use super::img::{decode, encode, Img};
+    use std::io::Write;
+    let png = |w: u32, h: u32, rgb: [u8; 3]| encode(&Img { w, h, px: (0..w * h).flat_map(|_| [rgb[0], rgb[1], rgb[2], 255]).collect() });
+    let dir = tempfile::tempdir().unwrap();
+    let jar = dir.path().join("iceandfire-2.1.13-1.20.1.jar");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+        let opt = zip::write::SimpleFileOptions::default();
+        let mut put = |name: &str, bytes: &[u8]| {
+            z.start_file(name, opt).unwrap();
+            z.write_all(bytes).unwrap();
+        };
+        // ванильные шаблоны (в сборке они из клиента игры)
+        put("assets/minecraft/models/item/generated.json", br#"{"parent":"builtin/generated"}"#);
+        put("assets/minecraft/models/item/handheld.json", br#"{"parent":"item/generated"}"#);
+        put("assets/minecraft/models/item/template_spawn_egg.json", br#"{"parent":"item/generated","textures":{"layer0":"item/spawn_egg","layer1":"item/spawn_egg_overlay"}}"#);
+        put("assets/minecraft/textures/item/spawn_egg.png", &png(16, 16, [255, 255, 255]));
+        // пятна — только в правом нижнем углу
+        put("assets/minecraft/textures/item/spawn_egg_overlay.png", &encode(&Img { w: 16, h: 16, px: (0..256u32).flat_map(|i| [255, 255, 255, if i % 16 >= 12 && i / 16 >= 12 { 255 } else { 0 }]).collect() }));
+        put(
+            "assets/minecraft/models/block/stairs.json",
+            br##"{"textures":{"particle":"#side"},"elements":[{"from":[0,0,0],"to":[16,8,16],"faces":{"up":{"texture":"#top"},"north":{"texture":"#side"},"east":{"texture":"#side"}}},{"from":[8,8,0],"to":[16,16,16],"faces":{"up":{"texture":"#top"},"north":{"texture":"#side"},"east":{"texture":"#side"}}}]}"##,
+        );
+        // мод
+        put(
+            "assets/iceandfire/models/item/dragonsteel_fire_pickaxe.json",
+            br#"{"loader":"forge:separate_transforms","gui_light":"front","base":{"parent":"minecraft:item/handheld","textures":{"layer0":"iceandfire:item/dragonsteel_fire_pickaxe"}},"perspectives":{"firstperson_righthand":{"parent":"iceandfire:item/dragonsteel_fire_pickaxe_3d"}}}"#,
+        );
+        put("assets/iceandfire/textures/item/dragonsteel_fire_pickaxe.png", &png(16, 16, [200, 60, 30]));
+        put("assets/iceandfire/models/item/spawn_egg_fire_dragon.json", br#"{"parent":"minecraft:item/template_spawn_egg"}"#);
+        put("assets/iceandfire/models/item/dragon_bone_block_stairs.json", br#"{"parent":"iceandfire:block/dragon_bone_block_stairs"}"#);
+        put("assets/iceandfire/models/block/dragon_bone_block_stairs.json", br#"{"parent":"minecraft:block/stairs","textures":{"bottom":"iceandfire:block/nope","top":"iceandfire:block/dragon_bone_block","side":"iceandfire:block/nope_side"}}"#);
+        put("assets/iceandfire/textures/block/dragon_bone_block.png", &png(16, 16, [230, 220, 190]));
+        put("assets/iceandfire/models/item/dragonsteel_ice_ingot.json", br#"{"parent":"item/generated","textures":{"layer0":"iceandfire:item/dragonsteel_ice_ingot"}}"#);
+        put("assets/iceandfire/textures/item/dragonsteel_ice_ingot.png", &png(512, 512, [120, 180, 255]));
+        z.finish().unwrap();
+    }
+    let mut r = Reader::new("1.20.1", None);
+    let root = r.add_root("Ice and Fire", "mod", jar.clone(), true);
+    scan::read_root(&mut r, root, &jar, true, &|_| false).unwrap();
+    let p = r.finish();
+    let icon = |id: &str| scan::icon(&p, id).and_then(|b| decode(&b)).unwrap_or_else(|| panic!("нет иконки {id}"));
+
+    let pick = icon("iceandfire:dragonsteel_fire_pickaxe");
+    assert_eq!((pick.w, pick.get(8, 8)), (16, [200, 60, 30, 255]), "модель загрузчика: текстура из base");
+
+    let egg = icon("iceandfire:spawn_egg_fire_dragon");
+    let (a, b) = (egg.get(0, 0), egg.get(15, 15));
+    assert!(a[0] == a[1] && a[1] == a[2] && a[0] > 100, "яйцо светло-серое: {a:?}");
+    assert!(b[0] == b[1] && b[0] < 100, "пятна тёмно-серые: {b:?}");
+
+    let stairs = icon("iceandfire:dragon_bone_block_stairs");
+    assert_eq!(stairs.get(8, 8)[..3], [230, 220, 190], "боковой грани нет — следующая текстура модели");
+
+    let hd = icon("iceandfire:dragonsteel_ice_ingot");
+    assert!(hd.w <= 64 && hd.h <= 64, "HD-текстура ужата: {}×{}", hd.w, hd.h);
+    assert_eq!(hd.get(1, 1)[..3], [120, 180, 255]);
+}

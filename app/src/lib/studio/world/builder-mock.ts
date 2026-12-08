@@ -43,7 +43,7 @@ export function mockTransport() {
         score: 8,
         title: 'Мельница в тумане',
         preview: { url: '/studio/world/preset-mill.jpg', width: 960, height: 540 },
-        file: { url: '', name: 'Мельница в тумане.nbt', bytes: 0, sha256: '', size: [192, 62, 192], blocks: 438_528, needsMods: ['tall-crops'], expiresAt: new Date(Date.now() + 3_600_000).toISOString() },
+        file: { url: '', name: 'Мельница в тумане.nbt', bytes: 0, sha256: '', size: [192, 62, 192], blocks: 438_528, needsMods: ['tall-crops'], quality: { floating: 0, holes: 0, entrances: 3, unreachable: 0, dark: 0, chestsBlocked: 0, rooms: 4, furnished: 4 }, expiresAt: new Date(Date.now() + 3_600_000).toISOString() },
       };
     }
     const [stage, progress, text] = STAGES[i];
@@ -91,6 +91,8 @@ export function mockTransport() {
       if (st.active) return out(409, { error: 'Одна сцена за раз — дождись этой.', code: 'already_running', scene: st.active });
       if (prompt.length < 8) return out(422, { error: 'Опиши сцену подробнее — хотя бы пару слов о месте и настроении.', code: 'prompt_short' });
       if (prompt.includes('запрет')) return out(422, { error: 'Такую сцену строитель не сделает. Опиши другое место.', code: 'prompt_blocked' });
+      const pal = (body as { palette?: { blocks?: unknown[] } })?.palette;
+      if (pal && (!Array.isArray(pal.blocks) || pal.blocks.length > 200)) return out(422, { error: 'Палитра сборки не подошла.', code: 'palette_invalid' });
       if (!st.allowed) return out(429, { error: 'Сцены на сегодня закончились.', code: 'limit_day', resetsAt: st.limits.day.resetsAt });
       used = { day: used.day + 1 };
       const s = { id: `mock${scenes.length + 1}`, status: 'queued' as const, stage: 'queued' as const, round: 0, rounds: 3, progress: 0, text: '', position: 1, prompt, title: null, score: null, createdAt: new Date().toISOString(), preview: null, file: null, error: null, refunded: false, t0: Date.now() };

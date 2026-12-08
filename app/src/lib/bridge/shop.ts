@@ -123,41 +123,35 @@ export interface ProfileFull {
   passport: Passport | null;
   banned: string | null;
 }
-/** Друг по ссылке (site/lib/referrals.mjs view): status pending — играет, qualified — засчитан, review — на проверке,
- *  expired — не набрал часы за срок. Минуты и дни — в окне засчитывания (до until). */
+/** Друг по ссылке (site/lib/referrals.mjs view, как в проде): pending — ещё не засчитан, qualified — засчитан,
+ *  review — один компьютер или сеть с тобой, ждёт проверки командой. minutes — наигранные минуты, не больше часа. */
 export interface ReferralFriend {
   nick: string;
   status: string;
   minutes: number;
-  needMinutes: number;
-  days: number;
-  needDays: number;
-  until: string | null;
-  /** Почему на проверке (общее устройство, одна сеть, …) — только для status 'review' */
-  review: string | null;
 }
-export interface ReferralProgress {
-  minutes: number;
-  needMinutes: number;
-  days: number;
-  needDays: number;
-  until: string | null;
+/** Ступень награды за друзей (tiers сайта): 1 — доля с пополнений, 3 — плащ «Знамя у костра», 10 — VORDA+. */
+export interface ReferralTier {
+  friends: number;
+  kind: string;
+  amount: number;
+  reached: boolean;
 }
 export interface Referrals {
   code: string;
   link: string;
   counted: number;
   canApply: boolean;
-  /** Чей код применён к этому аккаунту (код друга или автора) */
-  applied: string | null;
+  /** Какой код применён к этому аккаунту (друга или автора) */
+  applied: { code: string; kind: string; status: string; label: string | null } | null;
   applyUntil: string | null;
   friends: ReferralFriend[];
-  /** Условия (меняет владелец в админке): часы за дни в разные дни и награда обоим */
-  rules: { hours: number; days: number; minDays: number; friendVords: number; inviterVords: number };
-  /** Уже получено за друзей: бонусные ворды и доля с пополнений друзей */
-  earned: { vords: number; share: number };
-  /** Мой прогресс по чужому коду (пока друг меня не засчитал) */
-  mine: { status: string; kind: string; label: string | null; progress: ReferralProgress | null } | null;
+  /** Доля с пополнений друга: percent % за months мес., не больше cap с одного друга; start — подарок другу сразу.
+   *  null — сайт не прислал: строку не показываем. */
+  share: { percent: number; months: number; cap: number; start: number; earned: number } | null;
+  tiers: ReferralTier[];
+  /** Сколько минут игры нужно другу (плюс пополнение или испытание); null — не прислал */
+  qualifyMinutes: number | null;
 }
 /** Программа контент-мейкеров (site/lib/creators.mjs). Деньги — в рублях (сайт хранит копейки). */
 export type CreatorStatus = 'pending' | 'approved' | 'rejected' | 'banned';
@@ -260,6 +254,8 @@ export interface ShopCommands {
   /** Записать образ и купленные движения в сборки с модом Nexus */
   /** skinPlus — выбор VORDA Skin+ для config/vorda-skinplus.json (null — удалить файл) */
   wardrobe_save: [{ look: object; owned: object; skinPlus?: object | null }, { written: number }];
+  /** Образ, надетый в игре (мод пишет config/vorda-wardrobe.json), если он новее выбора в лаунчере; иначе null */
+  wardrobe_from_game: [void, { wardrobe: object; at: number } | null];
   /** capped — задание засчитано, но ворды за задания недели закончились (общий лимит 15) */
   quest_claim: [{ id: string }, Simple & { reward?: number; capped?: boolean }];
   challenges_list: [void, ChallengesBoard];

@@ -4,7 +4,8 @@
 // Выбор блока под курсором — луч по сетке (DDA), без чтения пикселей с видеокарты. Рисуем по запросу, без цикла.
 import { buildMesh, FLOATS, type Mesh, type Tile } from '$lib/museum/mesh';
 import { colorLook } from '$lib/museum/demo';
-import { buildAtlas, daylight } from '$lib/museum/renderer';
+import { daylight } from '$lib/museum/renderer';
+import { entityParts } from './entity';
 import type { BlockLook, Look } from '$lib/museum/api';
 import { unify, type WorldPreview } from '$lib/museum/world';
 import { paint, rotState, touchedChunks, type EditGroup, type V3 } from './edits';
@@ -190,6 +191,8 @@ export class EditView {
     this.looks = looksOf(this.palette);
     this.textured = 0;
     this.tiles = [];
+    this.cap = 0;
+    this.urls = [];
     this.base = g.grid;
     this.grid = g.grid.slice();
     this.shown = [];
@@ -287,8 +290,16 @@ export class EditView {
    *  с тех пор сменилась, ответ не подходит). Атлас новый — перестраиваем все куски (это редко: новый вид блока). */
   async setLook(look: Look, palette: string[]): Promise<boolean> {
     if (palette.length > this.palette.length || palette.some((s, i) => this.palette[i] !== s) || look.blocks.length !== palette.length) return false;
-    const { canvas, tiles } = await buildAtlas(look.textures);
+    // атлас с запасом (64, 256, 1024… плиток): новый вид блока не сдвигает старые плитки — перестраиваем только
+    // куски, где он стоит. Ядро собирает текстуры по порядку палитры, так что у старых состояний номера те же.
+    const cap = Math.max(64, 4 ** Math.ceil(Math.log(Math.max(1, look.textures.length)) / Math.log(4)));
+    const same = cap === this.cap && this.urls.every((u, i) => look.textures[i] === u);
+    const { canvas, tiles } = await atlasOf([...look.textures, ...Array<string>(cap - look.textures.length).fill('')]);
     if (palette.some((s, i) => this.palette[i] !== s)) return false;
+    const was = this.textured;
+    this.cap = cap;
+    this.urls = look.textures.slice();
+    fastLeaves(canvas, tiles, look, palette);
     const gl = this.gl;
     if (this.tex) gl.deleteTexture(this.tex);
     this.tex = gl.createTexture();
@@ -298,16 +309,38 @@ export class EditView {
     this.tiles = tiles;
     // без текстуры (нет в игре на этом ПК) — остаются цвета редактора с формами лестницы и факела
     const colors = looksOf(this.palette);
-    this.looks = this.palette.map((_, i) => (i < look.blocks.length && look.blocks[i].kind !== 'color' ? look.blocks[i] : colors[i]));
+    this.looks = this.palette.map((s, i) => {
+      const b = look.blocks[i] as (BlockLook & { entity?: number }) | undefined;
+      if (!b) return colors[i];
+      // сундук и шалкер — форма по текстуре сущности (entity.ts), остальное — модель блока из игры
+      const ent = typeof b.entity === 'number' ? entityParts(s, b.entity) : null;
+      if (ent) return { ...b, kind: 'model', parts: ent, translucent: false };
+      return b.kind !== 'color' ? lighter(b) : colors[i];
+    });
     this.textured = palette.length;
     const t0 = performance.now();
-    const all = allChunks(this.size);
-    for (const k of all) {
+    const keys = same && was ? this.chunksWith(was) : allChunks(this.size);
+    for (const k of keys) {
       const [cx, cy, cz] = k.split(',').map(Number);
       this.rebuild(cx, cy, cz);
     }
-    this.lastRebuild = { chunks: all.size, ms: Math.round(performance.now() - t0) };
+    this.lastRebuild = { chunks: keys.size, ms: Math.round(performance.now() - t0) };
     return true;
+  }
+  private cap = 0;
+  private urls: string[] = [];
+  /** Куски, где стоят состояния с номером from и дальше. */
+  private chunksWith(from: number): Set<string> {
+    const out = new Set<string>();
+    const [sx, , sz] = this.size;
+    for (let i = 0; i < this.grid.length; i++)
+      if (this.grid[i] >= from) {
+        const x = i % sx,
+          z = Math.floor(i / sx) % sz,
+          y = Math.floor(i / (sx * sz));
+        out.add(`${Math.floor(x / CHUNK)},${Math.floor(y / CHUNK)},${Math.floor(z / CHUNK)}`);
+      }
+    return out;
   }
 
   private upload(solid: Float32Array, glass: Float32Array): Gpu {
@@ -488,6 +521,98 @@ function shift(m: Mesh, o: V3) {
       a[v + 1] += o[1];
       a[v + 2] += o[2];
     }
+}
+
+const TILE = 64;
+/** Атлас редактора: плитки 64×64 — текстура сущности (сундук, шалкер) целиком, блоки 16×16 — ×4 без сглаживания;
+ *  у анимаций — первый кадр. Полтекселя внутрь — без «швов» соседних плиток. */
+async function atlasOf(urls: string[]): Promise<{ canvas: HTMLCanvasElement; tiles: Tile[] }> {
+  const cols = Math.max(1, Math.ceil(Math.sqrt(urls.length)));
+  const side = cols * TILE;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = side;
+  const g = canvas.getContext('2d', { willReadFrequently: true })!;
+  g.imageSmoothingEnabled = false;
+  const imgs = await Promise.all(
+    urls.map(
+      (u) =>
+        new Promise<HTMLImageElement | null>((res) => {
+          if (!u.startsWith('data:image/png;base64,')) return res(null);
+          const i = new Image();
+          i.onload = () => res(i.width > 0 && i.width <= 512 && i.height <= 8192 ? i : null);
+          i.onerror = () => res(null);
+          i.src = u;
+        }),
+    ),
+  );
+  const h = 0.5 / side;
+  const tiles = imgs.map((img, n) => {
+    const x = (n % cols) * TILE,
+      y = Math.floor(n / cols) * TILE;
+    let opaque = false;
+    if (img) {
+      g.drawImage(img, 0, 0, img.width, Math.min(img.width, img.height), x, y, TILE, TILE);
+      const px = g.getImageData(x, y, TILE, TILE).data;
+      opaque = true;
+      for (let i = 3; i < px.length; i += 4)
+        if (px[i] < 250) {
+          opaque = false;
+          break;
+        }
+    }
+    return { x: x / side + h, y: y / side + h, w: TILE / side - 2 * h, h: TILE / side - 2 * h, opaque };
+  });
+  return { canvas, tiles };
+}
+
+/** Та же картинка меньшим числом граней — блок, который выглядит кубом, должен и закрывать соседей как куб
+ *  (мельница: трава, пашня и пшеница давали 70 % треугольников):
+ *  • куб с накладками того же размера (трава: «бок» + окрашенная накладка) — только основной куб, зелень уже в
+ *    текстуре бока; • почти куб (пашня, тропинка — 15/16) — полный куб; • плоскость (посевы) — одна сторона из двух:
+ *    отсечения задних граней в редакторе нет, её и так видно с обеих сторон. */
+export function lighter(b: BlockLook): BlockLook {
+  if (b.kind !== 'model' || b.translucent || !b.parts.length) return b;
+  const all = (p: BlockLook['parts'][number]) => p.faces.length === 6 && p.faces.every(Boolean);
+  const cube = (p: BlockLook['parts'][number], lo: number, hi: number) => p.from.every((v) => v <= lo) && p.to.every((v) => v >= hi);
+  const [first] = b.parts;
+  if (b.parts.length > 1 && all(first) && b.parts.every((p) => cube(p, 0.01, 15.99))) return { ...b, parts: [first] };
+  if (b.parts.length === 1 && all(first) && cube(first, 1, 15) && !cube(first, 0.01, 15.99)) return { ...b, parts: [{ ...first, from: [0, 0, 0], to: [16, 16, 16] }] };
+  let flat = false;
+  const parts = b.parts.map((p) => {
+    const axis = [0, 1, 2].find((a) => Math.abs(p.to[a] - p.from[a]) < 0.01);
+    if (axis === undefined) return p;
+    // грани по оси плоскости: y — 0/1, z — 2/3, x — 4/5; вторую убираем, если есть первая
+    const [a, c] = axis === 1 ? [0, 1] : axis === 2 ? [2, 3] : [4, 5];
+    if (!p.faces[a] || !p.faces[c]) return p;
+    flat = true;
+    return { ...p, faces: p.faces.map((f, i) => (i === c ? null : f)) };
+  });
+  return flat ? { ...b, parts } : b;
+}
+
+/** Листва как в игре на «быстрой» графике: текстура без прозрачности, блок закрывает соседей. Иначе крона из тысяч
+ *  блоков рисует все внутренние грани (у мельницы ИИ-строителя — больше половины всех треугольников сцены). */
+function fastLeaves(canvas: HTMLCanvasElement, tiles: Tile[], look: Look, palette: string[]) {
+  const ids = new Set<number>();
+  palette.forEach((s, i) => {
+    if (/leaves/.test(s.replace(/\[.*$/, ''))) for (const p of look.blocks[i]?.parts ?? []) for (const f of p.faces) if (f) ids.add(f.tex);
+  });
+  if (!ids.size) return;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  if (!g) return;
+  const side = canvas.width;
+  for (const i of ids) {
+    const t = tiles[i];
+    if (!t) continue;
+    const x = Math.round(t.x * side - 0.5),
+      y = Math.round(t.y * side - 0.5),
+      w = Math.round(t.w * side + 1),
+      h = Math.round(t.h * side + 1);
+    const img = g.getImageData(x, y, w, h);
+    for (let k = 3; k < img.data.length; k += 4) img.data[k] = 255;
+    g.putImageData(img, x, y);
+    t.opaque = true;
+  }
 }
 
 /** Полупрозрачная коробка подсветки (формат вершин меша Музея, flag 4 — цвет без света). */

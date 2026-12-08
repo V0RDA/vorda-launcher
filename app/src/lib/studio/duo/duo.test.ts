@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mockApi } from './api';
 import { onDuoChanged } from './hook';
 import { localPair } from './link';
-import { colorOf, conflictText, journalRows, marksBy, mergeJournal, parseMsg, valueText } from './logic';
+import { colorOf, conflictText, journalRows, marksBy, mergeJournal, objectOf, parseMsg, valueText } from './logic';
 import { MockCore, get, parse } from './mockcore';
 import { DuoSession } from './session.svelte';
 import type { Op } from './types';
@@ -163,6 +163,9 @@ describe('studio duo', { timeout: 20_000 }, () => {
     expect(valueText({ title: 'Хлеб' })).toBe('«Хлеб»');
     const a = { v: 1, id: 'a', by: 'x', at: 1, seq: 1, m: 'quests', k: 'set', path: 'p', before: 1, after: 2, label: '' } as Op;
     expect(mergeJournal([a], [a, { ...a, seq: 2 }]).map((o) => o.seq)).toEqual([1, 2]);
+    // двоеточие внутри названия — часть объекта (тест на двух профилях, 08.12)
+    expect(objectOf('Квест «Бастион: штурм»: название «а» → «б»')).toBe('Квест «Бастион: штурм»');
+    expect(objectOf('Награда: предмет')).toBe('Награда');
   });
 });
 

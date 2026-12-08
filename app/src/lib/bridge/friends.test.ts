@@ -1,6 +1,6 @@
 // Друзья с сайта: разбор GET friends ({items} со статусами) и «в сети / играет».
 import { describe, expect, it } from 'vitest';
-import { friendItems, presenceOf } from './friends';
+import { activityLabel, friendItems, presenceOf } from './friends';
 
 describe('друзья с сайта', () => {
   it('{items} сайта, массив и старое {friends} — один список; мусор отбрасывается', () => {
@@ -19,6 +19,18 @@ describe('друзья с сайта', () => {
     expect(presenceOf({ lastSeen: ago(10) }, now)).toBe('offline');
     expect(presenceOf({ presence: 'away' }, now)).toBe('away');
     expect(presenceOf({ status: 'accepted' }, now)).toBe('offline');
+  });
+  it('экран лаунчера — «в сети» и по-русски, а не library/catalog/playing (08.12)', () => {
+    const now = Date.parse('2026-12-08T12:00:00Z');
+    const ago = (min: number) => new Date(now - min * 60_000).toISOString();
+    expect(presenceOf({ activity: 'library', activityAt: ago(1), lastSeen: ago(1) }, now)).toBe('online');
+    expect(presenceOf({ activity: 'playing', activityAt: ago(1), lastSeen: ago(1) }, now)).toBe('playing');
+    expect(activityLabel('library')).toBe('В библиотеке');
+    expect(activityLabel('catalog')).toBe('Выбирает сборку');
+    expect(activityLabel('playing')).toBeNull();
+    expect(activityLabel('Играет в Immortal')).toBe('Играет в Immortal');
+    expect(activityLabel('somethingnew')).toBe('В лаунчере');
+    expect(activityLabel(null)).toBeNull();
   });
 });
 

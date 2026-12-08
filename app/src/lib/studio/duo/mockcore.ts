@@ -6,8 +6,10 @@ type Step = { f: string } | { k: string };
 
 const KEYS: Partial<Record<ModuleId, Record<string, string>>> = {
   quests: { groups: 'id', chapters: 'id', quests: 'id', tasks: 'id', rewards: 'id', links: 'id', tables: 'id' },
-  recipes: { recipes: 'name', unify: 'material', loot: 'table', ores: 'feature', spawns: 'entity', trades: 'id' },
+  recipes: { recipes: 'name', unify: 'material', loot: 'table', ores: 'feature', spawns: 'entity', trades: 'id', removed: '.' },
 };
+/** Ключ элемента; '.' — сам элемент (убранные рецепты — множество id), как path::SELF_KEY в ядре. */
+const keyOf = (e: unknown, kf: string) => String(kf === '.' ? e : (e as Record<string, unknown>)?.[kf]);
 const NOUN: Record<string, string> = { chapters: 'Глава', quests: 'Квест', tasks: 'Задача', rewards: 'Награда', recipes: 'Рецепт', loot: 'Добыча', lines: 'Строка' };
 const FIELD: Record<string, string> = {
   title: 'название',
@@ -43,7 +45,7 @@ export function get(doc: unknown, p: Step[], m: ModuleId): unknown {
   for (const s of p) {
     if (Array.isArray(cur)) {
       const kf = KEYS[m]?.[parent];
-      cur = kf && 'k' in s ? cur.find((e) => String((e as Record<string, unknown>)?.[kf]) === s.k) : undefined;
+      cur = kf && 'k' in s ? cur.find((e) => keyOf(e, kf) === s.k) : undefined;
     } else if (cur && typeof cur === 'object') cur = (cur as Record<string, unknown>)[name(s)];
     else return undefined;
     parent = name(s);
@@ -60,7 +62,7 @@ export function put(doc: Record<string, unknown>, p: Step[], val: unknown, m: Mo
     if (Array.isArray(cur)) {
       const kf = KEYS[m]?.[parent];
       if (!kf || !('k' in s)) throw new Error('Путь правки не совпадает с документом.');
-      const at = cur.findIndex((e) => String((e as Record<string, unknown>)?.[kf]) === s.k);
+      const at = cur.findIndex((e) => keyOf(e, kf) === s.k);
       if (last) {
         if (val === null || val === undefined) {
           if (at >= 0) cur.splice(at, 1);
@@ -153,7 +155,7 @@ export class MockCore {
       if (eq(b, a)) return;
       const kf = KEYS[m]?.[parent];
       if (Array.isArray(b) && Array.isArray(a) && kf) {
-        const key = (e: unknown) => String((e as Record<string, unknown>)?.[kf]);
+        const key = (e: unknown) => keyOf(e, kf);
         for (const e of b) {
           const other = a.find((x) => key(x) === key(e));
           if (other === undefined) out.push(this.#op(m, by, `${path}[${key(e)}]`, e, null));

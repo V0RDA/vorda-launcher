@@ -74,6 +74,17 @@ class Channel implements Link {
     this.#dc.onclose = () => {
       if (this.path === 'direct') this.#shut('lost');
     };
+    // друг закрыл окно или перезагрузил страницу без «пока»: канал данных об этом молчит, а соединение — нет
+    // (тест на двух профилях, 08.12). «disconnected» бывает и на миг (смена сети) — ждём 10 с.
+    let lost: ReturnType<typeof setTimeout> | null = null;
+    this.#pc.onconnectionstatechange = () => {
+      if (this.path !== 'direct' || this.#closed) return;
+      const st = this.#pc.connectionState;
+      if (lost) clearTimeout(lost);
+      lost = null;
+      if (st === 'failed' || st === 'closed') this.#shut('lost');
+      else if (st === 'disconnected') lost = setTimeout(() => this.#pc.connectionState !== 'connected' && this.#shut('lost'), 10_000);
+    };
     this.#pc.onicecandidate = (e) => {
       if (e.candidate && this.#dc.readyState !== 'open') void this.#signal('ice', e.candidate.toJSON());
     };
@@ -204,6 +215,15 @@ class Channel implements Link {
 
   close(why = 'left') {
     if (this.#closed) return;
+    // напрямую — «пока» сразу по каналу: при закрытии окна запрос к сайту может не успеть
+    if (this.path === 'direct' && this.#dc.readyState === 'open') {
+      try {
+        const bye: Msg = { t: 'bye', nick: '', why: why === 'kicked' || why === 'closed' || why === 'pack' ? why : 'left' };
+        for (const f of split(JSON.stringify(bye), ++this.#sent)) this.#dc.send(f);
+      } catch {
+        /* канал уже рвётся */
+      }
+    }
     void this.#signal('bye', { why }).catch(() => undefined).then(() => api('DELETE', `studio-duo/sessions/${this.id}`).catch(() => undefined));
     this.#shut(why);
   }

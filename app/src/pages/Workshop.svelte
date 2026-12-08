@@ -24,6 +24,7 @@
   import { withProcWings } from '$lib/workshop/procWings';
   import { dragScroll } from '$lib/workshop/dragScroll';
   import { RARITY, SLOT_NAME, TABS, buildGraffiti, buildItems, plural, stateOf, visible, vords, type CatalogFile, type Filter, type GraffitiFile, type Sort, type TabId, type WItem } from '$lib/workshop/catalog';
+  import { LOOK_FROM_GAME } from '$lib/workshop/gameLook';
   import { DEFAULT_LOOK, LOOK_SLOTS, conflictOf, keysOf, migrateAccountSkin, missing, modLook, normalizeLook, onlyOwned, ownedFile, sameLook, wear, type Look } from '$lib/workshop/look';
   import { capeTexture, presetSkin, SCENES } from '$lib/workshop/texture';
   import { SKIN_WIRE_MAX, fitSkin, readSkinFile, skinUrl } from '$lib/workshop/skins';
@@ -121,6 +122,17 @@
     if (!file) return;
     const n = normalizeLook($state.snapshot(saved), exists);
     if (n && !sameLook(n, saved)) saved = look = n;
+  });
+  // 08.12: надето в игре (lib/workshop/gameLook.ts, после выхода из игры) — новое «надето»; начатая примерка остаётся
+  $effect(() => {
+    const on = (e: Event) => {
+      const n = (e as CustomEvent<Look>).detail;
+      const trying = !sameLook(look, saved);
+      saved = n;
+      if (!trying) look = n;
+    };
+    window.addEventListener(LOOK_FROM_GAME, on);
+    return () => window.removeEventListener(LOOK_FROM_GAME, on);
   });
   const lookKeys = $derived(keysOf(look));
   const savedKeys = $derived(keysOf(saved));
@@ -300,7 +312,7 @@
   let buying = $state<WItem[] | null>(null);
   let busy = $state(false);
   let walletOpen = $state(false);
-  let walletTab = $state<'topup' | 'plus' | 'history' | 'promo'>('topup');
+  let walletTab = $state<'topup' | 'plus' | 'history'>('topup');
   let walletNeed = $state(0);
   const cost = $derived((buying ?? []).reduce((s, i) => s + (i.price ?? 0), 0));
   // Сколько бонусных списать — общий блок окна оплаты (lib/pay, владелец 4.12); null — максимум, как раньше.

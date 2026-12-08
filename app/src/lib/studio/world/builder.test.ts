@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeBuilder, limitsText, plusHint, reasonText, resetText, sceneFile, sha256hex, stageText, type BuilderStatus, type Scene } from './builder';
+import { makeBuilder, qualityText, limitsText, plusHint, reasonText, resetText, sceneFile, sha256hex, stageText, type BuilderStatus, type Scene } from './builder';
 
 const status = (over: Partial<BuilderStatus> = {}): BuilderStatus => ({
   enabled: true,
@@ -39,7 +39,7 @@ describe('ИИ-строитель: клиент API', () => {
     expect(limitsText(free)).toBe('Осталось сегодня: 3 из 5');
     expect(plusHint(free)).toBe('С VORDA+ — 10 в день');
     expect(plusHint(status())).toBe('');
-    expect(reasonText(status({ allowed: false, reason: 'budget_day', service: { state: 'ok', queue: 0, text: 'бюджет' } }))).toBe('Очередь на сегодня заполнена, попробуй завтра.');
+    expect(reasonText(status({ allowed: false, reason: 'budget_day', service: { state: 'ok', queue: 0, text: 'бюджет' } }))).toBe('Очередь на сегодня заполнена, попробуй завтра — запрос не потрачен.');
     // старый сервер: месячный лимит ещё есть
     expect(limitsText(status({ limits: { day: { used: 1, limit: 3, resetsAt: '' }, month: { used: 4, limit: 20, resetsAt: '' } } }))).toBe('Осталось сегодня: 2 из 3 · в этом месяце 16 из 20');
     const now = new Date(2026, 11, 7, 12, 0);
@@ -62,3 +62,25 @@ describe('ИИ-строитель: клиент API', () => {
     await expect(sceneFile({ name: 'a.zip', bytes: 99, sha256: sha, data })).rejects.toThrow(/повреждённым/);
   });
 });
+
+describe('отчёт о проверке сцены', () => {
+  it('коротко, только важное', () => {
+    expect(qualityText(null)).toBe('');
+    expect(qualityText({ rooms: 5, furnished: 5, unreachable: 0, entrances: 3, floating: 0, holes: 0, dark: 0, chestsBlocked: 0 })).toBe('Проверено: 5 комнат, все обставлены, всё достижимо, 3 входа, без висящих блоков и дыр.');
+    expect(qualityText({ rooms: 2, furnished: 1, unreachable: 1, entrances: 1, floating: 2, holes: 1 })).toBe('Проверено: 2 комнаты, обставлено 1, недостижимых мест: 1, 1 вход, замечаний: 3.');
+  });
+});
+
+describe('статус v2: компьютер и новый аккаунт', () => {
+  const st = (over: Partial<BuilderStatus>): BuilderStatus => ({ enabled: true, plus: false, allowed: true, reason: null, limits: { day: { used: 1, limit: 5, resetsAt: '' }, plusDay: 10, month: null }, service: { state: 'ok', queue: 0, text: null }, prompt: { min: 8, max: 600 }, active: null, ...over });
+  it('счёт компьютера меньше личного — показываем его', () => {
+    expect(limitsText(st({ limits: { day: { used: 1, limit: 5, resetsAt: '' }, device: { used: 4, limit: 5 } } }))).toBe('Осталось сегодня: 1 из 5 — счёт общий на этот компьютер');
+    expect(limitsText(st({ limits: { day: { used: 1, limit: 5, resetsAt: '' }, device: null } }))).toBe('Осталось сегодня: 4 из 5');
+  });
+  it('готовая фраза сервера важнее своей', () => {
+    expect(reasonText(st({ allowed: false, reason: 'limit_device', text: 'На этом ПК лимит.' }))).toBe('На этом ПК лимит.');
+    const now = new Date(2026, 11, 8, 12, 0);
+    expect(reasonText(st({ allowed: false, reason: 'account_new', availableAt: new Date(2026, 11, 9, 9, 30).toISOString() }), now)).toBe('Строитель откроется через сутки после регистрации — завтра в 09:30.');
+  });
+});
+

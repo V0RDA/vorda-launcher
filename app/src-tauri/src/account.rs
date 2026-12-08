@@ -1,5 +1,7 @@
 //! Аккаунт VORDA (BRIDGE §11): вход, регистрация с кодом, вход кодом устройства, выход, запросы к API сайта.
 //! Ключ входа (`vt_…`) хранится зашифрованным DPAPI; пароль никуда не сохраняется.
+pub mod hw;
+
 use crate::credential_store;
 use crate::net;
 use crate::util::{self, Res};
@@ -364,6 +366,8 @@ fn offline_text(error: &reqwest::Error) -> String {
 fn timeout_for(route: &str) -> Duration {
     match route.split('?').next().unwrap_or_default() {
         "assistant" | "assistant/fix-plan" | "support/crash-report" | "museum/media" | "worlds/sync" => Duration::from_secs(120),
+        // ИИ-агент квестов Студии: главы пишутся параллельно, сайт укладывается в 115 с
+        "ai-quests/generate" => Duration::from_secs(150),
         _ => Duration::from_secs(20),
     }
 }
@@ -472,6 +476,13 @@ impl Accounts {
         let mut request = self.0.client.request(method, url).timeout(timeout_for(route)).header("Accept", "application/json");
         if let Some(token) = token {
             request = request.bearer_auth(token);
+        }
+        // Лимиты ИИ «на компьютер» (ИИ-строитель, ИИ-агент квестов): хеши железа, как у старого лаунчера (hw.rs).
+        // Не прочиталось — заголовка нет, лимит идёт по сети. На остальные маршруты не ставим — решение владельца.
+        if hw::wants(route) {
+            if let Some(value) = hw::header(self.0.file.parent()).await {
+                request = request.header("X-Vorda-Hw", value);
+            }
         }
         // Сайт принимает любой не-GET только с телом JSON (service.mjs: 415 «Требуется JSON.»). Вызов без тела —
         // `{}`: так 05.12 «Зайти» в «Поиске пати» (POST lobbies/:id/join без тела) упиралось в эту ошибку.

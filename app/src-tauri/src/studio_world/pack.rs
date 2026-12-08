@@ -332,6 +332,14 @@ pub fn datapack(cfg: &WorldConfig, mc: &str, st: Option<&Structure>) -> Res<Data
     let bdir = if new_dirs { "tags/block" } else { "tags/blocks" };
     files.push((format!("data/{NS}/{bdir}/free.json"), free_blocks_tag()));
     files.extend(extra);
+    // таблицы добычи постройки (ИИ-строитель v2): обе папки — 1.21+ читает loot_table, старые версии — loot_tables
+    for (name, json) in st.map(|s| s.loot.as_slice()).unwrap_or_default() {
+        if let Some((ns, path)) = name.split_once(':') {
+            for dir in ["loot_table", "loot_tables"] {
+                files.push((format!("data/{ns}/{dir}/{path}.json"), json.clone().into_bytes()));
+            }
+        }
+    }
     Ok(Datapack { files, warnings, parts: parts_n })
 }
 
@@ -753,5 +761,47 @@ mod tests {
             ("GameRules", c(vec![("doDaylightCycle", s("true"))])),
         ]);
         nbt::write_gzip(b"", &c(vec![("Data", data)]))
+    }
+
+    #[test]
+    fn ai_datapack_brings_loot_tables_into_the_world() {
+        use crate::link::world::nbt::Tag;
+        use std::io::Write;
+        // датапак ИИ-строителя v2: сундук со ссылкой на свою таблицу и сама таблица в обеих папках
+        let chest = c(vec![("Name", s("minecraft:chest")), ("Properties", c(vec![("facing", s("north")), ("type", s("single")), ("waterlogged", s("false"))]))]);
+        let block = c(vec![
+            ("pos", Tag::List(3, vec![Tag::Int(0), Tag::Int(0), Tag::Int(0)])),
+            ("state", Tag::Int(0)),
+            ("nbt", c(vec![("id", s("minecraft:chest")), ("LootTable", s("vorda:mill/kitchen"))])),
+        ]);
+        let root = c(vec![("DataVersion", Tag::Int(3465)), ("size", Tag::List(3, vec![Tag::Int(1), Tag::Int(1), Tag::Int(1)])), ("palette", Tag::List(10, vec![chest])), ("blocks", Tag::List(10, vec![block]))]);
+        let table = r#"{"type":"minecraft:chest","pools":[{"rolls":{"min":2,"max":4},"entries":[{"type":"minecraft:item","name":"minecraft:bread","weight":5}]}]}"#;
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default();
+            z.start_file("pack.mcmeta", o).unwrap();
+            z.write_all(br#"{"pack":{"pack_format":15,"description":"x"}}"#).unwrap();
+            z.start_file("data/vorda/structure/mill.nbt", o).unwrap();
+            z.write_all(&nbt::write_gzip(b"", &root)).unwrap();
+            for dir in ["loot_table", "loot_tables"] {
+                z.start_file(format!("data/vorda/{dir}/mill/kitchen.json"), o).unwrap();
+                z.write_all(table.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let mut st = formats::parse_file("scene.zip", buf.get_ref()).unwrap();
+        assert_eq!(st.loot.len(), 1, "одна таблица, хоть и в двух папках");
+        assert_eq!(crate::studio_world::safety::sanitize(&mut st).loot, 0);
+        // хранение в сборке не теряет таблицы
+        let st = formats::load(&formats::store(&st)).unwrap();
+        let dp = datapack(&cfg(), "1.20.1", Some(&st)).unwrap();
+        for p in ["data/vorda/loot_tables/mill/kitchen.json", "data/vorda/loot_table/mill/kitchen.json"] {
+            assert!(dp.files.iter().any(|(f, _)| f == p), "{p}");
+        }
+        let part = dp.files.iter().find(|(f, _)| f.ends_with("part_0.nbt")).unwrap();
+        let (_, nbt_root) = nbt::read_gzip(&part.1).unwrap();
+        let be = formats::list(nbt_root.get("blocks")).iter().find_map(|b| b.get("nbt")).unwrap();
+        assert_eq!(be.get("LootTable").and_then(Tag::text).as_deref(), Some("vorda:mill/kitchen"));
     }
 }

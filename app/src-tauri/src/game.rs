@@ -722,6 +722,10 @@ impl Game {
         // Образ из Мастерской — в сборку с Nexus, свежий на каждый запуск. Сначала — права по сайту (аудит R2-6):
         // сохранённый файл можно поправить руками. Нет сети — образ как сохранён в последний раз.
         if nexus.is_some() {
+            // Надетое в прошлой игре (мод пишет файл сам) — сначала в сохранённый образ, иначе запись ниже его затрёт.
+            if let Err(e) = crate::wardrobe::read_back(&deps.profile, std::slice::from_ref(&dir)) {
+                log_line(&dir, &format!("[VORDA] Образ из игры не прочитан: {e}"));
+            }
             if let Some((catalog, plan)) = crate::wardrobe_rights(&deps.accounts).await {
                 crate::wardrobe::reverify_saved(&deps.profile, &catalog, &plan);
             }

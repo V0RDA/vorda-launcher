@@ -60,13 +60,36 @@ pub fn strip(m: Module, doc: &Value) -> Value {
 /// Разница документов: правки (путь, было, стало). Списки по ключу сравниваются по элементам, остальные — целиком.
 pub fn diff(m: Module, before: &Value, after: &Value) -> Vec<(String, Value, Value)> {
     let mut out = Vec::new();
-    let (b, a) = (strip(m, before), strip(m, after));
+    let (mut b, mut a) = (strip(m, before), strip(m, after));
+    // документа не было (мир ещё не создан) или его убрали — правки по полям: путь «весь документ» пустой и не
+    // проходит проверку (тест на двух профилях, 08.12: первый «Сохранить» мира не доходил до друга)
+    if b.is_null() && a.is_object() {
+        b = Value::Object(Default::default());
+    } else if a.is_null() && b.is_object() {
+        a = Value::Object(Default::default());
+    }
     walk(m.key(), &b, &a, &mut Vec::new(), None, &mut out);
     out
 }
 
+/// Равенство документов, где число — это число: 0 и 0.0, -180 и -180.0 одно и то же. Конфиг мира хозяин пишет
+/// с плавающей точкой (`"pitch": 0.0`), а документ гостя приходит через JS (`0`) — без этого пустые правки
+/// встречали конфликт и тянули за собой весь пакет (тест на двух профилях, 08.12).
+pub fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => match (x.as_i64(), y.as_i64(), x.as_u64(), y.as_u64()) {
+            (Some(p), Some(q), _, _) => p == q,
+            (_, _, Some(p), Some(q)) => p == q,
+            _ => x.as_f64() == y.as_f64(),
+        },
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w))),
+        _ => a == b,
+    }
+}
+
 fn walk(key: KeyFn, b: &Value, a: &Value, at: &mut Vec<Step>, field: Option<&str>, out: &mut Vec<(String, Value, Value)>) {
-    if b == a {
+    if same(b, a) {
         return;
     }
     match (b, a) {
@@ -183,10 +206,10 @@ pub fn apply(doc: &Value, ops: &[Op], host_sender: bool) -> Outcome {
             Err(e) => return Outcome::Rejected(e),
         };
         let now = path::get(&cur, &p, key).cloned().unwrap_or(Value::Null);
-        if now == op.after {
+        if same(&now, &op.after) {
             continue;
         }
-        if now != op.before {
+        if !same(&now, &op.before) {
             conflicts.push(Conflict { op: op.clone(), now });
             continue;
         }
@@ -213,7 +236,7 @@ pub fn merge_remote(local: &Value, base: &Value, ops: &[Op]) -> Value {
         let Ok(p) = path::parse(&op.path) else { continue };
         let mine = path::get(&cur, &p, key).cloned().unwrap_or(Value::Null);
         let was = path::get(base, &p, key).cloned().unwrap_or(Value::Null);
-        if mine != was && mine != op.after {
+        if !same(&mine, &was) && !same(&mine, &op.after) {
             continue; // у гостя своя неотправленная правка здесь
         }
         let val = if op.after.is_null() { None } else { Some(op.after.clone()) };
@@ -256,6 +279,7 @@ pub fn short(v: &Value) -> String {
                 format!("«{t}»")
             }
         }
+        Value::Array(a) if a.is_empty() => "—".into(),
         Value::Array(a) if a.iter().all(|x| x.is_number()) && a.len() <= 4 => a.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "),
         Value::Array(a) if a.iter().all(|x| x.is_string()) && a.len() <= 3 => a.iter().map(short).collect::<Vec<_>>().join(", "),
         Value::Array(a) => format!("{} шт.", a.len()),
@@ -279,6 +303,18 @@ pub fn label(op: &Op, doc: &Value, after_doc: &Value) -> String {
     let m = op.m;
     let key = m.key();
     let Ok(p) = path::parse(&op.path) else { return op.path.clone() };
+    // убранные рецепты — множество id: правка про один рецепт
+    if let (Module::Recipes, [Step::Field(f), Step::Key(id)]) = (m, p.as_slice()) {
+        if f == "removed" {
+            let id: String = id.chars().take(60).collect();
+            let what = match op.k.as_str() {
+                "add" => format!("Рецепты: убран «{id}»"),
+                "del" => format!("Рецепты: вернули «{id}»"),
+                _ => format!("Рецепты: «{id}»"),
+            };
+            return if op.undoes.is_some() { format!("Отмена: {what}") } else { what };
+        }
+    }
     // где кончается последний объект с ключом
     let mut parts: Vec<String> = Vec::new();
     let mut last_obj = 0;
@@ -304,7 +340,12 @@ pub fn label(op: &Op, doc: &Value, after_doc: &Value) -> String {
         _ => {
             let place = parts.last().cloned().unwrap_or_else(|| m.title().to_string());
             let field = if rest.is_empty() { String::new() } else { format!(": {}", rest.join(" → ")) };
-            format!("{place}{field} {} → {}", short(&op.before), short(&op.after))
+            // значения-слова мира — как в панели: «сложность «Нормальная» → «Сложная»», не «normal» → «hard»
+            let word = |v: &Value| match (rest.as_slice(), v.as_str(), p.last()) {
+                ([_], Some(s), Some(Step::Field(f))) => m.value(f, s).map(|w| format!("«{w}»")).unwrap_or_else(|| short(v)),
+                _ => short(v),
+            };
+            format!("{place}{field} {} → {}", word(&op.before), word(&op.after))
         }
     };
     if op.undoes.is_some() {

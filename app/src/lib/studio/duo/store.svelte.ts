@@ -87,6 +87,13 @@ class DuoStore {
 
 export const duo = new DuoStore();
 
+// окно закрыли или перезагрузили — попрощаться, чтобы у друга не висел «призрак» (тест на двух профилях, 08.12)
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    for (const s of Object.values(duo.sessions)) if (s.status !== 'closed') s.leave();
+  });
+}
+
 // ------------------------------------------------------------------ превью без ядра
 
 /** Книга и мир для превью — та же «Мельница», что в моках квестов. */

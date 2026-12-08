@@ -3,7 +3,7 @@
 // или конфликт. Присутствие (где кто, курсор) — отдельными сообщениями, в журнал не попадает.
 import type { AvatarId } from '$lib/bridge';
 import type { DuoApi } from './api';
-import { emitChanged } from './hook';
+import { bumpRev, duoLock, emitChanged } from './hook';
 import type { Link } from './link';
 import { mergeJournal, throttle } from './logic';
 import type { ConflictView, Here, LinkPath, Member, ModuleId, Msg, Op } from './types';
@@ -122,6 +122,8 @@ export class DuoSession {
           this.#links.set(nick, link);
           this.path = link.path;
           const docs = await this.api.snapshot(this.slug);
+          // постройка мира — до документов: ядро гостя соберёт по ней стартовый мир, когда запишет конфиг
+          if ((docs.world as { source?: { kind?: string } } | null | undefined)?.source?.kind) await this.#sendFiles('world', [link]);
           this.members = [...this.members.filter((x) => x.nick !== m.nick), { nick: m.nick, avatar: m.avatar, avatarUrl: m.avatarUrl ?? null, host: false, seen: Date.now(), path: link.path }];
           link.send({ t: 'welcome', host: this.me.nick, members: this.members, docs, journal: this.journal.slice(-500) });
           this.#broadcast({ t: 'members', members: this.members }, m.nick);
@@ -141,22 +143,40 @@ export class DuoSession {
     });
   }
 
-  async #hostApply(batch: Op[], by: string, fromHost: boolean, reply?: Link) {
-    const r = await this.api.hostReceive(this.slug, batch, by, fromHost).catch((e: Error) => ({ t: 'rejected' as const, why: e.message }));
+  /** notify — ядро записало файл модуля за панель (правка друга, отмена): панель перечитает. */
+  async #hostApply(batch: Op[], by: string, fromHost: boolean, reply?: Link, notify = by !== this.me.nick) {
+    const m = batch[0]?.m;
+    if (!m) return;
+    // запись по очереди с автосохранением панели (hook.duoLock), счётчик — до того, как очередь отпустят
+    const r = await duoLock(this.slug, m, async () => {
+      const r = await this.api.hostReceive(this.slug, batch, by, fromHost).catch((e: Error) => ({ t: 'rejected' as const, why: e.message }));
+      if (r.t === 'applied' && r.ops.length && notify) bumpRev(this.slug, m);
+      return r;
+    });
     if (r.t === 'applied') {
       if (!r.ops.length) return;
       this.journal = mergeJournal(this.journal, r.ops);
+      // хозяин сменил карту — сначала файл постройки, потом правки (тест на двух профилях, 08.12)
+      if (fromHost && r.ops.some((o) => o.m === 'world' && /^(source|mode)\b/.test(o.path))) await this.#sendFiles('world', [...this.#links.values()]);
       this.#broadcast({ t: 'applied', ops: r.ops });
-      if (by !== this.me.nick) {
-        this.#remember(r.ops);
-        emitChanged(this.slug, r.ops[0].m);
-      }
+      if (by !== this.me.nick) this.#remember(r.ops);
+      if (notify) emitChanged(this.slug, m);
     } else if (r.t === 'conflict') {
       if (reply) reply.send({ t: 'conflict', conflicts: r.conflicts });
       else this.conflicts = [...this.conflicts, ...r.conflicts];
     } else {
       if (reply) reply.send({ t: 'rejected', why: r.why });
       else this.note = r.why;
+    }
+  }
+
+  /** Файлы модуля, без которых документ у гостя не записать. Мир: постройка (стартовый мир гость соберёт сам). */
+  async #sendFiles(m: ModuleId, to: Link[]) {
+    const names = m === 'world' ? ['source.vsw'] : [];
+    for (const name of names) {
+      const f = await this.api.fileGet(this.slug, m, name).catch(() => null);
+      if (!f) continue; // «Мир-шаблон» — постройки нет
+      for (const l of to) l.send({ t: 'file', m, name: f.name, data: f.data });
     }
   }
 
@@ -172,23 +192,35 @@ export class DuoSession {
   async #guestMsg(m: Msg) {
     switch (m.t) {
       case 'welcome': {
-        await this.api.adopt(this.slug, m.docs);
+        const ids = Object.keys(m.docs) as ModuleId[];
+        await this.#locked(ids, async () => {
+          await this.api.adopt(this.slug, m.docs);
+          for (const id of ids) bumpRev(this.slug, id);
+        });
         this.journal = mergeJournal([], m.journal);
         this.members = m.members;
         this.status = 'live';
-        for (const id of Object.keys(m.docs) as ModuleId[]) emitChanged(this.slug, id);
+        for (const id of ids) emitChanged(this.slug, id);
         return;
       }
       case 'applied': {
         if (!m.ops.length) return;
-        await this.api.guestReceive(this.slug, m.ops);
+        const theirs = m.ops.some((o) => o.by !== this.me.nick);
+        await this.#locked([m.ops[0].m], async () => {
+          await this.api.guestReceive(this.slug, m.ops);
+          if (theirs) bumpRev(this.slug, m.ops[0].m);
+        });
         this.journal = mergeJournal(this.journal, m.ops);
-        if (m.ops.some((o) => o.by !== this.me.nick)) {
+        if (theirs) {
           this.#remember(m.ops.filter((o) => o.by !== this.me.nick));
           emitChanged(this.slug, m.ops[0].m);
         }
         return;
       }
+      case 'file':
+        // только хозяин шлёт файлы; ядро ещё раз проверит вид и размер (никаких jar и скриптов)
+        await this.api.filePut(this.slug, m.m, m.name, m.data, true).catch((e: Error) => (this.note = e.message));
+        return;
       case 'conflict':
         this.conflicts = [...this.conflicts, ...m.conflicts.filter((c) => c.op.by === this.me.nick || !c.op.by)];
         return;
@@ -205,6 +237,12 @@ export class DuoSession {
         this.#closed(byeText(m.why ?? 'closed'));
         return;
     }
+  }
+
+  /** Запись нескольких модулей разом (документы от хозяина) — по очереди с панелями каждого. */
+  #locked<T>(ms: ModuleId[], job: () => Promise<T>): Promise<T> {
+    const [first, ...rest] = ms;
+    return first ? duoLock(this.slug, first, () => this.#locked(rest, job)) : job();
   }
 
   // ------------------------------------------------------------------ общее
@@ -224,7 +262,11 @@ export class DuoSession {
   resolve(c: ConflictView, keepMine: boolean) {
     return this.#serial(async () => {
       this.conflicts = this.conflicts.filter((x) => x !== c && x.op.id !== c.op.id);
-      const op = await this.api.resolve(this.slug, c, keepMine);
+      const op = await this.#locked([c.op.m], async () => {
+        const op = await this.api.resolve(this.slug, c, keepMine);
+        if (!keepMine) bumpRev(this.slug, c.op.m);
+        return op;
+      });
       if (!keepMine) emitChanged(this.slug, c.op.m);
       if (!op) return;
       if (this.host) return this.#hostApply([op], this.me.nick, true);
@@ -241,8 +283,7 @@ export class DuoSession {
       });
       if (!op) return;
       if (this.host) {
-        await this.#hostApply([op], this.me.nick, true);
-        emitChanged(this.slug, op.m);
+        await this.#hostApply([op], this.me.nick, true, undefined, true);
       } else this.#links.get('host')?.send({ t: 'ops', batch: [op] });
     });
   }

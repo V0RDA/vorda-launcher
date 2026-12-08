@@ -218,7 +218,7 @@
           <div class="flags">
             <label><input type="checkbox" checked={a.toast !== false} onchange={(e) => (a.toast = e.currentTarget.checked)} /> тост</label>
             <label><input type="checkbox" checked={a.chat !== false} onchange={(e) => (a.chat = e.currentTarget.checked)} /> в чат</label>
-            <label><input type="checkbox" bind:checked={a.hidden} /> скрытое</label>
+            <label><input type="checkbox" checked={!!a.hidden} onchange={(e) => (a.hidden = e.currentTarget.checked)} /> скрытое</label>
           </div>
         </section>
       {/if}

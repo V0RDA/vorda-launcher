@@ -1,13 +1,17 @@
 <script lang="ts">
   // Студия: recipes — значок предмета: текстура из JAR (блоки — кубиком, как в инвентаре). Пока грузится — серая
-  // клетка слота с лёгкой пульсацией; буква — только если иконки у предмета правда нет. Тег помечен решёткой.
+  // клетка слота с лёгкой пульсацией; иконки у предмета правда нет — силуэт по виду (кирка, броня, блок) или буква.
+  // Тег помечен решёткой.
+  import Icon from '$lib/icons/Icon.svelte';
   import { useCtx } from './ctx.svelte';
+  import { silhouette } from './logic';
 
   let { id, size = 32, count = 0, title = '' }: { id: string; size?: number; count?: number; title?: string } = $props();
   const c = useCtx();
   const src = $derived(c.icons[id]);
   const none = $derived(!src && !!c.missing[id]);
   const tag = $derived(id.startsWith('#'));
+  const sil = $derived(tag ? '' : silhouette(id));
   const letter = $derived((c.name(id).replace(/^любой\s+/, '').split(/[:/]/).pop() ?? '?').charAt(0).toUpperCase());
   let shown = $state(false);
   let el: HTMLSpanElement | undefined = $state();
@@ -28,7 +32,7 @@
     {#if !shown}<i class="slot"></i>{/if}
     <img {src} alt="" draggable="false" class:on={shown} onload={() => (shown = true)} />
   {:else if none}
-    <b>{letter}</b>
+    <b>{#if sil}<Icon name={sil} size={Math.round(size * 0.58)} />{:else}{letter}{/if}</b>
   {:else}
     <i class="slot wait"></i>
   {/if}

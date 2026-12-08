@@ -375,7 +375,8 @@ fn journal_keeps_limit_and_author_lookup() {
 
 #[test]
 fn translate_keys_fit_paths_and_come_back() {
-    use super::adapters::{line_key, translate_edits};
+    use super::adapters::{line_key, translate_changes, translate_doc};
+    use crate::studio_translate::DuoLine;
     let plain = "ars_nouveau:book\u{1f}worn_notebook/entries/x.json#pages.0.text";
     assert_eq!(line_key(plain), plain, "обычный id — как есть");
     let odd = "src\u{1f}pages[0].text";
@@ -388,11 +389,18 @@ fn translate_keys_fit_paths_and_come_back() {
     assert_ne!(line_key(odd), line_key(&long));
     // документ на ключах → правки на настоящих id; чужой ключ, которого у меня нет, отбрасывается
     let ids: BTreeMap<String, String> = [plain, odd].iter().map(|i| (line_key(i), i.to_string())).collect();
-    let before = json!({"lines": {}});
-    let doc = json!({"lines": {line_key(odd): {"ru": "Страница", "ok": true}, plain: {"ru": "Тетрадь", "ok": false}, "~00000000000000000000000000000000": {"ru": "x"}}});
-    let mut e: Vec<(String, Option<String>)> = translate_edits(&before, &doc, &ids).into_iter().map(|e| (e.id, e.ru)).collect();
-    e.sort();
-    assert_eq!(e, vec![(plain.to_string(), Some("Тетрадь".into())), (odd.to_string(), Some("Страница".into()))]);
+    let line = |ru: &str, ok: bool, o: &str| DuoLine { ru: ru.into(), ok, o: o.into() };
+    let before = translate_doc([(plain.to_string(), line("Блокнот", false, "ai"))].into());
+    assert_eq!(before["lines"][plain], json!({"ru": "Блокнот", "ok": false, "o": "ai"}));
+    let doc = json!({"lines": {line_key(odd): {"ru": "Страница", "ok": true, "o": "manual"}, "~00000000000000000000000000000000": {"ru": "x"}}});
+    let mut e = translate_changes(&before, &doc, &ids);
+    e.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(e, vec![(plain.to_string(), None), (odd.to_string(), Some(line("Страница", true, "manual")))]);
+    // пустой текст — убрать свою строку; ok без «o» — ручная правка
+    let doc = json!({"lines": {plain: {"ru": "  ", "ok": true}, line_key(odd): {"ru": "Лист", "ok": true}}});
+    let mut e = translate_changes(&before, &doc, &ids);
+    e.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(e, vec![(plain.to_string(), None), (odd.to_string(), Some(line("Лист", true, "manual")))]);
 }
 
 #[test]
@@ -405,6 +413,27 @@ fn added_element_key_must_match_its_place() {
     assert_eq!(doc["recipes"].as_array().unwrap().len(), 1, "дубль не появился");
     path::put(&mut doc, &p, Some(json!({"out": "y"})), key).unwrap();
     assert_eq!(doc["recipes"][1]["name"], "other", "ключа нет — ставится из пути");
+}
+
+#[test]
+fn first_world_reaches_friend_by_fields() {
+    // мира у сборки не было: хозяин впервые сохранил — правки по полям, у друга тот же конфиг (тест 08.12)
+    let (hd, gd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut host = Mem::default();
+    host.docs.insert(Module::World, Value::Null);
+    let mut guest = Mem::default();
+    begin(hd.path(), &mut host).unwrap();
+    for (m, doc) in snapshot(&mut host).unwrap() {
+        adopt(gd.path(), &mut guest, m, &doc).unwrap();
+    }
+    let cfg = json!({"mode": "structure", "source": {"kind": "ai", "reference": "m.nbt"}, "spawn": [6, 70, 73], "kit": []});
+    host.docs.insert(Module::World, cfg.clone());
+    let mine = local_ops(hd.path(), &mut host, Module::World, "author", 1, ids()).unwrap();
+    assert_eq!(mine.len(), 4);
+    assert!(mine.iter().all(|o| !o.path.is_empty() && o.k == "add"), "{mine:?}");
+    let done = applied(host_receive(hd.path(), &mut host, mine, "author", true, 2).unwrap());
+    guest_receive(gd.path(), &mut guest, &done).unwrap();
+    assert_eq!(guest.docs[&Module::World], cfg);
 }
 
 #[test]
@@ -425,4 +454,74 @@ fn world_lists_by_key_and_old_configs_whole() {
     let ops = ops::diff(Module::World, &old, &old2);
     assert_eq!(ops.len(), 1);
     assert_eq!(ops[0].0, "kit");
+}
+
+#[test]
+fn whole_and_float_numbers_are_the_same_value() {
+    // у хозяина конфиг мира с плавающей точкой, у гостя тот же документ прошёл через JS (тест на двух профилях, 08.12)
+    let host = json!({"pitch": 0.0, "yaw": -180.0, "spawn": [6, 70, 73], "difficulty": "normal"});
+    let guest = json!({"pitch": 0, "yaw": -180, "spawn": [12, 70, 73], "difficulty": "hard"});
+    let d = ops::diff(Module::World, &json!({"pitch": 0, "yaw": -180, "spawn": [6, 70, 73], "difficulty": "normal"}), &guest);
+    let paths: Vec<&str> = d.iter().map(|x| x.0.as_str()).collect();
+    assert_eq!(paths, ["difficulty", "spawn"]);
+    let mut n = 0;
+    let ops = ops::ops_from_diff(Module::World, "друг", 1, &json!({"pitch": 0, "yaw": -180, "spawn": [6, 70, 73], "difficulty": "normal"}), &guest, || {
+        n += 1;
+        format!("w{n}")
+    });
+    match ops::apply(&host, &ops, false) {
+        ops::Outcome::Applied(done, doc) => {
+            assert_eq!(done.len(), 2);
+            assert_eq!(doc["difficulty"], "hard");
+            assert_eq!(doc["spawn"], json!([12, 70, 73]));
+        }
+        o => panic!("ждали применения, а вышло {o:?}"),
+    }
+    assert!(ops::same(&json!(1.5), &json!(1.5)) && !ops::same(&json!(1), &json!(1.5)));
+    assert!(!ops::same(&json!(u64::MAX), &json!(-1)));
+}
+
+#[test]
+fn world_words_in_journal_like_in_panel() {
+    let doc = json!({"difficulty": "normal", "spawn": [6, 70, 73]});
+    let op = Op { v: 1, id: "w1".into(), by: "друг".into(), at: 1, seq: 0, m: Module::World, k: "set".into(), path: "difficulty".into(), before: json!("normal"), after: json!("hard"), label: String::new(), undoes: None };
+    assert_eq!(ops::label(&op, &doc, &doc), "Мир и спавн: сложность «Нормальная» → «Сложная»");
+    let op = Op { path: "spawn".into(), before: json!([6, 70, 73]), after: json!([12, 70, 73]), ..op };
+    assert_eq!(ops::label(&op, &doc, &doc), "Мир и спавн: точка спавна 6, 70, 73 → 12, 70, 73");
+}
+
+#[test]
+fn removed_recipes_are_a_set_not_one_list() {
+    // оба убрали по рецепту одновременно: раньше конфликт «3 шт. / 3 шт.», и любой выбор терял чужое (08.12)
+    let base = json!({"removed": ["ftbquests:book"], "target": ""});
+    let mut mine = base.clone();
+    mine["removed"] = json!(["ftbquests:book", "ftbquests:screen_1"]);
+    let mut n = 0;
+    let guest = ops::ops_from_diff(Module::Recipes, "друг", 1, &base, &mine, || {
+        n += 1;
+        format!("r{n}")
+    });
+    assert_eq!(guest.len(), 1);
+    assert_eq!((guest[0].k.as_str(), guest[0].path.as_str()), ("add", "removed[ftbquests:screen_1]"));
+    let mut host = base.clone();
+    host["removed"] = json!(["ftbquests:book", "ftbquests:screen_3"]);
+    let doc = match ops::apply(&host, &guest, false) {
+        ops::Outcome::Applied(done, doc) => {
+            assert_eq!(done.len(), 1);
+            doc
+        }
+        o => panic!("ждали применения, а вышло {o:?}"),
+    };
+    assert_eq!(doc["removed"], json!(["ftbquests:book", "ftbquests:screen_3", "ftbquests:screen_1"]));
+    assert_eq!(ops::label(&guest[0], &host, &doc), "Рецепты: убран «ftbquests:screen_1»");
+    // вернуть рецепт — отдельная правка, «убрали оба один и тот же» — уже применено, не конфликт
+    let mut back = doc.clone();
+    back["removed"] = json!(["ftbquests:screen_3", "ftbquests:screen_1"]);
+    let d = ops::diff(Module::Recipes, &doc, &back);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].0, "removed[ftbquests:book]");
+    assert!(matches!(ops::apply(&doc, &guest, false), ops::Outcome::Applied(ref done, _) if done.is_empty()));
+    // элемент не совпадает с ключом в пути — отказ
+    let bad = Op { path: "removed[a:b]".into(), after: json!("c:d"), ..guest[0].clone() };
+    assert!(matches!(ops::apply(&host, &[bad], false), ops::Outcome::Rejected(_)));
 }

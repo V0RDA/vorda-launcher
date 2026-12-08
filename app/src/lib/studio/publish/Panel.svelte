@@ -15,6 +15,7 @@
   import VersionSection from './VersionSection.svelte';
   import ReleaseSection from './ReleaseSection.svelte';
   import { CATALOG_ON, loadCabinet } from './flag';
+  import { duoRole, onDuoChanged } from '../duo/hook';
   import './ui.css';
 
   let { slug, pack }: StudioPanelProps = $props();
@@ -27,6 +28,9 @@
   let trial = $state<'idle' | 'running' | 'saving'>('idle');
   let trialSince = 0;
   let sawGame = false;
+  // Студия вдвоём: гость правит тексты и «Первое впечатление», выпускает только хозяин; rev — перечитать разделы после правки друга
+  let guest = $state(false);
+  let rev = $state(0);
 
   const list = $derived(o ? buildSteps(o, diag, CATALOG_ON) : []);
   const done = $derived(list.filter((s) => s.state === 'done').length);
@@ -37,6 +41,7 @@
   async function load() {
     try {
       o = await api.overview(slug);
+      guest = duoRole(slug) === 'guest';
       loadError = '';
     } catch (e) {
       loadError = (e as Error).message;
@@ -95,6 +100,7 @@
     let off: (() => void) | null = null;
     let alive = true;
     void refresh();
+    const offDuo = onDuoChanged(slug, 'publish', () => void load().then(() => rev++));
     void on('game-state', (g) => {
       if (trial !== 'running') return;
       if ((g.state === 'preparing' || g.state === 'running') && g.slug === slug) sawGame = true;
@@ -104,6 +110,7 @@
     return () => {
       alive = false;
       off?.();
+      offDuo();
     };
   });
 
@@ -118,14 +125,14 @@
   {:else}
     <div class="grid">
       <div class="stack">
-        {#if loadCabinet}
+        {#if loadCabinet && !guest}
           <div class="tabs seg" role="group" aria-label="Раздел">
             <button aria-pressed={open !== 'cabinet'} onclick={() => (open = 'check')}>Путь к выпуску</button>
             <button aria-pressed={open === 'cabinet'} onclick={() => (open = 'cabinet')}>Кабинет автора</button>
           </div>
         {/if}
 
-        {#if open === 'cabinet' && loadCabinet}
+        {#if open === 'cabinet' && loadCabinet && !guest}
           {#await loadCabinet() then m}<m.default {slug} />{/await}
         {:else}
           <div class="card">
@@ -143,15 +150,17 @@
                 </button>
                 {#if open === s.id}
                   <div class="sb">
+                    {#key rev}
                     {#if s.id === 'first'}
                       <FirstRunSection {slug} {o} onchange={load} />
                     {:else if s.id === 'check'}
                       <CheckSection {diag} busy={diagBusy} onrun={diagnose} onexport={() => (open = 'release')} />
                     {:else if s.id === 'version'}
-                      <VersionSection {slug} {o} onchange={refresh} />
+                      <VersionSection {slug} {o} {guest} onchange={refresh} />
                     {:else}
-                      <ReleaseSection {slug} {o} locked={s.state === 'locked'} cfOnly={diag?.findings.find((f) => f.kind === 'curseforge-only')?.mods ?? []} />
+                      <ReleaseSection {slug} {o} {guest} locked={s.state === 'locked'} cfOnly={diag?.findings.find((f) => f.kind === 'curseforge-only')?.mods ?? []} />
                     {/if}
+                    {/key}
                   </div>
                 {/if}
               </div>

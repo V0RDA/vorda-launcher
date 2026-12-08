@@ -299,7 +299,8 @@
     align-items: center;
     gap: 8px;
     padding: 6px 6px 0;
-    background: var(--bg);
+    /* 08.12 (владелец: «убери чёрную обводку»): сплошной var(--bg) лежал чёрной полосой поверх фона страницы */
+    background: none;
   }
   .grp h2 {
     font-size: 15px;
@@ -352,7 +353,14 @@
     right: 18px;
     height: 40px;
     padding-top: 0;
-    box-shadow: 0 8px 12px -10px rgba(0, 0, 0, 0.8);
+    /* липкий заголовок — компактная стеклянная плашка по ширине текста, а не чёрная полоса во всю ширину с тенью */
+    right: auto;
+    height: 34px;
+    margin-top: 4px;
+    padding: 0 14px 0 6px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: blur(14px);
   }
   .cards {
     display: grid;

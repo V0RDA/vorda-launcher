@@ -5,9 +5,10 @@
   import type { IconName } from '../icons/icons';
   import type { WalletEntry } from '../bridge';
   import { wallet } from '../state/wallet.svelte';
+  import { ui } from '../state/ui.svelte';
   import { plural } from '../workshop/catalog';
 
-  let { onopen }: { onopen: (tab: 'topup' | 'history' | 'promo') => void } = $props();
+  let { onopen }: { onopen: (tab: 'topup' | 'history') => void } = $props();
 
   const KIND: Record<WalletEntry['kind'], { icon: IconName; tone: string }> = {
     topup: { icon: 'plus', tone: 'in' },
@@ -61,7 +62,7 @@
     </ul>
   {/if}
 
-  <button class="promo fx" onclick={() => onopen('promo')}><Icon name="gift" size={16} /><span>Промокод и «Приведи друга»</span><Icon name="next" size={14} /></button>
+  <button class="promo fx" onclick={() => ((ui.giftTab = 'friends'), ui.open('referral'))}><Icon name="gift" size={16} /><span>Промокод и «Приведи друга»</span><Icon name="next" size={14} /></button>
 </section>
 
 <style>

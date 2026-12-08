@@ -45,11 +45,14 @@ const cache = new Map<string, string | null>();
 const pending = new Set<string>();
 let queue = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
-const waiters = new Set<() => void>();
+/** подписка → её иконки, которые ещё не пришли: зовём после каждой пачки, снимаем, когда пришли все
+ *  (пачки по 120 — подписка из второй пачки должна услышать и её, а не только первую) */
+const waiters = new Map<() => void, Set<string>>();
+/** Тег (`#c:ingots`) — с решёткой: ядро рисует иконку его предмета; без неё это был бы предмет `c:ingots`. */
+const ID = /^(#|tex:|assets?:)?[a-z0-9_.-]+:[a-z0-9_./-]+$/;
 
 export function iconOf(id: string): string | null | undefined {
-  const k = id.replace(/^#/, '');
-  return pending.has(k) ? undefined : cache.get(k);
+  return pending.has(id) ? undefined : cache.get(id);
 }
 
 /** Текстура из сборки для холста (картинка главы, фигура FTB, фон темы): `ns:item/x` или `ns:textures/x.png`. */
@@ -62,19 +65,17 @@ export function forgetIcon(id: string): void {
 
 /** Попросить иконки; `done` вызывается, когда пачка пришла */
 export function wantIcons(slug: string, ids: Iterable<string>, done: () => void): void {
-  let any = false;
-  for (const raw of ids) {
-    const id = raw.replace(/^#/, '');
-    if (!cache.has(id) && /^(tex:|assets?:)?[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id)) {
+  const wait = new Set<string>();
+  for (const id of ids) {
+    if (!cache.has(id) && ID.test(id)) {
       queue.add(id);
       pending.add(id);
-      any = true;
-    } else if (pending.has(id)) {
-      any = true;
-    }
+      wait.add(id);
+    } else if (pending.has(id)) wait.add(id);
   }
-  if (!any) return;
-  waiters.add(done);
+  if (!wait.size) return;
+  const had = waiters.get(done);
+  waiters.set(done, had ? new Set([...had, ...wait]) : wait);
   schedule(slug);
 }
 
@@ -94,8 +95,19 @@ async function flush(slug: string): Promise<void> {
     /* без иконок — пустые клетки */
   }
   for (const id of batch) pending.delete(id);
-  const ws = [...waiters];
-  waiters.clear();
-  ws.forEach((w) => w());
+  const ws: (() => void)[] = [];
+  for (const [w, left] of waiters) {
+    if (!batch.some((id) => left.has(id))) continue;
+    for (const id of batch) left.delete(id);
+    if (![...left].some((id) => pending.has(id))) waiters.delete(w);
+    ws.push(w);
+  }
+  ws.forEach((w) => {
+    try {
+      w();
+    } catch {
+      /* значок уже снят */
+    }
+  });
   if (queue.size) schedule(slug);
 }

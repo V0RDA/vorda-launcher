@@ -14,6 +14,64 @@ export function changeCount(s: Spec): number {
   return s.recipes.length + s.removed.length + s.unify.length + s.loot.length + s.ores.length + s.spawns.length + s.trades.length + (s.auPriorities.length ? 1 : 0);
 }
 
+/** Иконки у предмета правда нет — силуэт по его виду (кирка, меч, броня, блок…); '' — тогда буква. */
+export function silhouette(id: string): 'pickaxe' | 'sword' | 'wrench' | 'shield' | 'pet' | 'cube' | 'heart' | 'sparkles' | 'flag' | '' {
+  const p = (id.split(':').pop() ?? '').toLowerCase();
+  const has = (re: RegExp) => re.test(p);
+  if (has(/spawn_egg|(^|_)egg(_|$)/)) return 'pet';
+  if (has(/pickaxe|paxel|drill/)) return 'pickaxe';
+  if (has(/sword|dagger|katana|scythe|blade|sabre|saber|rapier|lance|spear|trident/)) return 'sword';
+  if (has(/(^|_)(axe|shovel|hoe|hammer|sickle|shears|wrench|tool)(_|$)/)) return 'wrench';
+  if (has(/helmet|chestplate|leggings|boots|(^|_)armou?r(_|$)|(^|_)(cap|tunic|pants|hood|robe)(_|$)/)) return 'shield';
+  if (has(/(^|_)heart(_|$)/)) return 'heart';
+  if (has(/crystal|(^|_)(gem|shard|dust|pearl)(_|$)/)) return 'sparkles';
+  if (has(/(^|_)(hanging_)?sign(_|$)|banner/)) return 'flag';
+  if (has(/bricks?|planks|(^|_)(log|wood|stairs|slab|wall|fence|fence_gate|block|stone|ore|pressure_plate|button|door|trapdoor|bookshelf|stool|chair|table|pillar|tiles?)(_|$)/)) return 'cube';
+  return '';
+}
+
+/** Ключи списков черновика — как в договоре «Студии вдвоём» (docs/handoff/studio-duo.md). */
+const LIST_KEYS: Partial<Record<keyof Spec, string>> = { recipes: 'name', unify: 'material', loot: 'table', ores: 'feature', spawns: 'entity', trades: 'id' };
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** «Студия вдвоём»: друг поменял черновик (theirs — уже на диске), а у меня неотправленная правка (mine) поверх base.
+ *  По полям и по элементам списков: где менял только один — его значение; где оба — моё (хозяин покажет конфликт). */
+export function rebase(base: Spec, mine: Spec, theirs: Spec): Spec {
+  const out: Spec = { ...theirs };
+  for (const f of Object.keys(mine) as (keyof Spec)[]) {
+    const [b, m, t] = [base[f], mine[f], theirs[f]];
+    if (same(m, b)) continue;
+    const kf = LIST_KEYS[f];
+    if (f === 'removed' && Array.isArray(b) && Array.isArray(m) && Array.isArray(t)) {
+      // убранные — множество id, как в ядре (path::SELF_KEY): мои «убрал/вернул» поверх того, что сделал друг
+      const [bs, ms] = [new Set(b as string[]), new Set(m as string[])];
+      out.removed = [...(t as string[]).filter((id) => !(bs.has(id) && !ms.has(id))), ...(m as string[]).filter((id) => !bs.has(id) && !(t as string[]).includes(id))];
+      continue;
+    }
+    (out as unknown as Record<string, unknown>)[f] = kf && Array.isArray(b) && Array.isArray(m) && Array.isArray(t) ? mergeList(b, m, t, kf) : m;
+  }
+  return out;
+}
+
+function mergeList(base: unknown[], mine: unknown[], theirs: unknown[], kf: string): unknown[] {
+  const key = (x: unknown) => (x as Record<string, unknown> | null)?.[kf];
+  // элемент без ключа (старая новая сделка) — список целиком, мой
+  if ([...base, ...mine, ...theirs].some((x) => key(x) == null || key(x) === '')) return mine;
+  const by = (l: unknown[]) => new Map(l.map((x) => [String(key(x)), x]));
+  const [b, m, t] = [by(base), by(mine), by(theirs)];
+  const out: unknown[] = [];
+  for (const k of new Set([...t.keys(), ...m.keys()])) {
+    const [bk, mk, tk] = [b.get(k), m.get(k), t.get(k)];
+    if (mk === undefined) {
+      if (bk === undefined && tk !== undefined) out.push(tk); // друг добавил
+      // иначе я убрал
+    } else if (tk === undefined) {
+      if (bk === undefined || !same(mk, bk)) out.push(mk); // я добавил или правил то, что друг убрал
+    } else out.push(same(mk, bk) ? tk : mk);
+  }
+  return out;
+}
+
 export const KINDS: { kind: RecipeKind; title: string; station: string; slots: number; create?: boolean }[] = [
   { kind: 'shaped', title: 'Верстак · по форме', station: 'minecraft:crafting_table', slots: 9 },
   { kind: 'shapeless', title: 'Без формы', station: 'minecraft:crafting_table', slots: 9 },

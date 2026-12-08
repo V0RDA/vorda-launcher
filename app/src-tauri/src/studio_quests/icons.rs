@@ -75,10 +75,11 @@ pub fn check_font(b: &[u8]) -> Result<&'static str, String> {
 /// с провайдером `ttf` (Minecraft 1.16+). Ответ — id шрифта и что записать.
 pub fn font_plan(kubejs: bool, minecraft: &str, title: &str, bytes: &[u8], ext: &str, options: Option<&str>) -> (String, Vec<(String, Option<Vec<u8>>)>) {
     let name = file_name(title, bytes);
+    let shift = font_shift(bytes);
     let def = format!(
         "{{
   \"providers\": [
-    {{ \"type\": \"ttf\", \"file\": \"{NS}:{name}.{ext}\", \"shift\": [0.0, 1.0], \"size\": 9.0, \"oversample\": 4.0 }}
+    {{ \"type\": \"ttf\", \"file\": \"{NS}:{name}.{ext}\", \"shift\": [0.0, {shift:.2}], \"size\": 11.0, \"oversample\": 4.0 }}
   ]
 }}
 "
@@ -86,6 +87,24 @@ pub fn font_plan(kubejs: bool, minecraft: &str, title: &str, bytes: &[u8], ext: 
     let mut w = plan_asset(kubejs, minecraft, &format!("{NS}/font/{name}.{ext}"), Some(bytes.to_vec()), options);
     w.extend(plan_asset(kubejs, minecraft, &format!("{NS}/font/{name}.json"), Some(def.into_bytes()), None).into_iter().filter(|(p, _)| p.ends_with(".json")));
     (format!("{NS}:{name}"), w)
+}
+
+/// Сдвиг вниз, чтобы строка своего шрифта (размер 11) совпала со строкой шрифта игры (7 точек от верха).
+/// В игре 1.20.1 замерено: строка TTF = подъём × 11 / (подъём + спуск) − 3 + 2 × shift. Подъём и спуск — из hhea.
+pub fn font_shift(b: &[u8]) -> f32 {
+    let u16at = |o: usize| b.get(o..o + 2).map(|x| u16::from_be_bytes([x[0], x[1]]));
+    let u32at = |o: usize| b.get(o..o + 4).map(|x| u32::from_be_bytes([x[0], x[1], x[2], x[3]]));
+    let hhea = (0..u16at(4).unwrap_or(0) as usize).find_map(|i| {
+        let r = 12 + i * 16;
+        (b.get(r..r + 4) == Some(b"hhea")).then(|| u32at(r + 8)).flatten()
+    });
+    let Some(h) = hhea.map(|h| h as usize) else { return 0.75 };
+    let (Some(asc), Some(desc)) = (u16at(h + 4).map(|v| v as i16 as f32), u16at(h + 6).map(|v| v as i16 as f32)) else { return 0.75 };
+    if asc <= 0.0 || asc - desc <= 0.0 {
+        return 0.75;
+    }
+    let up = asc * 11.0 / (asc - desc);
+    (((10.0 - up) / 2.0) * 4.0).round().clamp(-8.0, 12.0) / 4.0
 }
 
 /// Папка новых картинок; `icons` — так клали раньше, такие пути по-прежнему читаются.
@@ -231,6 +250,13 @@ mod tests {
         let json = String::from_utf8(w[1].1.clone().unwrap()).unwrap();
         assert!(json.contains(&format!("\"file\": \"vorda_studio:{name}.ttf\"")), "{json}");
         assert!(json.contains("\"type\": \"ttf\""), "{json}");
+        assert!(json.contains("\"size\": 11.0"), "{json}");
+        // Comic Sans: hhea 2257 / -597 → подъём 8,7 точки → сдвиг 0,75 (строка на 7,2)
+        let mut comic = vec![0u8, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        comic.extend_from_slice(&[b'h', b'h', b'e', b'a', 0, 0, 0, 0, 0, 0, 0, 0x1c, 0, 0, 0, 0x10]);
+        comic.extend_from_slice(&[0, 1, 0, 0, 0x08, 0xd1, 0xfd, 0xab]);
+        assert_eq!(font_shift(&comic), 0.75);
+        assert_eq!(font_shift(b"junk"), 0.75);
         // без KubeJS — в ресурспак Студии, пак включается
         let (_, w) = font_plan(false, "1.20.1", "x", b"OTTO", "otf", Some("resourcePacks:[\"vanilla\"]"));
         assert!(w.iter().any(|(p, _)| p == "options.txt") && w.iter().any(|(p, _)| p.ends_with(".json")));

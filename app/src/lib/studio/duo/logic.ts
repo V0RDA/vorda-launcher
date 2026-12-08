@@ -159,11 +159,23 @@ export function mergeJournal(have: Op[], fresh: Op[], limit = 5000): Op[] {
   return out.length > limit ? out.slice(out.length - limit) : out;
 }
 
+/** Объект из подписи правки: всё до первого «: » вне кавычек «» — в названии квеста бывает своё двоеточие (тест 08.12). */
+export function objectOf(label: string): string {
+  let depth = 0;
+  for (let i = 0; i < label.length; i++) {
+    const ch = label[i];
+    if (ch === '«') depth++;
+    else if (ch === '»') depth = Math.max(0, depth - 1);
+    else if (ch === ':' && depth === 0 && /\s/.test(label[i + 1] ?? '')) return label.slice(0, i);
+  }
+  return label;
+}
+
 /** Текст карточки конфликта: «Вы оба меняли …», что у тебя и что у друга. */
 export function conflictText(c: ConflictView): { title: string; mine: string; theirs: string; who: string } {
   const who = c.nowBy ?? 'друг';
   // «Квест «Хлеб»: название «…» → «…»» → «Квест «Хлеб»»; без подписи — раздел
-  const what = c.label.replace(/^Отмена: /, '').split(/:\s/)[0] || MODULE_TITLE[c.op.m];
+  const what = objectOf(c.label.replace(/^Отмена: /, '')) || MODULE_TITLE[c.op.m];
   const title = c.now === null || c.now === undefined ? `${who} удалил то, что ты меняешь: ${what}` : `Вы оба меняли: ${what}`;
   return { title, mine: valueText(c.op.after), theirs: valueText(c.now), who };
 }

@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { earnFor, friendState, hm, progressPct, rubles, videoState, vordsFor } from './referral';
-import { creatorOf, referralFriend, referralRules } from '../bridge/shop-tauri';
+import { earnFor, friendState, friendsWord, hm, rubles, videoState, vordsFor } from './referral';
+import { creatorOf, referralFriend, referralsOf } from '../bridge/shop-tauri';
 import type { CreatorVideo, ReferralFriend } from '../bridge/shop';
 
-const friend = (p: Partial<ReferralFriend>): ReferralFriend => ({ nick: 'Snegir', status: 'pending', minutes: 0, needMinutes: 180, days: 0, needDays: 2, until: null, review: null, ...p });
+const friend = (p: Partial<ReferralFriend>): ReferralFriend => ({ nick: 'Snegir', status: 'pending', minutes: 0, ...p });
 const terms = { rate: 100, minViews: 1000, capVideo: 5000 };
 
 describe('«Приведи друга»: тексты', () => {
   it('часы и минуты', () => {
     expect(hm(40)).toBe('40 мин');
     expect(hm(112)).toBe('1 ч 52 мин');
-    expect(hm(180)).toBe('3 ч');
+    expect(hm(60)).toBe('1 ч');
     expect(hm(-5)).toBe('0 мин');
   });
 
@@ -19,21 +19,26 @@ describe('«Приведи друга»: тексты', () => {
     expect(rubles(0)).toBe('0 ₽');
   });
 
-  it('прогресс: 100 % — только когда набраны и часы, и разные дни', () => {
-    expect(progressPct({ minutes: 180, needMinutes: 180, days: 2, needDays: 2 })).toBe(100);
-    expect(progressPct({ minutes: 180, needMinutes: 180, days: 1, needDays: 2 })).toBeLessThan(100);
-    expect(progressPct({ minutes: 90, needMinutes: 180, days: 2, needDays: 2 })).toBe(50);
-    expect(progressPct({ minutes: 0, needMinutes: 180, days: 0, needDays: 2 })).toBe(0);
+  it('статусы прода: pending, qualified, review', () => {
+    expect(friendState(friend({ status: 'qualified', minutes: 60 }), 60)).toMatchObject({ label: 'Засчитан', tone: 'ok' });
+    const playing = friendState(friend({ minutes: 38 }), 60);
+    expect(playing).toMatchObject({ label: 'Играет', detail: 'Наиграл 38 мин из 1 ч', pct: 63 });
+    expect(friendState(friend({ minutes: 60 }), 60).detail).toBe('Час есть — засчитаем после пополнения или испытания');
+    expect(friendState(friend({ status: 'review', minutes: 60 }), 60)).toMatchObject({ label: 'На проверке', tone: 'warn' });
+    expect(friendState(friend({ status: 'rejected' }), 60).tone).toBe('off');
   });
 
-  it('состояние друга', () => {
-    expect(friendState(friend({ status: 'qualified', minutes: 180, days: 2 })).tone).toBe('ok');
-    const playing = friendState(friend({ minutes: 112, days: 1 }));
-    expect(playing.label).toBe('Играет');
-    expect(playing.detail).toBe('Ещё 1 ч 8 мин игры, зайти ещё в 1 день');
-    expect(friendState(friend({ minutes: 180, days: 1 })).detail).toBe('Зайти ещё в 1 день');
-    expect(friendState(friend({ status: 'review', review: 'Одна сеть' })).detail).toBe('Одна сеть');
-    expect(friendState(friend({ status: 'expired' })).tone).toBe('off');
+  it('сайт не прислал qualifyMinutes — без цифр и полосы', () => {
+    const s = friendState(friend({ minutes: 20 }), null);
+    expect(s.pct).toBeNull();
+    expect(s.detail).not.toMatch(/d/);
+  });
+
+  it('склонение друзей', () => {
+    expect(friendsWord(1)).toBe('1 друг');
+    expect(friendsWord(3)).toBe('3 друга');
+    expect(friendsWord(10)).toBe('10 друзей');
+    expect(friendsWord(12)).toBe('12 друзей');
   });
 });
 
@@ -60,9 +65,35 @@ describe('Программа авторов: расчёты как у сайта
 });
 
 describe('Ответы сайта → лаунчер', () => {
-  it('друг и условия: старые поля по умолчанию', () => {
-    expect(referralFriend({ nickname: 'Kotletka', status: 'qualified', minutes: 180 })).toEqual({ nick: 'Kotletka', status: 'qualified', minutes: 180, needMinutes: 180, days: 0, needDays: 2, until: null, review: null });
-    expect(referralRules(undefined)).toEqual({ hours: 3, days: 7, minDays: 2, friendVords: 50, inviterVords: 50 });
+  it('ответ прода /referrals: share, tiers, qualifyMinutes, applied объектом', () => {
+    const r = referralsOf({
+      code: 'P2RFL9', link: 'https://playvorda.ru/ref/P2RFL9', counted: 2, canApply: false, applyUntil: null,
+      applied: { code: 'GUEST29', kind: 'friend', status: 'pending', label: null },
+      friends: [{ nickname: 'Kotletka', status: 'qualified', minutes: 60, since: '2026-12-01T00:00:00Z', countedAt: null }],
+      tiers: [
+        { friends: 1, kind: 'friend_share', amount: 10, cap: 500, months: 3, start: 29, reached: true },
+        { friends: 3, kind: 'workshop_item', amount: 1, reached: false },
+        { friends: 10, kind: 'vorda_plus_days', amount: 30, reached: false },
+      ],
+      share: { percent: 10, months: 3, cap: 500, start: 29, earned: 12 },
+      qualifyMinutes: 60, rewards: [],
+    });
+    expect(r.link).toBe('https://playvorda.ru/ref/P2RFL9');
+    expect(r.share).toEqual({ percent: 10, months: 3, cap: 500, start: 29, earned: 12 });
+    expect(r.qualifyMinutes).toBe(60);
+    expect(r.tiers.map((t) => t.kind)).toEqual(['friend_share', 'workshop_item', 'vorda_plus_days']);
+    expect(r.applied).toEqual({ code: 'GUEST29', kind: 'friend', status: 'pending', label: null });
+    expect(r.friends).toEqual([{ nick: 'Kotletka', status: 'qualified', minutes: 60 }]);
+  });
+
+  it('нет поля — нет цифр: ничего не выдумываем', () => {
+    const r = referralsOf({ code: 'P2RFL9' });
+    expect(r.share).toBeNull();
+    expect(r.qualifyMinutes).toBeNull();
+    expect(r.applied).toBeNull();
+    expect(r.tiers).toEqual([]);
+    expect(r.link).toBe('https://playvorda.ru/ref/P2RFL9');
+    expect(referralFriend({ nickname: 'Volna' })).toEqual({ nick: 'Volna', status: '', minutes: 0 });
   });
 
   it('автор: копейки → рубли, ссылка только на playvorda.ru, чужие адреса роликов не проходят', () => {

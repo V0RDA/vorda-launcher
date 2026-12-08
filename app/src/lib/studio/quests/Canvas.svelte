@@ -6,6 +6,7 @@
 <script lang="ts">
   import Icon from '$lib/icons/Icon.svelte';
   import DuoCursors from '$lib/studio/duo/DuoCursors.svelte';
+  import DuoMarks from '$lib/studio/duo/DuoMarks.svelte';
   import { duoHere } from '$lib/studio/duo/hook';
   import ItemIcon from './ItemIcon.svelte';
   import { bounds, ns, questName } from './logic';
@@ -252,7 +253,8 @@
     const now = performance.now();
     if (now - hereAt > 50) {
       hereAt = now;
-      duoHere(slug, { m: 'quests', scope: 'chapter:' + chapter.id, sel: selected ?? undefined, cur: [(x - panX) / u, (y - panY) / u] });
+      const sq = selected ? byId.get(selected) : undefined;
+      duoHere(slug, { m: 'quests', scope: 'chapter:' + chapter.id, sel: selected ?? undefined, cur: [(x - panX) / u, (y - panY) / u], doing: sq ? `правит квест «${questName(sq, names)}»` : undefined });
     }
     if (imgDrag) {
       imageMove(e, x, y);
@@ -419,6 +421,7 @@
         <ItemIcon {slug} id={icon} size={Math.max(12, Math.round(size * 0.56))} missing={!!icon && !icon.startsWith('vorda_studio:') && !!namespaces && !namespaces.has(ns(icon))} fallback="quest" />
       </div>
       {#if mark}<span class="badge {mark}">!</span>{/if}
+      <span class="duo"><DuoMarks {slug} m="quests" scope={'chapter:' + chapter.id} id={q.id} size={18} /></span>
       {#if outside(q)}<span class="ext" title="Зависит от квестов из других глав: {outside(q)}">↪{outside(q)}</span>{/if}
       {#if u > 26 && !decor}<span class="t" class:opt={q.optional} style="width:{Math.max(64, u * 2.2)}px;font-size:{u < 44 ? 10.5 : 11.5}px">{name}</span>{/if}
     </div>
@@ -454,6 +457,17 @@
 </div>
 
 <style>
+  .duo {
+    position: absolute;
+    left: 50%;
+    top: -6px;
+    transform: translate(-50%, -100%);
+    pointer-events: none;
+    z-index: 3;
+  }
+  .duo:empty {
+    display: none;
+  }
   .cv {
     position: relative;
     overflow: hidden;
